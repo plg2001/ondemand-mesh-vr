@@ -1,0 +1,372 @@
+// The page of the models that run on the headset itself (no server): which model and how (Sentis backend, weights in
+// memory, where the sketches are encoded, speculator, limits), the package on this PC and on the headset, and the
+// measured session of such a run. It runs models\export_ondevice.py and tools\quest\quest.py ondevice / session device.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace EdgeControl;
+
+sealed class DevicePage : Page
+{
+    public override string NavText => "Sul visore";
+
+    static readonly Choice[] Models = { new Choice("meshpad", "MeshPad") };  // the only model packaged for the headset so far
+    static readonly Choice[] Backends = { new Choice("gpu", "GPU"), new Choice("cpu", "CPU") };
+    static readonly Choice[] Precisions = { new Choice("fp16", "fp16"), new Choice("fp32", "fp32") };
+    static readonly Choice[] Encoders =
+    {
+        new Choice("start", "sul visore, all'avvio"), new Choice("demand", "sul visore, a ogni richiesta"),
+        new Choice("pc", "calcolati sul PC"),
+    };
+
+    readonly ToolTip tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 400 };
+    readonly Dictionary<string, Label> values = new Dictionary<string, Label>();
+    ComboBox cbModel, cbBackend, cbPrecision, cbEncoder;
+    CheckBox chkSpeculator, chkSync;
+    RadioButton rbAll, rbOnly;
+    readonly List<CheckBox> objectChecks = new List<CheckBox>();
+    NumericUpDown nBudget, nTokens;
+    FlatButton btnExport, btnPush, btnOff, btnClear, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
+    Label lblSession;
+    bool loading = true;
+
+    public DevicePage(MainForm app) : base(app)
+    {
+        Build();
+        LoadSettings();
+        loading = false;
+    }
+
+    void Build()
+    {
+        // which model, and how it runs
+        cbModel = Make.Combo(136, Models.Cast<object>().ToArray());
+        cbBackend = Make.Combo(70, Backends.Cast<object>().ToArray());
+        cbPrecision = Make.Combo(70, Precisions.Cast<object>().ToArray());
+        cbEncoder = Make.Combo(190, Encoders.Cast<object>().ToArray());
+        chkSpeculator = Make.Check("speculatore", true);
+        chkSync = Make.Check("lettura sincrona");
+        nBudget = Make.Number(10, 7200, 300, 60);
+        nTokens = Make.Number(100, 10083, 4000, 66);
+        Label Name(string text)
+        {
+            var l = Make.Inline(text, Theme.Muted);
+            l.Width = Theme.S(78);
+            l.AutoSize = false;
+            return l;
+        }
+        var how = Make.Section("Modello",
+            Make.Row(Name("Modello"), cbModel),
+            Make.Row(Name("Calcolo"), cbBackend, Make.Inline("pesi", Theme.Muted), cbPrecision),
+            Make.Row(Name("Schizzi"), cbEncoder),
+            Make.Row(Name(""), chkSpeculator, chkSync),
+            Make.Row(Name("Limiti"), nBudget, Make.Inline("s", Theme.Muted), nTokens, Make.Inline("token", Theme.Muted)));
+        tips.SetToolTip(cbBackend, "Dove Sentis esegue le reti sul visore: GPU (compute shader, condivisa con il disegno della scena) o CPU.");
+        tips.SetToolTip(cbPrecision, "Pesi del decoder in memoria: fp16 (0,6 GB, convertiti a ogni uso) o fp32 (1,3 GB, più veloci). " +
+                                     "L'encoder resta in fp16 (in fp32 sarebbe 2,5 GB).");
+        tips.SetToolTip(cbEncoder, "All'avvio: l'encoder RADIO (1,3 GB) codifica gli schizzi di tutti gli oggetti, poi viene liberato. " +
+                                   "A ogni richiesta: resta in memoria con il decoder e il tempo per oggetto lo comprende. " +
+                                   "Sul PC: i token degli schizzi della scena calcolati qui e copiati sul visore, nessun encoder sul visore.");
+        tips.SetToolTip(chkSpeculator, "Lo speculatore di MeshPad indovina y e z di ogni vertice insieme alla x: circa 2,7 token per passo invece di 1.");
+        tips.SetToolTip(nBudget, "Rinuncia a una mesh dopo questi secondi (anche tra un tentativo e l'altro).");
+        tips.SetToolTip(nTokens, "Token al massimo per una mesh (MeshPad ne ammette 10083; la cache cresce di 0,19 MB a token).");
+        tips.SetToolTip(chkSync, "Attende la GPU nel thread principale invece che al frame successivo: generazione più veloce, " +
+                                 "ma l'app trattiene i frame fino a circa 50 ms (fps più bassi).");
+
+        // which objects: the first tries on the headset are short (minutes per object; long sessions give nausea)
+        rbAll = Make.Radio("Tutti");
+        rbOnly = Make.Radio("Solo questi:");
+        var objectsGrid = new TableLayoutPanel
+        {
+            ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent,
+            Margin = new Padding(Theme.S(19), 0, 0, Theme.S(2)),
+        };
+        foreach (var o in App.Repo.SceneObjects())
+        {
+            var check = Make.Check(o.Label.Length > 0 ? o.Label : o.Id);
+            check.Margin = new Padding(0, Theme.S(1), Theme.S(10), Theme.S(1));
+            check.Tag = o;
+            tips.SetToolTip(check, o.Id);
+            objectChecks.Add(check);
+            objectsGrid.Controls.Add(check);
+        }
+        var which = Make.Section("Quali oggetti", rbAll, rbOnly, objectsGrid);
+        tips.SetToolTip(rbOnly, "--objects: l'app genera solo questi (e all'avvio codifica solo i loro schizzi); gli altri restano schizzi.");
+
+        // the package here and on the headset
+        var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = Padding.Empty };
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        foreach (var key in new[] { "Su questo PC", "Sul visore", "App" })
+        {
+            var name = Make.Label(key, Theme.Ui, Theme.Muted);
+            name.Margin = new Padding(0, Theme.S(3), Theme.S(18), Theme.S(3));
+            var value = Make.Label("–", Theme.Ui, Theme.Ink, 380);
+            value.Margin = new Padding(0, Theme.S(3), 0, Theme.S(3));
+            values[key] = value;
+            grid.Controls.Add(name);
+            grid.Controls.Add(value);
+        }
+        btnExport = new FlatButton("Prepara sul PC");
+        btnPush = new FlatButton("Copia e attiva", Look.Start);
+        btnOff = new FlatButton("Torna al server");
+        btnClear = new FlatButton("Togli dal visore");
+        btnExport.Click += (s, e) => Export();
+        btnPush.Click += (s, e) => Push();
+        btnOff.Click += (s, e) => Quest("Il visore torna al server Edge", "off");
+        btnClear.Click += (s, e) => Clear();
+        tips.SetToolTip(btnExport, @"models\export_ondevice.py: scrive checkpoints\ondevice\<modello>\ dai pesi del modello (circa 1,9 GB, un minuto).");
+        tips.SetToolTip(btnPush, "quest.py ondevice push: copia sul visore i file che mancano o sono cambiati e le impostazioni qui a sinistra; " +
+                                 "al prossimo avvio l'app genera le mesh da sola, senza server.");
+        tips.SetToolTip(btnOff, "quest.py ondevice off: l'app torna a chiedere le mesh al server Edge (i file del modello restano sul visore).");
+        tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella i file del modello dal visore (circa 1,9 GB).");
+        var buttons = Make.Row(btnExport, btnPush);
+        buttons.Margin = new Padding(0, Theme.S(10), 0, 0);
+        var state = Make.Section("Pacchetto", grid, buttons, Make.Row(btnOff, btnClear));
+
+        // the measured session
+        btnSessionStart = new FlatButton("Sessione sul visore", Look.Start);
+        btnSessionEnd = new FlatButton("Termina e salva", Look.Stop);
+        btnSessionDiscard = new FlatButton("Termina senza salvare");
+        btnSessionResults = new FlatButton("Riassunto", Look.Link) { Visible = false };
+        btnSessionStart.Click += (s, e) => StartSession();
+        btnSessionEnd.Click += (s, e) => App.ServerPage.EndSession();
+        btnSessionDiscard.Click += (s, e) => App.ServerPage.DiscardSession();
+        btnSessionResults.Click += (s, e) =>
+        {
+            App.ShowPage(App.ResultsPage);
+            App.ResultsPage.Reload(App.ServerPage.LastSessionDir);
+        };
+        tips.SetToolTip(btnSessionStart, "quest.py session device: riavvia l'app, registra gli fps attraverso il cavo; con «Termina e salva» " +
+                                         @"copia tempi e mesh generate in benchmarks\results\quest\ e scrive summary.md con l'accuratezza.");
+        lblSession = Make.Inline("", Theme.Muted);
+        var actions = Make.Band(Make.Row(btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults, lblSession));
+
+        var root = Make.Column(
+            (Make.Columns((how, 40), (which, 22), (state, 38)), 0),
+            (actions, 0),
+            (new Panel { BackColor = Color.Transparent }, 100));
+        Install(root, 940, 330);
+
+        foreach (var combo in new[] { cbModel, cbBackend, cbPrecision, cbEncoder })
+            combo.SelectedIndexChanged += (s, e) => Changed();
+        foreach (var check in new[] { chkSpeculator, chkSync })
+            check.CheckedChanged += (s, e) => Changed();
+        foreach (var number in new[] { nBudget, nTokens })
+            number.ValueChanged += (s, e) => Changed();
+        foreach (var radio in new[] { rbAll, rbOnly })  // exclusive only within one container: these are in two rows
+            radio.CheckedChanged += (s, e) =>
+            {
+                if (!((RadioButton)s).Checked) return;
+                foreach (var other in new[] { rbAll, rbOnly })
+                    if (other != s) other.Checked = false;
+                Changed();
+            };
+        foreach (var check in objectChecks)
+            check.CheckedChanged += (s, e) =>
+            {
+                if (!loading && ((CheckBox)s).Checked) rbOnly.Checked = true;
+                Changed();
+            };
+    }
+
+    List<string> SelectedObjects() => objectChecks.Where(c => c.Checked).Select(c => ((SceneObject)c.Tag).Id).ToList();
+
+    static string Value(ComboBox combo) => combo.SelectedItem is Choice c ? c.Value : "";
+
+    static void SelectValue(ComboBox combo, string value)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+            if (combo.Items[i] is Choice c && c.Value == value)
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+    }
+
+    string Model => Value(cbModel);
+    string PackageDir => App.Repo.At("checkpoints", "ondevice", Model);
+
+    /// <summary>The package written by export_ondevice.py on this PC: (id, GB, written at), or null.</summary>
+    (string Id, double Gb, DateTime When, bool HasScene)? LocalPackage()
+    {
+        var manifest = Path.Combine(PackageDir, "manifest.json");
+        if (!File.Exists(manifest)) return null;
+        var m = Json.Parse(File.ReadAllText(manifest));
+        if (m == null) return null;
+        double bytes = 0;
+        if (m.TryGetValue("files", out var f) && f is Dictionary<string, object> files)
+            foreach (var entry in files.Values.OfType<Dictionary<string, object>>())
+                bytes += Json.Num(entry, "bytes") ?? 0;
+        var scene = m.TryGetValue("conditions", out var c) && c is Dictionary<string, object> cond && cond.ContainsKey("demo_room");
+        return (Json.Str(m, "id"), bytes / (1 << 30), File.GetLastWriteTime(manifest), scene);
+    }
+
+    List<string> PushArgs()
+    {
+        var a = new List<string> { @"tools\quest\quest.py", "ondevice", "push", "--model", Model, "--backend", Value(cbBackend),
+                                   "--precision", Value(cbPrecision), "--encoder", Value(cbEncoder),
+                                   "--max-new-tokens", Cmd.Num(nTokens.Value), "--time-budget-s", Cmd.Num(nBudget.Value), "--export" };
+        if (!chkSpeculator.Checked) a.Add("--no-speculator");
+        if (chkSync.Checked) a.Add("--sync-readback");
+        if (rbOnly.Checked && SelectedObjects().Count > 0) a.AddRange(new[] { "--objects", string.Join(",", SelectedObjects()) });
+        return a;
+    }
+
+    void Quest(string title, string action)
+    {
+        App.RunPython(ConsoleKind.Commands, title, new[] { @"tools\quest\quest.py", "ondevice", action }, done => App.Monitors.KickHeadset());
+    }
+
+    void Export()
+    {
+        var args = new List<string> { @"models\export_ondevice.py", "--model", Model };
+        if (Value(cbEncoder) == "pc") args.AddRange(new[] { "--scene", "demo_room" });
+        App.RunPython(ConsoleKind.Commands, "Pacchetto del modello per il visore", args, done => StatusChanged());
+    }
+
+    void Push()
+    {
+        if (rbOnly.Checked && SelectedObjects().Count == 0)
+        {
+            MessageBox.Show(App, "Scegli almeno un oggetto, oppure «Tutti».", "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        SaveSettings();
+        App.RunPython(ConsoleKind.Commands, "Copia del modello sul visore", PushArgs(), done => App.Monitors.KickHeadset());
+    }
+
+    void Clear()
+    {
+        if (MessageBox.Show(App, "Cancellare dal visore i file del modello (circa 1,9 GB)?\n\nL'app torna al server Edge; per usare di " +
+                                 "nuovo il modello sul visore vanno ricopiati.", "EdgeControl", MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        Quest("Modello tolto dal visore", "clear");
+    }
+
+    void StartSession()
+    {
+        if (App.IsRunning(ConsoleKind.Session)) return;
+        if (App.Headset.State != "device")
+        {
+            MessageBox.Show(App, "Collega il visore con il cavo USB e autorizzalo: la sessione registra gli fps attraverso il cavo.",
+                            "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        if (string.IsNullOrEmpty(App.Headset.OnDevice))
+        {
+            MessageBox.Show(App, "Sul visore non c'è ancora un modello attivo: «Copia e attiva».", "EdgeControl",
+                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        App.ServerPage.StartDeviceSession(new List<string> { @"tools\quest\quest.py", "session", "device" });
+        StatusChanged();
+    }
+
+    void Changed()
+    {
+        if (loading) return;
+        SaveSettings();
+        StatusChanged();
+    }
+
+    public override void StatusChanged()
+    {
+        if (loading) return;
+        var h = App.Headset;
+        bool device = h.State == "device", commandsFree = !App.IsRunning(ConsoleKind.Commands), session = App.IsRunning(ConsoleKind.Session);
+        var local = LocalPackage();
+        Set("Su questo PC", local == null ? "da preparare (pesi del modello in checkpoints)"
+            : $"{local.Value.Gb:0.00} GB del {local.Value.When:dd/MM HH:mm}" + (local.Value.HasScene ? ", con i token della scena" : ""));
+        var active = Json.Parse(h.OnDevice ?? "");
+        string onHeadset, appText;
+        if (!device) onHeadset = appText = "–";
+        else
+        {
+            onHeadset = string.IsNullOrEmpty(h.OnDevicePackageId) ? "nessun modello copiato"
+                : local != null && h.OnDevicePackageId != local.Value.Id ? "copiato, diverso da quello di questo PC" : "copiato";
+            appText = active == null ? "chiede le mesh al server Edge"
+                : $"genera da sola: {Json.Str(active, "model")}, {Json.Str(active, "backend")?.ToUpperInvariant()} " +
+                  $"{Json.Str(active, "precision")}, encoder {Json.Str(active, "encoder")}" +
+                  (Json.Str(active, "speculator") == "False" ? ", senza speculatore" : "") + OnlyText(active);
+        }
+        Set("Sul visore", onHeadset, onHeadset.StartsWith("copiato, diverso") ? Theme.AmberInk : (Color?)null);
+        Set("App", appText, active != null ? Theme.Go : (Color?)null);
+        btnExport.Enabled = commandsFree;
+        btnPush.Enabled = device && commandsFree && !session;
+        btnOff.Enabled = device && commandsFree && active != null && !session;
+        btnClear.Enabled = device && commandsFree && !session && !string.IsNullOrEmpty(h.OnDevicePackageId);
+        btnSessionStart.Enabled = !session && device && active != null;
+        btnSessionEnd.Enabled = btnSessionDiscard.Enabled = session && App.ServerPage.DeviceSession && !App.ServerPage.SessionEnding;
+        btnSessionResults.Visible = !session && App.ServerPage.LastSessionDir != null && Directory.Exists(App.ServerPage.LastSessionDir) &&
+                                    App.ServerPage.LastSessionDir.EndsWith("_device", StringComparison.OrdinalIgnoreCase);
+        var text = session && App.ServerPage.DeviceSession ? App.ServerPage.SessionText : "";
+        if (lblSession.Text != text) lblSession.Text = text;
+    }
+
+    /// <summary>", solo box_01, lamp_01" when ondevice.json names some objects.</summary>
+    static string OnlyText(Dictionary<string, object> active) =>
+        active != null && active.TryGetValue("objects", out var o) && o is object[] list && list.Length > 0
+            ? ", solo " + string.Join(", ", list.Select(x => Convert.ToString(x, CultureInfo.InvariantCulture))) : "";
+
+    void Set(string key, string text, Color? color = null)
+    {
+        var label = values[key];
+        if (label.Text != text) label.Text = text;
+        label.ForeColor = color ?? Theme.Ink;
+    }
+
+    /// <summary>The rail entry: lamp and lines of the model on the headset.</summary>
+    public (Color Lamp, bool Blink, string[] Lines) Rail()
+    {
+        var h = App.Headset;
+        var commands = App.TaskOf(ConsoleKind.Commands);
+        if (commands != null && commands.Title == "Copia del modello sul visore" && App.IsRunning(ConsoleKind.Commands))
+            return (Theme.LampAmber, Theme.Blinks, new[] { $"copia in corso da {Format.Duration(commands.Elapsed)}", "" });
+        if (h.State != "device") return (Color.Empty, false, new[] { "cavo non collegato", "" });
+        var active = Json.Parse(h.OnDevice ?? "");
+        if (active == null)
+            return (Color.Empty, false, new[] { "app sul server Edge", string.IsNullOrEmpty(h.OnDevicePackageId) ? "nessun modello copiato" : "modello copiato" });
+        var line = $"{Json.Str(active, "model")}, {Json.Str(active, "backend")?.ToUpperInvariant()} {Json.Str(active, "precision")}";
+        return (Theme.LampGo, false, new[] { line, App.IsRunning(ConsoleKind.Session) && App.ServerPage.DeviceSession ? "sessione di misura" : "l'app genera da sola" });
+    }
+
+    void LoadSettings()
+    {
+        var s = App.Settings;
+        SelectValue(cbModel, s.Get("od_model", "meshpad"));
+        SelectValue(cbBackend, s.Get("od_backend", "gpu"));
+        SelectValue(cbPrecision, s.Get("od_precision", "fp16"));
+        SelectValue(cbEncoder, s.Get("od_encoder", "start"));
+        chkSpeculator.Checked = s.GetBool("od_speculator", true);
+        chkSync.Checked = s.GetBool("od_sync", false);
+        nBudget.Value = Math.Max(nBudget.Minimum, Math.Min(nBudget.Maximum, s.GetDecimal("od_budget", 300)));
+        nTokens.Value = Math.Max(nTokens.Minimum, Math.Min(nTokens.Maximum, s.GetDecimal("od_tokens", 4000)));
+        var chosen = new HashSet<string>(s.Get("od_objects", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+        foreach (var check in objectChecks) check.Checked = chosen.Contains(((SceneObject)check.Tag).Id);
+        (s.Get("od_objects_mode", "all") == "only" && chosen.Count > 0 ? rbOnly : rbAll).Checked = true;
+        if (objectChecks.Count == 0) rbOnly.Enabled = false;
+    }
+
+    public void SaveSettings()
+    {
+        var s = App.Settings;
+        s.Set("od_model", Model);
+        s.Set("od_backend", Value(cbBackend));
+        s.Set("od_precision", Value(cbPrecision));
+        s.Set("od_encoder", Value(cbEncoder));
+        s.Set("od_speculator", chkSpeculator.Checked);
+        s.Set("od_sync", chkSync.Checked);
+        s.Set("od_budget", nBudget.Value);
+        s.Set("od_tokens", nTokens.Value);
+        s.Set("od_objects_mode", rbOnly.Checked ? "only" : "all");
+        s.Set("od_objects", string.Join(",", SelectedObjects()));
+        s.Save();
+    }
+}

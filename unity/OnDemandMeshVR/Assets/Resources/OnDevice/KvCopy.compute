@@ -1,0 +1,23 @@
+// Copies a (H, N, D) block of floats between two buffers with arbitrary strides: KvCache writes the keys/values of
+// the new tokens into the cache in place (keys transposed: heads x head_dim x capacity), and moves the cache into a
+// bigger one when it grows. Sentis' tensors are ComputeBuffers of 4-byte elements.
+#pragma kernel CopyBlock
+
+StructuredBuffer<float> Src;
+RWStructuredBuffer<float> Dst;
+uint H, N, D;
+uint SrcH, SrcN, SrcD, SrcOffset;
+uint DstH, DstN, DstD, DstOffset;
+uint GroupsX;  // thread groups along x (a large copy also uses y)
+
+[numthreads(256, 1, 1)]
+void CopyBlock(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x + id.y * GroupsX * 256u;
+    if (i >= H * N * D)
+        return;
+    uint d = i % D;
+    uint n = (i / D) % N;
+    uint h = i / (D * N);
+    Dst[DstOffset + h * DstH + n * DstN + d * DstD] = Src[SrcOffset + h * SrcH + n * SrcN + d * SrcD];
+}

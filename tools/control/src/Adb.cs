@@ -80,6 +80,8 @@ sealed class Adb
                 "echo @installed", $"pm list packages {package}", "echo @pid", $"pidof {package}",
                 "echo @updated", $"dumpsys package {package} | grep -m1 lastUpdateTime",
                 "echo @override", $"cat /sdcard/Android/data/{package}/files/edge_server.txt 2>/dev/null",
+                "echo @ondevice", $"cat /sdcard/Android/data/{package}/files/ondevice.json 2>/dev/null", "echo",  // the file may not end with a newline
+                "echo @odpackage", $"cat /sdcard/Android/data/{package}/files/ondevice/*/manifest.json 2>/dev/null | grep -m1 '\"id\"'", "echo",
             });
         script.Add("echo @end");
         var (code, output, _) = Run($"-s {serial} shell {Cmd.Quote(string.Join("; ", script))}", 10000);
@@ -119,6 +121,10 @@ sealed class Adb
                 st.Updated = when;
             var address = Section("override").Trim();
             st.Override = address.StartsWith("http") ? address : "";
+            var ondevice = Section("ondevice").Trim();
+            st.OnDevice = ondevice.StartsWith("{") ? ondevice : "";
+            var id = Regex.Match(Section("odpackage"), @"""id""\s*:\s*""([^""]+)""");
+            st.OnDevicePackageId = id.Success ? id.Groups[1].Value : "";
         }
         var reverse = Run($"-s {serial} reverse --list", 5000);
         st.Reverse = reverse.Code == 0

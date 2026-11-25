@@ -52,6 +52,8 @@ public class SceneObject : MonoBehaviour
     bool _useSketch;              // placeholder shown and representation sent: the sketch (if any) or the points
     ObjectLabel _label;           // null when labels are off
     byte[] _cachedGlb;            // last mesh received, kept only if the scene caches meshes
+    float[] _cachedTriangles;     // or the last one generated on the headset (MeshPad's frame), likewise
+    string _cachedModel = "";
 
     public MeshInfo Info { get; private set; }
 
@@ -59,6 +61,7 @@ public class SceneObject : MonoBehaviour
     /// <summary>The object shows its sketch and sends it (format=sketch) instead of its points.</summary>
     public bool UsesSketch => _useSketch && HasSketch;
     public int SketchBytes => _sketchPng?.Length ?? 0;
+    public byte[] SketchPng => _sketchPng;
 
     /// <summary>The cloud in Unity's frame, local to this object.</summary>
     public Vector3[] LocalPoints { get; private set; }
@@ -67,8 +70,8 @@ public class SceneObject : MonoBehaviour
     public int PointCount => LocalPoints?.Length ?? 0;
     public int MeshTriangles => state == State.MeshReady ? _loader.LastTriangles : 0;
     public int MeshVertices => state == State.MeshReady ? _loader.LastVertices : 0;
-    public bool HasCachedMesh => _cachedGlb != null;
-    public int CachedBytes => _cachedGlb?.Length ?? 0;
+    public bool HasCachedMesh => _cachedGlb != null || _cachedTriangles != null;
+    public int CachedBytes => (_cachedGlb?.Length ?? 0) + (_cachedTriangles?.Length ?? 0) * sizeof(float);
     public double LastLoadMs => _loader != null ? _loader.LastLoadMs : 0;
 
     // timestamps (Time.realtimeSinceStartupAsDouble) used by the on-demand logic
@@ -143,8 +146,58 @@ public class SceneObject : MonoBehaviour
             _sketch.Visible = false;
     }
 
-    /// <summary>Drops the kept .glb: it was made from the other representation, or by another model.</summary>
-    public void ForgetCachedMesh() => _cachedGlb = null;
+    /// <summary>Drops the kept mesh: it was made from the other representation, or by another model.</summary>
+    public void ForgetCachedMesh()
+    {
+        _cachedGlb = null;
+        _cachedTriangles = null;
+    }
+
+    /// <summary>Generates the mesh on the headset itself (OnDevice: MeshPad from the sketch) and shows it.</summary>
+    public async Task<OnDevice.DeviceResult> ReconstructOnDeviceAsync(OnDevice.OnDeviceReconstructor generator, bool keep)
+    {
+        state = State.Requesting;
+        var result = await generator.ReconstructAsync(objectId, _sketchPng, null);
+        if (this == null)
+            return null;
+        if (!result.Ok)
+        {
+            // the seeds are fixed: the same sketch would fail the same way, so it is not asked again (unless the model
+            // was not ready, which may pass)
+            SetFailed(result.TimedOut ? Failure.TooSlow : generator.State == OnDevice.OnDeviceReconstructor.Status.Ready
+                          ? Failure.Refused : Failure.Transient, result.Error);
+            NotServedByChoice = result.NotServed;
+            if (NotServedByChoice)
+                Debug.Log($"[SceneObject] {objectId}: not generated on the headset (ondevice.json objects), stays a sketch");
+            else
+                Debug.LogWarning($"[SceneObject] {objectId}: {result.Error} ({LastFailure}{(WillRetry ? "" : ", not retried")})");
+            return result;
+        }
+        LastError = "";
+        LastFailure = Failure.None;
+        FailedAttempts = 0;
+        NotServedByChoice = false;
+        var model = generator.Settings.Label + " on the headset";
+        ShowDeviceMesh(result.Triangles, model, result.TotalMs / 1000.0, false);
+        if (keep)
+        {
+            _cachedTriangles = result.Triangles;
+            _cachedModel = model;
+        }
+        return result;
+    }
+
+    void ShowDeviceMesh(float[] triangles, string model, double seconds, bool fromCache)
+    {
+        _loader.ShowMesh(OnDevice.OnDeviceReconstructor.BuildMesh(triangles), objectId);
+        if (!fromCache)
+            Info = new MeshInfo
+            {
+                Model = model, Triangles = _loader.LastTriangles, Seconds = seconds,
+                FScore = double.NaN, Precision = double.NaN, Recall = double.NaN, ChamferL2 = double.NaN
+            };
+        ShowMesh(fromCache);
+    }
 
     /// <summary>Sends the cloud, or the sketch, to the edge and shows the mesh that comes back. Returns the timings, or null.</summary>
     public async Task<EdgeTimingLog.Row?> ReconstructAsync(EdgeClient client, string source, bool keepGlb)
@@ -195,9 +248,14 @@ public class SceneObject : MonoBehaviour
                                   _loader.LastLoadMs, prepareMs, total.Elapsed.TotalMilliseconds);
     }
 
-    /// <summary>Shows the mesh received earlier again, without asking the edge.</summary>
+    /// <summary>Shows the mesh received (or generated) earlier again, without asking the edge.</summary>
     public async Task<bool> ShowCachedMeshAsync()
     {
+        if (_cachedTriangles != null)
+        {
+            ShowDeviceMesh(_cachedTriangles, _cachedModel, Info.Seconds, true);
+            return true;
+        }
         if (_cachedGlb == null)
             return false;
         state = State.Requesting;

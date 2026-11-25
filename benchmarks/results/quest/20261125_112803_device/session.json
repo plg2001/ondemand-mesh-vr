@@ -1,0 +1,33 @@
+{
+  "link": "device",
+  "server_url": null,
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1795602484.1432316,
+  "ended_pc": 1795602641.8483074,
+  "clock_offset_s": {
+    "start": 13.299,
+    "end": 13.304
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "(no server)",
+  "app_restarted": true,
+  "fps_rows": 153,
+  "ondevice": {
+    "model": "meshpad",
+    "package": "ondevice/meshpad",
+    "backend": "gpu",
+    "precision": "fp32",
+    "encoder": "start",
+    "speculator": true,
+    "sync_readback": false,
+    "max_new_tokens": 4000,
+    "time_budget_s": 300.0,
+    "attempts": 3,
+    "seed": 0,
+    "scene": "demo_room",
+    "objects": [
+      "box_01"
+    ]
+  }
+}

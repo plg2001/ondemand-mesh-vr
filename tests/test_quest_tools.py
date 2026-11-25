@@ -127,3 +127,32 @@ def test_headset_utc_offset():
 
 def test_server_clock_offset_without_a_server_is_none():
     assert quest.server_clock_offset("http://127.0.0.1:9", samples=1) is None
+
+
+def test_pull_ondevice_meshes_takes_only_this_sessions_files(tmp_path):
+    import datetime as dt
+    import subprocess
+
+    class Adb:
+        pulled = []
+
+        def run(self, *args, timeout=60):
+            if args[:2] == ("shell", "ls"):
+                names = "20261124_115959_box_01_a1.obj\n20261124_120005_box_01_a1.obj\n" \
+                        "20261124_120310_lamp_01_a2.obj\nnotes.txt\n"
+                return subprocess.CompletedProcess(args, 0, names, "")
+            if args[0] == "pull":
+                Adb.pulled.append(args[1].rsplit("/", 1)[1])
+                return subprocess.CompletedProcess(args, 0, "", "")
+            raise AssertionError(args)
+
+    start = dt.datetime(2026, 11, 24, 12, 0, 6, tzinfo=dt.timezone(dt.timedelta(hours=1))).timestamp()
+    n = quest.pull_ondevice_meshes(Adb(), "com.x", tmp_path / "meshes", start, 3600)
+    assert n == 2 and Adb.pulled == ["20261124_120005_box_01_a1.obj", "20261124_120310_lamp_01_a2.obj"]  # 2 s margin
+
+
+def test_session_device_and_ondevice_commands_parse():
+    args = quest.build_parser().parse_args(["session", "device"])
+    assert args.link == "device"
+    for action in ("push", "off", "status", "clear", "export"):
+        assert quest.build_parser().parse_args(["ondevice", action]).action == action

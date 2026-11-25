@@ -69,6 +69,12 @@ sealed class ServerPage : Page
     /// <summary>The server being started loads a generative model (it takes a while).</summary>
     public bool LoadsModel { get; private set; }
 
+    /// <summary>The running (or last) session is one of a model on the headset (page Sul visore): no server.</summary>
+    public bool DeviceSession { get; private set; }
+    public bool SessionEnding => sessionEnding;
+    public string LastSessionDir => lastSessionDir;
+    public string SessionText => lblSession.Text;
+
     int Port => (int)nPort.Value;
 
     // ------------------------------------------------------------------ layout
@@ -400,7 +406,7 @@ sealed class ServerPage : Page
             var rows = App.Requests.Count(r => r.Epoch >= ToEpoch(sessionStarted) - 2);
             text = sessionEnding ? "salvataggio…"
                 : $"{Format.Duration(task.Elapsed)}" + (sessionFps.Length > 0 ? $", {sessionFps} fps" : "") +
-                  $", {Format.Count(rows, "richiesta", "richieste")}";
+                  (DeviceSession ? ", sul visore" : $", {Format.Count(rows, "richiesta", "richieste")}");
         }
         if (lblSession.Text != text) lblSession.Text = text;
     }
@@ -568,6 +574,7 @@ sealed class ServerPage : Page
         }
         SaveSettings();
         LoadsModel = !remote && rbModel.Checked;
+        DeviceSession = false;
         sessionStarted = DateTime.Now;
         sessionFps = "";
         sessionEnding = false;
@@ -576,6 +583,22 @@ sealed class ServerPage : Page
         App.Monitors.BaseUrl = remote ? tbRemote.Text.Trim() : $"http://127.0.0.1:{Port}";
         var task = App.RunPython(ConsoleKind.Session, "Sessione di misura", SessionCommand(), SessionFinished);
         if (task == null) App.Monitors.BaseUrl = $"http://127.0.0.1:{Port}";
+        StatusChanged();
+    }
+
+    /// <summary>A measured session of the model running on the headset (page Sul visore): quest.py session device,
+    /// ended (Enter) or discarded with the same buttons and the same folder handling as the server's sessions.</summary>
+    public void StartDeviceSession(List<string> command)
+    {
+        if (App.IsRunning(ConsoleKind.Session)) return;
+        LoadsModel = false;
+        DeviceSession = true;
+        sessionStarted = DateTime.Now;
+        sessionFps = "";
+        sessionEnding = false;
+        lastSessionDir = sessionDir = null;
+        sessionDiscarding = false;
+        App.RunPython(ConsoleKind.Session, "Sessione sul visore", command, SessionFinished);
         StatusChanged();
     }
 

@@ -1,0 +1,5 @@
+timestamp,model,backend,precision,encoder,part,seconds,mb,object,detail
+2026-11-25T11:20:29.195,meshpad,gpu,fp16,start,encoder,4.65,1209.9,,
+2026-11-25T11:20:43.894,meshpad,gpu,fp16,start,encode,14.46,0.0,box_01,
+2026-11-25T11:20:46.785,meshpad,gpu,fp16,start,decoder,2.88,708.2,,
+2026-11-25T11:20:46.785,meshpad,gpu,fp16,start,ready,22.51,708.2,,rss 755 MB

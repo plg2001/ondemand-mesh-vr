@@ -211,7 +211,8 @@ def summarize(folder: Path) -> str:
 
     lines = [f"# Sessione Quest: {folder.name}", ""]
     link = session.get("link")
-    lines.append(f"- Collegamento: **{ {'usb': 'cavo USB', 'wifi': 'Wi-Fi'}.get(link, link) if link else 'non registrato'}**"
+    links = {"usb": "cavo USB", "wifi": "Wi-Fi", "device": "nessuno: il modello gira sul visore"}
+    lines.append(f"- Collegamento: **{links.get(link, link) if link else 'non registrato'}**"
                  + (f" (server {session['server_url']})" if session.get("server_url") else ""))
     if start and end:
         lines.append(f"- Durata: {(end - start) / 60:.1f} min (dalle {dt.datetime.fromtimestamp(start):%H:%M:%S}, "
@@ -231,9 +232,19 @@ def summarize(folder: Path) -> str:
                      "meglio ripetere la sessione.")
     if session.get("headset"):
         lines.append(f"- Visore: {session['headset']}")
-    lines.append(f"- Richieste all'Edge: {len(app)}; mesh dalla cache: "
-                 f"{sum(1 for e in events if e.get('source') == 'cache')}")
+    device_rows = _read_csv(folder / "ondevice_timings.csv")
+    device_load = _read_csv(folder / "ondevice_load.csv")
+    if start and end and offset is not None:
+        device_rows = [r for r in device_rows if start + offset <= clocks.app(r["timestamp"]) <= end + offset + 5]
+        device_load = [r for r in device_load if start + offset - 5 <= clocks.app(r["timestamp"]) <= end + offset + 5]
+    if device_rows or link == "device":
+        lines.append(f"- Mesh generate sul visore: {sum(1 for r in device_rows if r.get('shown') == '1')}; "
+                     f"mesh dalla cache: {sum(1 for e in events if e.get('source') == 'cache')}")
+    else:
+        lines.append(f"- Richieste all'Edge: {len(app)}; mesh dalla cache: "
+                     f"{sum(1 for e in events if e.get('source') == 'cache')}")
     lines.append("")
+    lines += ondevice_lines(folder, session, device_rows, device_load)
 
     if app:
         first = _first_of_run(app)
@@ -265,12 +276,13 @@ def summarize(folder: Path) -> str:
 
     lines += accuracy_lines(server)
 
-    edge_ev = [e for e in events if e.get("source") == "edge"]
+    edge_ev = [e for e in events if e.get("source") in ("edge", "device")]
     cache_ev = [e for e in events if e.get("source") == "cache"]
+    where = "sul visore" if link == "device" else "dall'Edge"
     if events:
         lines += ["## Dall'ingresso in vista alla mesh", "",
-                  "- Dall'Edge (in ordine): " + (", ".join(f"{e['object']} {_f(e, 'visible_to_mesh_ms') / 1e3:.1f} s"
-                                                         for e in edge_ev) or "–"),
+                  f"- {where[0].upper() + where[1:]} (in ordine): " +
+                  (", ".join(f"{e['object']} {_f(e, 'visible_to_mesh_ms') / 1e3:.1f} s" for e in edge_ev) or "–"),
                   f"- Dalla cache: {_range([_f(e, 'visible_to_mesh_ms') for e in cache_ev], '{:.1f}')} ms", ""]
 
     package = session.get("package")
@@ -311,14 +323,31 @@ def summarize(folder: Path) -> str:
             quiet = [_f(r, "fps") for r in steady if not after(edge_t + cache_t, r)]
             lines += [f"- fps a regime: {_range(f_vals)}; secondi sotto il 90% dell'obiettivo: {low} "
                       f"({100 * low / len(steady):.0f}%)",
-                      f"- fps nei {MESH_WINDOW_S:.0f} s dopo la prima mesh dall'Edge: {_range(near_first)}; dopo le "
-                      f"altre dall'Edge: {_range(near_edge)}; dopo quelle dalla cache: {_range(near_cache)}; "
+                      f"- fps nei {MESH_WINDOW_S:.0f} s dopo la prima mesh {where}: {_range(near_first)}; dopo le "
+                      f"altre {where}: {_range(near_edge)}; dopo quelle dalla cache: {_range(near_cache)}; "
                       f"lontano dalle mesh: {_range(quiet)}",
                       f"- Frame scartati (Stale) a regime: {sum(int(_f(r, 'stale') or 0) for r in steady)}",
                       f"- Tempo dell'app per frame (App): {_range([_f(r, 'app_ms') for r in steady], '{:.1f}')} ms",
                       f"- Uso CPU / GPU: {_range([_f(r, 'cpu_util') for r in steady], '{:.2f}')} / "
                       f"{_range([_f(r, 'gpu_util') for r in steady], '{:.2f}')}",
                       f"- Temperatura massima: {max((_f(r, 'temp_c') or 0) for r in steady):.0f} °C"]
+            if device_rows:  # the seconds in which the headset was generating a mesh, and the others
+                spans = [(clocks.app(r["timestamp"]) - (_f(r, "total_ms") or 0) / 1e3, clocks.app(r["timestamp"]))
+                         for r in device_rows]
+
+                def generating(r, margin=0.0):
+                    t = float(r["headset_time"])
+                    return any(a - margin <= t <= b + margin for a, b in spans)
+
+                gen = [r for r in steady if generating(r)]
+                rest = [r for r in steady if not generating(r, 1.0)]
+                lines += [f"- **Mentre il visore genera** ({len(gen)} s): fps {_range([_f(r, 'fps') for r in gen])}, "
+                          f"tempo dell'app per frame {_range([_f(r, 'app_ms') for r in gen], '{:.1f}')} ms, uso CPU / "
+                          f"GPU {_range([_f(r, 'cpu_util') for r in gen], '{:.2f}')} / "
+                          f"{_range([_f(r, 'gpu_util') for r in gen], '{:.2f}')}, memoria libera "
+                          f"{_range([_f(r, 'free_mb') for r in gen])} MB",
+                          f"- Quando non genera ({len(rest)} s): fps {_range([_f(r, 'fps') for r in rest])}, memoria "
+                          f"libera {_range([_f(r, 'free_mb') for r in rest])} MB"]
         lines.append("")
     return "\n".join(lines)
 
@@ -359,6 +388,108 @@ def accuracy_lines(server: list[dict]) -> list[str]:
         lines += ["Richieste non riuscite: " + "; ".join(
             f"{r.get('object_id') or '?'} ({r['status']}, dopo {(_f(r, 'server_ms') or 0) / 1e3:.1f} s)"
             for r in failed) + ".", ""]
+    return lines
+
+
+ENCODER_MODES = {"start": "sul visore, all'avvio (poi liberato)", "demand": "sul visore, a ogni richiesta",
+                 "pc": "calcolato sul PC"}
+
+
+def obj_triangles(path: Path):
+    """The triangle soup of an OBJ written by the app (3 'v' lines per triangle, MeshPad's frame)."""
+    import numpy as np
+
+    rows = [line.split()[1:4] for line in Path(path).read_text(encoding="utf-8").splitlines() if line.startswith("v ")]
+    v = np.asarray(rows, dtype=np.float64)
+    return v[: len(v) // 3 * 3].reshape(-1, 3, 3)
+
+
+def ondevice_quality(folder: Path, scene: str) -> dict:
+    """Accuracy of every mesh the app generated, computed here as the edge server does (triangles_to_mesh, canonical
+    frame, quality_metrics against data/scenes/<scene>/<id>_ref.npy): {mesh file name: metrics or None}."""
+    meshes = sorted((Path(folder) / "meshes").glob("*.obj"))
+    if not meshes:
+        return {}
+    import numpy as np
+
+    root = Path(__file__).resolve().parents[1]
+    if str(root / "models") not in sys.path:
+        sys.path.insert(0, str(root / "models"))
+    from mesh_wrappers.mesh_io import canonical, quality_metrics, triangles_to_mesh
+
+    out = {}
+    for path in meshes:
+        oid = path.stem[16:].rsplit("_a", 1)[0]  # yyyyMMdd_HHmmss_<object>_a<attempt>
+        ref = root / "data" / "scenes" / scene / f"{oid}_ref.npy"
+        q = None
+        if ref.exists():
+            mesh = canonical(triangles_to_mesh(obj_triangles(path)))
+            q = quality_metrics(mesh, np.load(ref)[:, :3]) if len(mesh.faces) else None  # as edge.server.load_references
+        out[path.name] = q
+    return out
+
+
+def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dict]) -> list[str]:
+    """Meshes generated by the headset itself (ondevice_timings.csv): settings, loading, one row per attempt."""
+    if not rows and not load:
+        return []
+    cfg = session.get("ondevice") or {}
+    first = rows[0] if rows else {}
+    lines = ["## Generazione sul visore (nessun server)", ""]
+    model = cfg.get("model") or first.get("model", "?")
+    backend = (cfg.get("backend") or first.get("backend", "?")).upper()
+    lines.append(f"- {model}, Sentis {backend}, pesi del decoder in {cfg.get('precision') or first.get('precision', '?')}, "
+                 f"encoder {ENCODER_MODES.get(cfg.get('encoder') or first.get('encoder'), '?')}, speculatore "
+                 f"{'sì' if str(cfg.get('speculator', first.get('speculator', '1'))).lower() in ('true', '1') else 'no'}"
+                 + (f", limite {cfg['max_new_tokens']} token, rinuncia dopo {cfg['time_budget_s']:.0f} s"
+                    if cfg.get("max_new_tokens") and cfg.get("time_budget_s") else "")
+                 + (", lettura dalla GPU sincrona" if cfg.get("sync_readback") else "")
+                 + (f", solo {', '.join(cfg['objects'])}" if cfg.get("objects") else ""))
+    parts = {}
+    for r in load:
+        parts.setdefault(r.get("part", "?"), []).append(r)
+    if parts:
+        desc = []
+        for part, label in (("encoder", "encoder"), ("decoder", "decoder e speculatore"), ("conditions", "token degli schizzi")):
+            for r in parts.get(part, []):
+                desc.append(f"{label} {_f(r, 'seconds') or 0:.1f} s ({_f(r, 'mb') or 0:.0f} MB)")
+        enc = [_f(r, "seconds") for r in parts.get("encode", [])]
+        if enc:
+            desc.append(f"codifica degli schizzi {_range(enc, '{:.1f}')} s ciascuno ({len(enc)})")
+        ready = parts.get("ready", [])
+        if ready:
+            desc.append(f"pronto {_f(ready[-1], 'seconds') or 0:.1f} s dopo l'avvio")
+        lines.append("- Caricamento: " + "; ".join(desc))
+    quality = ondevice_quality(folder, cfg.get("scene") or "demo_room")
+    if rows:
+        lines += ["", "Un tentativo per riga (una sequenza che non si decodifica viene ricampionata con il seme "
+                  "successivo, come sul server). F-score calcolato su questo PC dalla mesh scaricata dal visore, come "
+                  "fa il server.", "",
+                  "| Oggetto | Tentativo | Token | Passi | Prefill [ms] | Decodifica [s] | Token/s | Passo [ms] "
+                  "(mediana) | Triangoli | Esito | F-score | Totale [s] |",
+                  "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+        for r in rows:
+            if r.get("shown") == "1":
+                outcome = "mostrata"
+            elif r.get("timed_out") == "1":
+                outcome = "tempo scaduto"
+            elif r.get("detokenize_error") == "1":
+                outcome = "non decodificata"
+            elif r.get("truncated") == "1":
+                outcome = "troncata"
+            else:
+                outcome = "scartata"
+            q = quality.get(r.get("mesh_file") or "")
+            fs = f"{q['fscore@0.01']:.2f}" if q else "–"
+            lines.append("| " + " | ".join([
+                r.get("object", "?"), r.get("attempt", ""), r.get("tokens", ""), r.get("steps", ""),
+                f"{_f(r, 'prefill_ms') or 0:.0f}", f"{(_f(r, 'decode_ms') or 0) / 1e3:.1f}", f"{_f(r, 'tokens_per_s') or 0:.1f}",
+                f"{_f(r, 'step_ms_p50') or 0:.0f}", r.get("triangles", ""), outcome, fs,
+                f"{(_f(r, 'total_ms') or 0) / 1e3:.1f}"]) + " |")
+        tps = [_f(r, "tokens_per_s") for r in rows]
+        rss = [_f(r, "rss_mb") for r in rows]
+        lines += ["", f"- Velocità: {_range(tps, '{:.1f}')} token/s; memoria dell'app (RSS) {_range(rss)} MB"]
+    lines.append("")
     return lines
 
 

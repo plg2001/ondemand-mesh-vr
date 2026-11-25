@@ -7,7 +7,8 @@ using Debug = UnityEngine.Debug;
 /// <summary>
 /// Loads a .glb that is already in memory (the body of the edge server's answer) as a child of this GameObject, in
 /// its local frame, and logs how long it took. The GltfImport stays alive while its mesh is shown: disposing it
-/// frees the mesh. Used by SceneObject (one per scene object) and by PointCloudScene's warm-up.
+/// frees the mesh. Used by SceneObject (one per scene object) and by PointCloudScene's warm-up. ShowMesh shows a
+/// mesh built in the app instead (the model running on the headset), which it then owns.
 /// </summary>
 public class RuntimeMeshLoader : MonoBehaviour
 {
@@ -26,8 +27,34 @@ public class RuntimeMeshLoader : MonoBehaviour
 
     GameObject _current;
     GltfImport _currentImport;  // owns the meshes of _current: disposing it frees them
+    Mesh _ownedMesh;            // or a mesh built in the app (ShowMesh), destroyed with it
 
-    void OnDestroy() => _currentImport?.Dispose();
+    void OnDestroy()
+    {
+        _currentImport?.Dispose();
+        if (_ownedMesh != null)
+            Destroy(_ownedMesh);
+    }
+
+    /// <summary>Shows a mesh built in the app (generated on the headset) instead of the current one; takes it over.</summary>
+    public void ShowMesh(Mesh mesh, string label)
+    {
+        var timer = Stopwatch.StartNew();
+        var root = new GameObject("GeneratedMesh");
+        root.transform.SetParent(transform, false);
+        root.AddComponent<MeshFilter>().sharedMesh = mesh;
+        var r = root.AddComponent<MeshRenderer>();
+        if (overrideMaterial != null)
+            r.sharedMaterial = overrideMaterial;
+        Clear();
+        _current = root;
+        _ownedMesh = mesh;
+        timer.Stop();
+        LastLoadMs = timer.Elapsed.TotalMilliseconds;
+        LastTriangles = (int)(mesh.GetIndexCount(0) / 3);
+        LastVertices = mesh.vertexCount;
+        Debug.Log($"[RuntimeMeshLoader] shown '{label}' (built on the headset): {LastLoadMs:F1} ms, {LastTriangles} triangles");
+    }
 
     /// <summary>Loads a .glb that is already in memory, e.g. the body of the edge server's answer.</summary>
     public async Task<bool> LoadFromBytes(byte[] glb, string label)
@@ -49,8 +76,11 @@ public class RuntimeMeshLoader : MonoBehaviour
         if (_current != null)
             Destroy(_current);
         _currentImport?.Dispose();
+        if (_ownedMesh != null)
+            Destroy(_ownedMesh);
         _current = null;
         _currentImport = null;
+        _ownedMesh = null;
         LastTriangles = LastVertices = 0;
     }
 

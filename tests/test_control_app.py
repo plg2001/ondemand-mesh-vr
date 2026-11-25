@@ -32,7 +32,8 @@ def test_exe_is_built_from_these_sources():
 
 def test_every_option_the_panel_passes_exists():
     known = set()
-    for script in ("edge/server.py", "tools/quest/quest.py", "tools/setup_pc.py", "benchmarks/requirements_tables.py"):
+    for script in ("edge/server.py", "tools/quest/quest.py", "tools/setup_pc.py", "benchmarks/requirements_tables.py",
+                   "models/export_ondevice.py"):
         known |= set(re.findall(r'add_argument\(\s*"(--[a-z0-9-]+)"', (ROOT / script).read_text(encoding="utf-8")))
     used = set()
     for path in SOURCES:  # string literals that start with an option: "--backend", "--server-args=" + ...

@@ -34,7 +34,8 @@ sealed class MainForm : Form
     int historyIndex;
     ConsoleTab activeConsole;
     Page currentPage;
-    RailEntry railServer, railHeadset, railResults, railTools;
+    RailEntry railServer, railDevice, railHeadset, railResults, railTools;
+    Page toolsPage;
     string[] sessions = new string[0];
     DateTime sessionsCheckedAt = DateTime.MinValue;
     SplitContainer split;
@@ -54,6 +55,7 @@ sealed class MainForm : Form
     public ServerPage ServerPage { get; private set; }
     public HeadsetPage HeadsetPage { get; private set; }
     public ResultsPage ResultsPage { get; private set; }
+    public DevicePage DevicePage { get; private set; }
 
     public MainForm(Repo repo, string snapshotDir)
     {
@@ -87,9 +89,11 @@ sealed class MainForm : Form
         Controls.Add(split);
 
         ServerPage = new ServerPage(this);
+        DevicePage = new DevicePage(this);
         HeadsetPage = new HeadsetPage(this);
         ResultsPage = new ResultsPage(this);
-        pages.AddRange(new Page[] { ServerPage, HeadsetPage, ResultsPage, new ToolsPage(this) });
+        toolsPage = new ToolsPage(this);
+        pages.AddRange(new Page[] { ServerPage, DevicePage, HeadsetPage, ResultsPage, toolsPage });
         var pageHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
         foreach (var page in pages) pageHost.Controls.Add(page);
         split.Panel1.Controls.Add(pageHost);
@@ -132,7 +136,8 @@ sealed class MainForm : Form
         railHeadset = new RailEntry("Visore", 2, true);
         railResults = new RailEntry("Risultati", 2, false);
         railTools = new RailEntry("Strumenti", 2, true);
-        rail.AddRange(new[] { railServer, railHeadset, railResults, railTools });
+        railDevice = new RailEntry("Sul visore", 2, true);
+        rail.AddRange(new[] { railServer, railDevice, railHeadset, railResults, railTools });
         for (int i = 0; i < pages.Count; i++)
         {
             var target = pages[i];
@@ -460,7 +465,7 @@ sealed class MainForm : Form
             MessageBox.Show(this, $"Manca l'ambiente Python del progetto:\n{Repo.VenvPython}\n\n" +
                                   "Preparalo dalla pagina Strumenti > «Prepara questo PC» (fa quello che faceva setup_pc.bat).",
                             "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            ShowPage(pages[3]);
+            ShowPage(toolsPage);
             return null;
         }
         return Run(kind, title, Repo.VenvPython, args, true, exited);
@@ -640,6 +645,10 @@ sealed class MainForm : Form
                 break;
         }
 
+        // the model on the headset itself: green = the app generates by itself, amber blinking = being copied
+        var device = DevicePage.Rail();
+        Show(railDevice, device.Lamp, device.Blink, device.Lines);
+
         // the measured sessions saved
         if ((DateTime.Now - sessionsCheckedAt).TotalSeconds >= 10) SessionsChanged();
         var newest = sessions.OrderByDescending(name => name, StringComparer.Ordinal).FirstOrDefault();
@@ -778,7 +787,7 @@ sealed class MainForm : Form
         ShowPage(ServerPage);
         ServerPage.ToggleAdvanced(true);
         ShowRequests();
-        await Shot("5_Opzioni_e_richieste");
+        await Shot($"{pages.Count + 1}_Opzioni_e_richieste");
         Close();
     }
 }

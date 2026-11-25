@@ -9,6 +9,9 @@ Windows: EdgeControl.exe in the repository root runs all of these from one windo
     python tools/quest/quest.py logs           # live Unity logs of the app (Ctrl+C to stop)
     python tools/quest/quest.py pull           # copy the CSV timings from the headset to benchmarks/results/quest/
     python tools/quest/quest.py session usb    # one measured session (usb | wifi): server, fps, results, summary
+    python tools/quest/quest.py ondevice push  # MeshPad on the headset itself (no server): package + settings
+    python tools/quest/quest.py session device # measured session of the model running on the headset
+    python tools/quest/quest.py ondevice off   # back to the edge server (ondevice status / clear)
 
 USB mode uses "adb reverse": on the headset, 127.0.0.1:8000 is forwarded to this PC's port 8000, so the app's default
 address works unchanged, with no Wi-Fi and no firewall rule. It tests the pipeline, not the Wi-Fi.
@@ -24,6 +27,12 @@ removed, so the app's requests really travel over the Wi-Fi (the server log reco
 machine, started there with --host 0.0.0.0): it is not started here, and at the end its log rows and saved meshes
 of this session are fetched over HTTP (GET /requests, /meshes). The clocks of headset, this PC and that server are
 all measured, so the summary lines them up even if the three differ or sit in different time zones.
+
+`ondevice push` copies a model packaged by models/export_ondevice.py (checkpoints/ondevice/<model>/, ~1.9 GB for
+MeshPad; only the files that changed) to <app data>/ondevice/<model>/ and writes ondevice.json with how to run it
+(backend, precision, encoder, speculator, limits): at its next start the app generates the meshes by itself with Unity
+Sentis, without any server. `session device` measures such a run: fps, the app's CSVs (ondevice_timings.csv,
+ondevice_load.csv) and the OBJ meshes it generated, whose accuracy the summary computes here on the PC.
 
 adb: from PATH, ANDROID_SDK_ROOT / ANDROID_HOME, the usual Android SDK folder, Meta Quest Developer Hub or the one in
 Unity's Android Build Support, on Windows, Linux and macOS (Linux: `sudo apt install adb` is enough).
@@ -55,6 +64,11 @@ from benchmarks.quest_report import FPS_FIELDS, parse_vrapi_line, write_report  
 
 PROJECT_SETTINGS = ROOT / "unity" / "OnDemandMeshVR" / "ProjectSettings" / "ProjectSettings.asset"
 OVERRIDE_FILE = "edge_server.txt"  # must match EdgeClient.ServerOverrideFile
+ONDEVICE_FILE = "ondevice.json"  # must match OnDevice.OnDeviceSettings.FileName: present = the app generates by itself
+ONDEVICE_DIR = "ondevice"  # packages on the headset: <files>/ondevice/<model>/ (models/export_ondevice.py)
+ONDEVICE_MESHES = "ondevice_meshes"  # meshes the app generated (OBJ, MeshPad's frame), for the accuracy on the PC
+ONDEVICE_RESULTS = ("ondevice_timings.csv", "ondevice_load.csv")
+ONDEVICE_PACKAGES = ROOT / "checkpoints" / "ondevice"
 RESULT_FILES = ("edge_timings.csv", "ondemand_events.csv")
 ADB = "adb.exe" if os.name == "nt" else "adb"
 GUIDE = "README.md, section 8"
@@ -189,6 +203,13 @@ def cmd_check(adb: Adb, args) -> int:
         override = adb.shell("cat", f"{app_files_dir(package)}/{OVERRIDE_FILE}")
         print("server address on the headset: " + (override if override.startswith("http")
                                                     else "default of the app (http://127.0.0.1:8000)"))
+        try:
+            ondevice = json.loads(remote_text(adb, f"{app_files_dir(package)}/{ONDEVICE_FILE}") or "null")
+        except ValueError:
+            ondevice = None
+        print("model on the headset: " + (f"{ondevice.get('model')} ({ondevice.get('backend')}, "
+                                          f"{ondevice.get('precision')}): the app generates by itself, no server"
+                                          if ondevice else "none (the app uses the edge server)"))
     reverse = adb.run("reverse", "--list").stdout.strip()
     print("USB tunnel: " + (reverse.replace("\n", "; ") if reverse else "off"))
     print("edge server on this PC: " + ("running" if server_answers(f"http://127.0.0.1:{args.port}") else "not running"))
@@ -320,14 +341,15 @@ def cmd_logs(adb: Adb, args) -> int:
         return 0
 
 
-def pull_files(adb: Adb, package: str, dest: Path) -> int:
+def pull_files(adb: Adb, package: str, dest: Path, names=RESULT_FILES, optional=ONDEVICE_RESULTS) -> int:
+    """The app's CSVs to dest; the `optional` ones (on-device runs) only if the app wrote them."""
     copied = 0
-    for name in RESULT_FILES:
+    for name in (*names, *optional):
         r = adb.run("pull", f"{app_files_dir(package)}/{name}", str(dest / name))
         if r.returncode == 0:
             copied += 1
             print(f"copied {name} ({(dest / name).stat().st_size} bytes)")
-        else:
+        elif name in names:
             print(f"{name}: not on the headset yet (no reconstruction logged?)")
     return copied
 
@@ -346,6 +368,125 @@ def cmd_pull(adb: Adb, args) -> int:
         dest.rmdir()
         return 1
     print(f"saved in {dest}")
+    return 0
+
+
+# ----------------------------------------------------------------------------- models on the headset
+def ondevice_settings(args) -> dict:
+    """What the app reads from ondevice.json (OnDevice.OnDeviceSettings): which package, and how to run it."""
+    return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend,
+            "precision": args.precision, "encoder": args.encoder, "speculator": not args.no_speculator,
+            "sync_readback": args.sync_readback, "max_new_tokens": args.max_new_tokens,
+            "time_budget_s": args.time_budget_s, "attempts": args.attempts, "seed": args.seed, "scene": args.scene,
+            "objects": [o for o in (args.objects or "").split(",") if o]}
+
+
+def remote_text(adb: Adb, path: str) -> str:
+    r = adb.run("shell", "cat", path)
+    return r.stdout if r.returncode == 0 else ""
+
+
+def remote_size(adb: Adb, path: str) -> Optional[int]:
+    out = adb.shell("stat", "-c", "%s", path)
+    return int(out) if out.isdigit() else None
+
+
+def push_text(adb: Adb, text: str, remote: str) -> bool:
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, newline="\n", encoding="utf-8") as f:
+        f.write(text if text.endswith("\n") else text + "\n")  # EdgeControl reads it with cat: end on a newline
+        tmp = f.name
+    try:
+        return adb.run("push", tmp, remote).returncode == 0
+    finally:
+        os.unlink(tmp)
+
+
+def export_package(model: str, scene: Optional[str]) -> int:
+    cmd = [sys.executable, str(ROOT / "models" / "export_ondevice.py"), "--model", model]
+    if scene:
+        cmd += ["--scene", scene]
+    print("Packaging the model for the headset: " + " ".join(cmd[1:]), flush=True)
+    return subprocess.call(cmd, cwd=ROOT)
+
+
+def cmd_ondevice(adb: Adb, args) -> int:
+    if args.action == "export":  # no headset needed
+        return export_package(args.model, args.scene if args.encoder == "pc" else None)
+    if not require_device(adb):
+        return 1
+    package, _ = project_android_settings()
+    if not package:
+        print(f"Cannot read the app's package name from {PROJECT_SETTINGS}")
+        return 1
+    files = app_files_dir(package)
+    settings_path = f"{files}/{ONDEVICE_FILE}"
+    if args.action == "off":
+        adb.shell("rm", "-f", settings_path)
+        print("The app is back to the edge server (its model files stay on the headset: 'ondevice clear' removes "
+              "them). Restart the app.")
+        return 0
+    if args.action == "clear":
+        adb.shell("rm", "-rf", f"{files}/{ONDEVICE_DIR}", settings_path)
+        print("Model files removed from the headset; the app uses the edge server.")
+        return 0
+    if args.action == "status":
+        current = remote_text(adb, settings_path).strip()
+        print("on the headset: " + (f"the app generates by itself ({ONDEVICE_FILE}):\n{current}" if current
+                                    else "the app uses the edge server (no ondevice.json)"))
+        listing = adb.run("shell", "ls", "-l", f"{files}/{ONDEVICE_DIR}/*").stdout.strip()
+        print("model files:\n" + (listing or "  none"))
+        return 0
+
+    # push: the package (only the files that differ), then the settings the app starts with
+    folder = ONDEVICE_PACKAGES / args.model
+    if not (folder / "manifest.json").exists():
+        if not args.export:
+            print(f"No package in {folder}: run python models/export_ondevice.py (or add --export).")
+            return 1
+        if export_package(args.model, args.scene if args.encoder == "pc" else None) != 0:
+            return 1
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    names = [f["name"] for f in manifest["files"].values()]
+    settings = ondevice_settings(args)
+    if args.encoder == "pc":  # the encoder's output for the scene's sketches, computed on this PC
+        cond = (manifest.get("conditions") or {}).get(args.scene)
+        if cond is None:
+            if not args.export or export_package(args.model, args.scene) != 0:
+                print(f"No condition tokens for the scene {args.scene}: python models/export_ondevice.py "
+                      f"--scene {args.scene} (or add --export).")
+                return 1
+            manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+            cond = manifest["conditions"][args.scene]
+        names.append(cond["name"])
+        settings["conditions"] = cond["name"]
+    remote_dir = f"{files}/{ONDEVICE_DIR}/{args.model}"
+    adb.shell("mkdir", "-p", remote_dir)
+    try:
+        remote_id = json.loads(remote_text(adb, f"{remote_dir}/manifest.json") or "{}").get("id")
+    except ValueError:
+        remote_id = None
+    pushed = 0
+    for name in names:
+        local = folder / name
+        size = local.stat().st_size
+        if remote_id == manifest["id"] and remote_size(adb, f"{remote_dir}/{name}") == size:
+            print(f"{name}: already on the headset ({size / 2**20:.0f} MB)")
+            continue
+        print(f"copying {name} ({size / 2**20:.0f} MB) to the headset...", flush=True)
+        t0 = time.time()
+        if subprocess.call([adb.path, "push", str(local), f"{remote_dir}/{name}"]) != 0:
+            print(f"Could not copy {name}: is there enough space on the headset? ('ondevice status')")
+            return 1
+        print(f"  {size / 2**20 / max(time.time() - t0, 1e-3):.0f} MB/s", flush=True)
+        pushed += 1
+    if not push_text(adb, json.dumps(manifest, indent=2), f"{remote_dir}/manifest.json") or \
+            not push_text(adb, json.dumps(settings, indent=2), settings_path):
+        print("Could not write the settings on the headset: start the app once (it creates its data folder).")
+        return 1
+    print(f"\n{manifest.get('display', args.model)} ready on the headset ({pushed} files copied): "
+          f"{args.backend.upper()}, {args.precision}, encoder {args.encoder}, speculator "
+          f"{'off' if args.no_speculator else 'on'}, objects {', '.join(settings['objects']) or 'all'}. "
+          f"Restart the app: it generates the meshes by itself, no server.")
     return 0
 
 
@@ -501,6 +642,22 @@ def copy_server_rows(src: Path, dest: Path, start: float, end: float) -> int:
     return len(keep)
 
 
+def pull_ondevice_meshes(adb: Adb, package: str, dest: Path, since_headset: float,
+                         utc_offset: Optional[int]) -> int:
+    """The OBJ meshes the app generated since a time of the headset's clock: their names start with its local time
+    (yyyyMMdd_HHmmss_<object>_a<attempt>.obj)."""
+    remote = f"{app_files_dir(package)}/{ONDEVICE_MESHES}"
+    names = [n for n in adb.run("shell", "ls", remote).stdout.split() if n.endswith(".obj")]
+    zone = dt.timezone(dt.timedelta(seconds=utc_offset)) if utc_offset is not None else None
+    first = dt.datetime.fromtimestamp(since_headset - 2, zone).strftime("%Y%m%d_%H%M%S")
+    pulled = 0
+    for name in sorted(n for n in names if n[:15] >= first):
+        dest.mkdir(parents=True, exist_ok=True)
+        if adb.run("pull", f"{remote}/{name}", str(dest / name)).returncode == 0:
+            pulled += 1
+    return pulled
+
+
 def cmd_session(adb: Adb, args) -> int:
     serial = require_device(adb)
     if not serial:
@@ -517,7 +674,23 @@ def cmd_session(adb: Adb, args) -> int:
     # 1. link
     local = f"http://127.0.0.1:{args.port}"
     remote = args.server.rstrip("/") if args.server else None
-    if remote:
+    ondevice = None
+    if args.link == "device":  # the app generates by itself: no server, the cable only carries the fps log
+        try:
+            ondevice = json.loads(remote_text(adb, f"{app_files_dir(package)}/{ONDEVICE_FILE}") or "null")
+        except ValueError:
+            ondevice = None
+        if not ondevice:
+            print("The app is not set to generate by itself: copy a model first (EdgeControl, page Sul visore, or "
+                  "python tools/quest/quest.py ondevice push).")
+            return 1
+        if remote:
+            print("Note: --server is ignored in a session on the headset.")
+            remote = None
+        url, host = None, None
+        print(f"on the headset: {ondevice.get('model')} ({ondevice.get('backend')}, {ondevice.get('precision')}, "
+              f"encoder {ondevice.get('encoder')}), no edge server. Keep the cable plugged in: it carries the fps log.")
+    elif remote:
         if args.link != "wifi":
             print("--server needs the wifi link: the USB tunnel only reaches this PC.")
             return 1
@@ -566,8 +739,8 @@ def cmd_session(adb: Adb, args) -> int:
 
     # 2. server, with a log of its own when this session starts it
     server_proc, server_log = None, dest / "edge_requests.csv"
-    if remote:
-        pass  # running on the other PC
+    if remote or ondevice:
+        pass  # running on the other PC, or no server at all
     elif server_answers(local):
         if args.link == "wifi" and not server_answers(url):
             print("An edge server is running but only for this PC (127.0.0.1): stop it (close its window, or "
@@ -631,16 +804,23 @@ def cmd_session(adb: Adb, args) -> int:
     elif server_proc:
         server_proc.terminate()
         server_proc.wait(timeout=10)
-    else:
+    elif not ondevice:
         print(f"copied {copy_server_rows(SERVER_LOG, server_log, started, ended)} rows of the server log")
-    pull_files(adb, package, dest)
+    pull_files(adb, package, dest, names=ONDEVICE_RESULTS if ondevice else RESULT_FILES,
+               optional=RESULT_FILES if ondevice else ONDEVICE_RESULTS)
+    utc_offset = headset_utc_offset(adb)
+    if ondevice:
+        n = pull_ondevice_meshes(adb, package, dest / "meshes", started + (offset_start or 0.0), utc_offset)
+        print(f"copied {n} meshes generated on the headset")
     model = adb.shell("getprop", "ro.product.model")
     session = {"link": args.link, "server_url": url, "package": package, "headset": model,
                "started_pc": started, "ended_pc": ended,
                "clock_offset_s": {"start": offset_start, "end": offset_end},
-               "headset_utc_offset_s": headset_utc_offset(adb),
-               "server_args": "(server on another PC)" if remote else args.server_args,
+               "headset_utc_offset_s": utc_offset,
+               "server_args": "(server on another PC)" if remote else "(no server)" if ondevice else args.server_args,
                "app_restarted": not args.no_restart, "fps_rows": fps.rows}
+    if ondevice:
+        session["ondevice"] = ondevice
     if remote:
         info = server_health(remote)
         session.update(server_remote=True, server_clock_offset_s={"start": server_offset_start,
@@ -670,8 +850,30 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--ip", default=None, help="this PC's address to give the headset (default: detected)")
     sub.add_parser("logs", help="live Unity logs from the headset")
     sub.add_parser("pull", help="copy the CSV timings from the headset")
+    p = sub.add_parser("ondevice", help="a model that runs on the headset itself, with no server")
+    p.add_argument("action", choices=("push", "off", "status", "clear", "export"),
+                   help="push: copy the package and the settings (the app then generates by itself); off: back to "
+                        "the edge server; status; clear: remove the model files; export: only package it on this PC")
+    p.add_argument("--model", default="meshpad", choices=("meshpad",), help="model (only MeshPad so far)")
+    p.add_argument("--backend", default="gpu", choices=("gpu", "cpu"), help="Sentis backend on the headset")
+    p.add_argument("--precision", default="fp16", choices=("fp16", "fp32"),
+                   help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32")
+    p.add_argument("--encoder", default="start", choices=("start", "demand", "pc"),
+                   help="sketch encoder: on the headset at start for every object (then freed), on the headset at "
+                        "each request (kept in memory), or computed on this PC (--scene)")
+    p.add_argument("--no-speculator", action="store_true", help="one token per decoder pass (MeshPad without it)")
+    p.add_argument("--sync-readback", action="store_true",
+                   help="wait for the GPU on the main thread: faster generation, frames held up to ~50 ms")
+    p.add_argument("--max-new-tokens", type=int, default=4000, help="token limit of a mesh (default 4000)")
+    p.add_argument("--time-budget-s", type=float, default=300, help="give up on a mesh after this (default 300)")
+    p.add_argument("--attempts", type=int, default=3, help="sequences that do not decode are sampled again")
+    p.add_argument("--seed", type=int, default=0, help="first seed of the sampling")
+    p.add_argument("--scene", default="demo_room", help="scene of the sketches for --encoder pc")
+    p.add_argument("--objects", default="", help="only these object ids (comma-separated), e.g. box_01; default all")
+    p.add_argument("--export", action="store_true", help="package the model on this PC first, if needed")
     p = sub.add_parser("session", help="one measured session: link, server, fps, results and summary")
-    p.add_argument("link", choices=("usb", "wifi"), help="how the app reaches the edge server")
+    p.add_argument("link", choices=("usb", "wifi", "device"),
+                   help="how the app reaches the edge server; device = the app generates by itself (ondevice push)")
     p.add_argument("--server-args", default=DEFAULT_SERVER_ARGS, help="options for edge.server (default: mock, 2 s)")
     p.add_argument("--server", default=None,
                    help="wifi: use the edge server already running on another PC, e.g. http://192.168.1.50:8000")
@@ -689,7 +891,7 @@ def main(argv=None) -> int:
               "if it says 'no permissions', add a udev rule for vendor 2833). " + f"See {GUIDE}")
         return 1
     commands = {"check": cmd_check, "install": cmd_install, "usb": cmd_usb, "wifi": cmd_wifi, "logs": cmd_logs,
-                "pull": cmd_pull, "session": cmd_session}
+                "pull": cmd_pull, "ondevice": cmd_ondevice, "session": cmd_session}
     return commands[args.command](Adb(adb_path), args)
 
 

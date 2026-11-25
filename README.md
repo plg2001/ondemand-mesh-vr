@@ -16,6 +16,8 @@ quando entra nel campo visivo, strumenti per misurare le sessioni sul visore.
 **Fase 3, dagli schizzi 2D** (sezione 9, dal 18 novembre 2026): [MeshPad](https://derkleineli.github.io/meshpad/), un
 modello autoregressivo che genera la mesh da uno schizzo (un'immagine dei bordi dell'oggetto), integrato come gli altri
 modelli e nel server Edge. Il lavoro delle fasi 1 e 2 è archiviato sul disco esterno (`docs/stato_progetto.md`, sezione 0).
+Dal 24 novembre MeshPad può girare anche **sul visore stesso**, senza server, per misurare quanto calano le prestazioni
+(sezione 9.2).
 
 Documentazione:
 - [`docs/stato_progetto.md`](docs/stato_progetto.md): **da leggere per primo**. Dove siamo, cosa è stato misurato, cosa non è verificato, cosa resta da fare.
@@ -51,6 +53,7 @@ models/                     wrapper dei modelli (NON è un package Python: vedi 
   setup_models.py           clona i repo ufficiali a commit fissati + scarica i pesi (lock: upstream.lock.json)
   test_inference.py         CLI di inferenza / profiling (modalità real | mock | auto)
   test_meshpad.py           MeshPad sugli schizzi: tempi, memoria, accuratezza (sezione 9)
+  export_ondevice.py        pacchetto di MeshPad per il visore (Sentis), con verifica contro l'originale (sezione 9.2)
   specs/*.yaml              iperparametri architetturali (letti dai sorgenti ufficiali) per mock e stimatore
   mesh_wrappers/            wrapper per modello, shim FlashAttention-2→SDPA, I/O point cloud, export mesh
 data/inputs/                generate_pointclouds.py → nuvole .ply/.xyz/.npy da 100 a 8192 punti + manifest.json
@@ -66,13 +69,15 @@ EdgeControl.exe             pannello di controllo per Windows (doppio clic): ser
                             preparazione del PC, con una console (sezione 8.1); sorgenti in tools/control/
 tools/quest/quest.py        strumenti per il Quest da riga di comando: verifica, installazione, sessioni di misura,
                             server via cavo o Wi-Fi, log (vedi sezione 8); EdgeControl li usa
-unity/OnDemandMeshVR/       progetto Unity 6.3 (template VR): client che chiede le mesh al server e le mostra
+unity/OnDemandMeshVR/       progetto Unity 6.3 (template VR): client che chiede le mesh al server e le mostra,
+                            o le genera da solo sul visore (Assets/Scripts/OnDevice, sezione 9.2)
 tests/                      test unitari (pytest)
 third_party/, checkpoints/  codice e pesi upstream (scaricati, non versionati)
                             checkpoints/huggingface/  = pesi MeshAnything V2, FastMesh, OPT (cache HF spostata qui)
                             checkpoints/treemeshgpt/  = pesi TreeMeshGPT (Google Drive)
                             checkpoints/meshpad/      = pesi MeshPad (Google Drive degli autori)
                             checkpoints/torch/        = cache di torch.hub (RADIO v2.5-H, l'encoder di MeshPad)
+                            checkpoints/ondevice/     = pacchetti per il visore (export_ondevice.py)
 ```
 
 > `models/` non contiene `__init__.py` di proposito: FastMesh ha un package top-level chiamato `models`,
@@ -457,9 +462,10 @@ clic e si sceglie cosa fare. Non va installato (usa il .NET Framework 4.8 che c'
 terminali: esegue gli stessi script del progetto (`python -m edge.server`, `tools/quest/quest.py`, `tools/setup_pc.py`)
 e ne mostra l'output nella console in basso.
 
-- **A sinistra, sempre visibili**: le quattro pagine, ognuna con il suo stato e una spia (verde = acceso o collegato,
+- **A sinistra, sempre visibili**: le cinque pagine, ognuna con il suo stato e una spia (verde = acceso o collegato,
   ambra lampeggiante = in avvio, rossa = guasto, grigia = spento): il server (cosa ricostruisce, se è raggiungibile dalla
-  rete, quante richieste), il visore (collegato via cavo, da autorizzare, batteria, app aperta; senza cavo, l'ultima
+  rete, quante richieste), il modello sul visore (se l'app genera da sola e con quale modello), il visore (collegato
+  via cavo, da autorizzare, batteria, app aperta; senza cavo, l'ultima
   richiesta arrivata via Wi-Fi), le sessioni salvate (quante, l'ultima) e, sotto Strumenti, questo PC (indirizzo in
   rete, memoria e uso della GPU). I pulsanti verdi avviano qualcosa, i rossi lo fermano.
 - **Server**: (1) chi lo usa: *Simulatore Unity su questo PC* (`python -m edge.server`, risponde solo a questo PC),
@@ -478,6 +484,10 @@ e ne mostra l'output nella console in basso.
   «Termina senza salvare» (o «Interrompi» nella scheda Sessione), dopo una conferma, ferma sessione e server e cancella la
   cartella della sessione.
   Chiudere l'app durante una sessione chiede se terminarla e salvarla prima.
+- **Sul visore**: MeshPad fatto girare dal visore stesso, senza server (sezione 9.2): come (GPU o CPU, pesi fp16 o
+  fp32, dove si codificano gli schizzi, speculatore, lettura sincrona, limiti, quali oggetti), il pacchetto su questo PC e sul visore,
+  «Prepara sul PC», «Copia e attiva», «Torna al server», «Togli dal visore» e la «Sessione sul visore» (stessi pulsanti
+  di fine sessione della pagina Server).
 - **Visore**: stato (modello, Android, batteria, app installata e quando, indirizzo del server usato dall'app, tunnel
   USB, indirizzo Wi-Fi del visore), «Controllo completo», «Installa e avvia» (avvisa quando l'APK sul PC è più recente di
   quella installata), Avvia / Riavvia / Chiudi l'app, dove l'app cerca il server (Wi-Fi di questo PC, cavo USB, un
@@ -576,6 +586,65 @@ con un cubo). Il pannello nel visore mostra `input sketch` o `input points`; nel
 3. **Nel visore**: la scatola davanti arriva in circa 7 s; poi, girandosi, un oggetto alla volta (sulla GT 1030 circa
    10-30 s l'uno: lampada la più veloce, libreria la più lenta). Le mesh restano in memoria: tornando a guardare un
    oggetto, ricompare subito.
+
+### 9.2 MeshPad *sul* visore, senza server
+
+L'app può generare le mesh **da sola, sul Quest**, senza nessun server: fa girare MeshPad con **Sentis**, la libreria di
+inferenza di Unity (`com.unity.ai.inference`, già nel progetto). Serve a misurare quanto calano le prestazioni rispetto
+all'Edge. Per ora c'è solo MeshPad (gli altri modelli hanno architetture diverse e vanno portati uno per uno).
+
+**Come funziona.**
+1. Sul PC `models/export_ondevice.py` scrive un **pacchetto** in `checkpoints/ondevice/meshpad/` (1,84 GB): i pesi di
+   MeshPad in file safetensors, senza cambiarne i valori (fp16 come nel checkpoint), con le matrici già trasposte e le
+   parti fisse di RADIO calcolate una volta (posizioni per 224×224, token iniziali).
+2. `quest.py ondevice push` lo copia sul visore (`<dati dell'app>/ondevice/meshpad/`, solo i file cambiati) e scrive
+   `ondevice.json` con le impostazioni scelte. All'avvio l'app lo legge: se c'è, non cerca il server.
+3. L'app costruisce le reti in C# (`Assets/Scripts/OnDevice/`): encoder RADIO, decoder OPT-350M con la cache
+   chiavi/valori scritta sul posto da un compute shader, speculatore, campionamento e decodifica dei token come
+   MeshPad. I pesi vanno direttamente sulla GPU del visore, un tensore alla volta (mai due copie in memoria).
+4. Il resto è come con l'Edge: un oggetto alla volta quando entra in vista, cache, etichette, pannello (riga
+   `On the headset READY`, token e token/s durante la generazione). Ogni mesh è salvata in `ondevice_meshes/` (OBJ) e
+   ogni tentativo in `ondevice_timings.csv`; il riassunto della sessione ne calcola l'accuratezza **sul PC**, con lo
+   stesso codice del server.
+
+**Verificato su questo PC** (24 novembre, GT 1030, Sentis GPU): l'implementazione di riferimento in Python del
+pacchetto dà gli stessi token di MeshPad originale (`export_ondevice.py --check`), e il codice C# dà gli stessi token
+del riferimento, sia in modo deterministico sia campionando con lo stesso seme (autotest, sotto). **Non ancora provato
+sul visore.**
+
+**Da EdgeControl**, pagina **Sul visore**: scegli come farlo girare, poi «Copia e attiva» (la prima volta un paio di
+minuti per 1,9 GB via cavo), poi «Sessione sul visore», guarda gli oggetti, «Termina e salva». «Torna al server» fa
+tornare l'app all'Edge (i file restano sul visore); «Togli dal visore» li cancella. Serve l'APK nuovo (sezione 9.1,
+punto 2).
+
+| Opzione | Scelte | Cosa cambia |
+|---|---|---|
+| Calcolo | GPU, CPU | dove Sentis esegue le reti; la GPU è anche quella che disegna la scena |
+| Pesi | fp16, fp32 | decoder in memoria: 0,7 GB convertiti a ogni uso, o 1,4 GB senza conversioni (più veloce) |
+| Schizzi | sul visore all'avvio, sul visore a ogni richiesta, calcolati sul PC | all'avvio: l'encoder (1,2 GB) codifica tutti gli schizzi e poi viene liberato; a ogni richiesta: resta in memoria e il tempo per oggetto lo comprende; sul PC: niente encoder sul visore |
+| Speculatore | sì, no | circa 2,7 token per passo invece di 1 |
+| Lettura sincrona | sì, no | aspetta la GPU senza cedere il frame: più veloce, fps più bassi |
+| Limiti | 300 s, 4000 token | di una mesh (MeshPad ne ammette fino a 10083 token; la cache cresce di 0,19 MB a token) |
+| Quali oggetti | tutti, solo questi | come `--objects` del server: gli altri restano schizzi (e all'avvio non vengono codificati). Per la prima prova basta la scatola: sul visore ogni oggetto può richiedere minuti |
+
+```powershell
+python models\export_ondevice.py                    # pacchetto (una volta, circa 30 s); --scene demo_room per «calcolati sul PC»
+python models\export_ondevice.py --check            # riferimento contro MeshPad originale (CPU, qualche minuto)
+python tools\quest\quest.py ondevice push --backend gpu --precision fp16 --encoder start --objects box_01
+python tools\quest\quest.py session device          # sessione di misura senza server
+python tools\quest\quest.py ondevice off            # di nuovo con il server Edge
+```
+
+**Autotest del codice C#** (con l'editor di Unity chiuso; codice di uscita 0 = superato), contro i dati scritti da
+`export_ondevice.py --fixtures`:
+
+```powershell
+& "C:\Program Files\Unity\Hub\Editor\6000.3.26f1\Editor\Unity.exe" -batchmode -projectPath unity\OnDemandMeshVR -executeMethod OnDeviceSelfTest.RunFromCommandLine -logFile selftest.log
+```
+
+Opzioni: `-ondeviceBackend cpu`, `-ondevicePrecision fp32`, `-ondeviceParts decoder`. `OnDeviceSelfTest.ReconstructFromCommandLine`
+fa invece tutto il percorso dell'app (caricamento, generazione, CSV e OBJ in `%USERPROFILE%\AppData\LocalLow\DefaultCompany\OnDemandMeshVR`).
+Nell'editor, in Play: `PointCloudScene` → **On Device In Editor** genera le mesh sul PC con il pacchetto di `checkpoints`.
 
 ## Note e limiti noti
 

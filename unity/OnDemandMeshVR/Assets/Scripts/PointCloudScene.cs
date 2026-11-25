@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
+using OnDevice;
 using UnityEngine;
 using UnityEngine.XR.Interaction.Toolkit.Locomotion;
 using Debug = UnityEngine.Debug;
@@ -24,6 +25,8 @@ using Debug = UnityEngine.Debug;
 ///
 /// Works in the Editor and on Quest (Android). On the headset a status panel below the line of sight shows the
 /// server state and the frame rate; the server address can be changed without a rebuild (tools/quest/quest.py).
+/// With ondevice.json in persistentDataPath (quest.py ondevice push; EdgeControl: Sul visore) there is no server:
+/// the headset generates the meshes itself with Sentis (Scripts/OnDevice), one at a time, from the sketches.
 /// Context menu (three dots of the component, during Play): Reconstruct all objects / Remove all meshes /
 /// Retry failed objects / Print memory report.
 /// </summary>
@@ -134,6 +137,17 @@ public class PointCloudScene : MonoBehaviour
     [Tooltip("Write edge_timings.csv and ondemand_events.csv in Application.persistentDataPath")]
     public bool logToCsv = true;
 
+    [Header("Model on the headset (no server)")]
+    [Tooltip("Editor only: generate the meshes here with the package of models/export_ondevice.py instead of asking " +
+             "the edge server. On the headset ondevice.json decides (quest.py ondevice push, EdgeControl: Sul visore).")]
+    public bool onDeviceInEditor;
+
+    [Tooltip("Package for On Device In Editor; empty = checkpoints/ondevice/meshpad of the repository")]
+    public string onDevicePackageInEditor = "";
+
+    [Tooltip("On Device In Editor: Sentis backend (gpu, cpu) and decoder weights (fp16, fp32)")]
+    public string onDeviceBackendInEditor = "gpu", onDevicePrecisionInEditor = "fp16";
+
     readonly List<SceneObject> _objects = new List<SceneObject>();
     readonly Plane[] _planes = new Plane[6];
     SceneManifest _manifest;
@@ -141,6 +155,7 @@ public class PointCloudScene : MonoBehaviour
     SceneObject _inFlight;       // the object whose mesh is being fetched (one at a time)
     double _inFlightSince;       // when its request started (Time.realtimeSinceStartupAsDouble)
     EdgeClient.Health _health;   // last /health answer: model, typical time, time budget
+    OnDeviceReconstructor _onDevice;  // not null: the headset generates the meshes itself, no server
     bool _busy;                  // ReconstructAll running
     bool _loaded;
     bool _sketchesInUse;         // what the objects currently show and send (see UseSketches)
@@ -162,9 +177,13 @@ public class PointCloudScene : MonoBehaviour
     public IReadOnlyList<SceneObject> Objects => _objects;
     public string EffectiveServerUrl => _client?.BaseUrl ?? serverUrl;
 
-    /// <summary>Objects show and send their sketch rather than their points (Input; Auto follows the server).</summary>
-    bool UseSketches => input == InputMode.Sketch ||
+    /// <summary>Objects show and send their sketch rather than their points (Input; Auto follows the server; the
+    /// model on the headset, MeshPad, takes sketches).</summary>
+    bool UseSketches => input == InputMode.Sketch || _onDevice != null ||
                         (input == InputMode.Auto && _health != null && (_health.input == "sketch" || _health.input == "both"));
+
+    /// <summary>Meshes can be asked for: the server answers /health, or the model on the headset is loaded.</summary>
+    bool CanServe => _onDevice != null ? _onDevice.State == OnDeviceReconstructor.Status.Ready : _serverOk;
 
     void Awake()
     {
@@ -186,17 +205,32 @@ public class PointCloudScene : MonoBehaviour
         if (disableStickLocomotion && (!Application.isEditor || disableStickLocomotionInEditor))
             DisableStickLocomotion();
         _client = new EdgeClient(EdgeClient.ResolveUrl(serverUrl), timeoutSeconds);
+        var onDevice = OnDeviceSettings.Load();
+        if (Application.isEditor && onDeviceInEditor)
+        {
+            onDevice ??= new OnDeviceSettings();
+            onDevice.package = onDevicePackageInEditor.Length > 0 ? onDevicePackageInEditor
+                : System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..", "..", "checkpoints", "ondevice", "meshpad"));
+            onDevice.backend = onDeviceBackendInEditor;
+            onDevice.precision = onDevicePrecisionInEditor;
+        }
+        if (onDevice != null)
+            _onDevice = new OnDeviceReconstructor(onDevice);
         if (showStatusPanel && (statusPanelInEditor || !Application.isEditor))
         {
             var cam = CurrentCamera();
             if (cam != null)
                 _panel = HeadsetStatusPanel.Create(cam.transform);
         }
-        _ = CheckServer();
+        if (_onDevice == null)
+            _ = CheckServer();
         _loaded = await LoadSceneAsync();
         if (!_loaded || this == null)
             return;
-        Debug.Log($"[PointCloudScene] mode: {mode}, queue order: {queueOrder}, edge server: {_client.BaseUrl}");
+        Debug.Log($"[PointCloudScene] mode: {mode}, queue order: {queueOrder}, " +
+                  (_onDevice != null ? $"meshes generated on the headset: {_onDevice.Settings.Label}" : $"edge server: {_client.BaseUrl}"));
+        if (_onDevice != null)  // the encoder (if any) and the decoder: tens of seconds, the scene is already visible
+            _ = _onDevice.LoadAsync(_objects.Where(o => o != null && o.HasSketch).Select(o => (o.objectId, o.SketchPng)).ToList());
         if (warmUpMeshLoading)
             await WarmUpMeshLoadingAsync();  // the first request takes seconds anyway: no need to hold it back
         if (this != null && mode == Mode.ReconstructAllOnStart)
@@ -425,7 +459,7 @@ public class PointCloudScene : MonoBehaviour
         // Poll /health all the time, not only when the server is down: otherwise a server that disappears is noticed
         // only by the next request, which may never come (nothing in view needs a mesh). Not while a request is
         // running: its failure would tell us anyway, and a busy server could answer /health late.
-        if (Time.unscaledTime >= _nextServerCheck && _inFlight == null && !_busy)
+        if (_onDevice == null && Time.unscaledTime >= _nextServerCheck && _inFlight == null && !_busy)
             _ = CheckServer();
         if (_panel != null && Time.unscaledTime >= _nextPanelUpdate)
         {
@@ -482,7 +516,7 @@ public class PointCloudScene : MonoBehaviour
                 if (o != null && o.inView && o.state == SceneObject.State.PointsOnly && o.HasCachedMesh)
                     _ = ServeFromCache(o);  // sets the state synchronously, so it is not picked up twice
 
-        if (_inFlight == null && !_busy && _serverOk)
+        if (_inFlight == null && !_busy && CanServe)
         {
             var next = PickNext(cam.transform, now);
             if (next != null)
@@ -537,6 +571,8 @@ public class PointCloudScene : MonoBehaviour
             ? retryAfterSeconds  // requests were paused until /health answered: the server is back, ask again
             : Math.Min(retryAfterSeconds * Math.Pow(2, Math.Max(0, o.FailedAttempts - 1)), MaxRetryPauseSeconds);
 
+    void OnDestroy() => _onDevice?.Dispose();  // frees the model's memory (GPU buffers) at once
+
     /// <summary>Asks the edge for the object's mesh. One at a time: the others wait for their turn.</summary>
     async Task Serve(SceneObject o)
     {
@@ -546,6 +582,11 @@ public class PointCloudScene : MonoBehaviour
         try
         {
             var waitedMs = WaitedMs(o);
+            if (_onDevice != null)
+            {
+                await ServeOnDevice(o, durationKey, waitedMs);
+                return;
+            }
             var row = await o.ReconstructAsync(_client, "on-demand", cacheMeshes);
             if (this == null || o == null)
                 return;
@@ -575,6 +616,31 @@ public class PointCloudScene : MonoBehaviour
         }
     }
 
+    /// <summary>Generates the object's mesh on the headset (no server), as Serve does with the edge.</summary>
+    async Task ServeOnDevice(SceneObject o, string durationKey, double waitedMs)
+    {
+        // an object without a sketch fails at once ("no sketch encoded"): Refused, not asked again
+        var r = await o.ReconstructOnDeviceAsync(_onDevice, cacheMeshes);
+        if (this == null || o == null || r == null)
+            return;
+        var g = r.Last;
+        if (!r.Ok)
+        {
+            if (o.NotServedByChoice)
+                return;  // not one of ondevice.json's objects: counted as "not served", no alarm
+            _lastEvent = $"<color=#ff6060>{o.objectId}: {r.Error}</color> ({o.LastFailure}" +
+                         $"{(o.WillRetry ? $", retry in {RetryPause(o):F0} s" : ", not retried")})";
+            return;
+        }
+        PlayerPrefs.SetFloat(durationKey, (float)(r.TotalMs / 1000.0));
+        PlayerPrefs.Save();
+        var how = $"generated on the headset ({_onDevice.Settings.Label}): {g.Tokens.Count} tokens in {g.Steps} steps, " +
+                  $"{g.TokensPerSecond:F1} tokens/s, prefill {g.PrefillMs:F0} ms, attempt {r.Attempts}, " +
+                  $"{o.MeshTriangles} triangles, mesh built in {o.LastLoadMs:F1} ms";
+        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, how,
+                 $"{o.objectId}: {r.TotalMs / 1000:F1} s on the headset ({g.Tokens.Count} tokens, {g.TokensPerSecond:F0}/s)");
+    }
+
     /// <summary>Shows a mesh kept in memory: no network, so it does not wait for the edge request in flight.</summary>
     async Task ServeFromCache(SceneObject o)
     {
@@ -594,27 +660,34 @@ public class PointCloudScene : MonoBehaviour
     void LogOnDemand(SceneObject o, EdgeTimingLog.Row? row, double waitedMs)
     {
         var fromCache = row == null;
+        if (!fromCache && logToCsv)
+            EdgeTimingLog.Append(row.Value);
+        LogEvent(o, fromCache ? "cache" : "edge", row?.RoundTripMs ?? 0, row?.ServerMs ?? 0, row?.BytesDown ?? 0, waitedMs,
+                 fromCache ? "from the cache, no request" : EdgeTimingLog.Describe(row.Value),
+                 fromCache ? null : $"{o.objectId}: {{0:F2}} s (round trip {row.Value.RoundTripMs:F0} ms, network {row.Value.NetworkMs:F0} ms)");
+    }
+
+    /// <summary>The on-demand event of an object that has just got its mesh: Console, panel and ondemand_events.csv.
+    /// source: edge, device (generated on the headset) or cache; panelLine null = "<id>: N ms (cache)", {0} = seconds.</summary>
+    void LogEvent(SceneObject o, string source, double roundTripMs, double serverMs, int bytesDown, double waitedMs,
+                  string how, string panelLine)
+    {
         var visibleToMeshMs = o.VisibleSince >= 0 ? (Time.realtimeSinceStartupAsDouble - o.VisibleSince) * 1e3 : 0;
         o.VisibleSince = -1;  // served: the next waiting period starts the next time it needs a mesh
         var inView = _objects.Count(x => x != null && x.inView);
         var shown = _objects.Count(x => x != null && x.state == SceneObject.State.MeshReady);
-        var how = fromCache ? "from the glb cache, no request to the edge" : EdgeTimingLog.Describe(row.Value);
         Debug.Log($"[PointCloudScene] {o.objectId}: in view -> mesh shown in {visibleToMeshMs:F0} ms " +
                   $"(waited {waitedMs:F0} ms before its request) | {how} | meshes shown {shown}/{_objects.Count}");
-        _lastEvent = fromCache
-            ? $"{o.objectId}: {visibleToMeshMs:F0} ms (cache)"
-            : $"{o.objectId}: {visibleToMeshMs / 1000:F2} s (round trip {row.Value.RoundTripMs:F0} ms, " +
-              $"network {row.Value.NetworkMs:F0} ms)";
+        _lastEvent = panelLine == null ? $"{o.objectId}: {visibleToMeshMs:F0} ms (cache)"
+                                       : string.Format(panelLine, visibleToMeshMs / 1000);
         if (!logToCsv)
             return;
-        if (row != null)
-            EdgeTimingLog.Append(row.Value);
         EdgeTimingLog.AppendOnDemand(new EdgeTimingLog.OnDemandEvent
         {
-            ObjectId = o.objectId, Source = fromCache ? "cache" : "edge",
+            ObjectId = o.objectId, Source = source,
             VisibleToMeshMs = visibleToMeshMs, WaitedMs = waitedMs,
-            RoundTripMs = row?.RoundTripMs ?? 0, ServerMs = row?.ServerMs ?? 0, LoadMs = o.LastLoadMs,
-            Triangles = o.MeshTriangles, BytesDown = row?.BytesDown ?? 0,
+            RoundTripMs = roundTripMs, ServerMs = serverMs, LoadMs = o.LastLoadMs,
+            Triangles = o.MeshTriangles, BytesDown = bytesDown,
             ObjectsInView = inView, MeshesShown = shown
         });
     }
@@ -624,9 +697,21 @@ public class PointCloudScene : MonoBehaviour
         var sb = new StringBuilder();
         sb.Append($"<b>On-demand mesh</b>   {_fps:F0} fps   mode {mode}   input {(_sketchesInUse ? "sketch" : "points")}   " +
                   $"sticks {(_locomotionOff >= 0 ? "off" : "on")}\n");
-        sb.Append(_serverOk
-            ? $"Edge <color=#70ff70>OK</color> {EffectiveServerUrl} ({_serverInfo})\n"
-            : $"Edge <color=#ff6060>NOT REACHABLE</color> {EffectiveServerUrl}\n<size=80%>{_serverInfo}</size>\n");
+        if (_onDevice != null)
+            sb.Append(_onDevice.State switch
+            {
+                OnDeviceReconstructor.Status.Ready =>
+                    $"On the headset <color=#70ff70>READY</color> {_onDevice.Settings.Label} (in {_onDevice.ReadySeconds:F0} s, " +
+                    $"weights {_onDevice.WeightBytes / 1048576.0:F0} MB)\n",
+                OnDeviceReconstructor.Status.Loading =>
+                    $"On the headset <color=#ffd760>LOADING</color> {_onDevice.Settings.Label}: {_onDevice.Info} " +
+                    $"({Time.realtimeSinceStartup:F0} s)\n",
+                _ => $"On the headset <color=#ff6060>FAILED</color> {_onDevice.Settings.Label}\n<size=80%>{_onDevice.Info}</size>\n"
+            });
+        else
+            sb.Append(_serverOk
+                ? $"Edge <color=#70ff70>OK</color> {EffectiveServerUrl} ({_serverInfo})\n"
+                : $"Edge <color=#ff6060>NOT REACHABLE</color> {EffectiveServerUrl}\n<size=80%>{_serverInfo}</size>\n");
         if (_loaded)
         {
             var inView = _objects.Count(o => o != null && o.inView);
@@ -655,8 +740,12 @@ public class PointCloudScene : MonoBehaviour
     {
         var o = _inFlight;
         var elapsed = Time.realtimeSinceStartupAsDouble - _inFlightSince;
-        var model = _health != null && _health.label.Length > 0 ? _health.label : "edge";
+        var model = _onDevice != null ? _onDevice.Settings.Label + " on the headset"
+            : _health != null && _health.label.Length > 0 ? _health.label : "edge";
         var sb = new StringBuilder($"<color=#ffd760>Reconstructing <b>{o.objectId}</b></color> ({model}): {elapsed:F0} s");
+        var g = _onDevice?.Current;
+        if (g != null)
+            sb.Append($", {g.Tokens.Count} tokens, {g.TokensPerSecond:F1}/s");
         var (estimate, source) = EstimateSeconds(o);
         if (estimate <= 0)
             sb.Append(", no estimate yet");
@@ -664,8 +753,9 @@ public class PointCloudScene : MonoBehaviour
             sb.Append($", about {Math.Ceiling(estimate - elapsed):F0} s left ({source} {estimate:F0} s)");
         else
             sb.Append($", longer than {source} ({estimate:F0} s)");
-        if (_health != null && _health.budget_s > 0)
-            sb.Append($", gives up at {_health.budget_s:F0} s");
+        var budget = _onDevice != null ? _onDevice.Settings.time_budget_s : _health?.budget_s ?? 0;
+        if (budget > 0)
+            sb.Append($", gives up at {budget:F0} s");
         return sb.ToString();
     }
 
@@ -674,14 +764,22 @@ public class PointCloudScene : MonoBehaviour
         var key = DurationKey(o);
         if (key != null && PlayerPrefs.HasKey(key))
             return (PlayerPrefs.GetFloat(key), "last time");
-        if (_health != null && _health.typical_s > 0)
+        if (_onDevice == null && _health != null && _health.typical_s > 0)
             return (_health.typical_s, "typical");
         return (0, "");
     }
 
-    /// <summary>PlayerPrefs key of how long this object took with the server's current model (null: model unknown).</summary>
-    string DurationKey(SceneObject o) =>
-        _health == null || _health.model.Length == 0 ? null : $"edge_seconds/{_health.backend}/{_health.model}/{o.objectId}";
+    /// <summary>PlayerPrefs key of how long this object took with the server's current model (null: model unknown),
+    /// or with the model on the headset and its settings.</summary>
+    string DurationKey(SceneObject o)
+    {
+        if (_onDevice != null)
+        {
+            var s = _onDevice.Settings;
+            return $"ondevice_seconds/{s.model}/{s.backend}/{s.precision}/{s.encoder}/{(s.speculator ? "spec" : "nospec")}/{o.objectId}";
+        }
+        return _health == null || _health.model.Length == 0 ? null : $"edge_seconds/{_health.backend}/{_health.model}/{o.objectId}";
+    }
 
     // ------------------------------------------------------------------ manual / reconstruct-all
     [ContextMenu("Reconstruct all objects")]
@@ -753,6 +851,12 @@ public class PointCloudScene : MonoBehaviour
             {
                 if (this == null || obj == null)
                     return;
+                if (_onDevice != null)
+                {
+                    if (obj.HasSketch && (await obj.ReconstructOnDeviceAsync(_onDevice, cacheMeshes))?.Ok == true)
+                        done++;
+                    continue;
+                }
                 var row = await obj.ReconstructAsync(_client, "scene", cacheMeshes);
                 if (row == null)
                     continue;
