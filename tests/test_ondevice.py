@@ -288,3 +288,44 @@ def test_session_summary_of_a_run_on_the_headset(tmp_path):
     assert "encoder 6.1 s (1210 MB)" in text and "codifica degli schizzi 0.8 s ciascuno (1)" in text
     assert "| box_01 | 1 | 202 | 75 | 891 | 10.9 | 18.6 | 145 | 39 | mostrata | – | 11.9 |" in text
     assert "**Mentre il visore genera** (12 s): fps mediana 20" in text
+
+
+@pytest.mark.parametrize("seeds", [[None, None, None], [0, 1, 2]])
+def test_batched_generation_gives_each_object_its_own_tokens(tmp_path, seeds):
+    """Several sequences in one decoder pass (models/mesh_wrappers/meshpad_batch.py): each gets the tokens and logits it
+    gets alone, greedy and sampled, even when they finish at different passes and leave the batch."""
+    import torch
+
+    from mesh_wrappers.meshpad_batch import BatchedMeshPad, BatchStats
+
+    n = 40
+    cfg, model, spec = _tiny_shapeopt()
+    ref = _tiny_package(tmp_path, cfg, model, spec, n)
+    torch.manual_seed(1)
+    conds = [torch.randn(cfg.cond_length, cfg.hidden_size) for _ in range(3)]
+    alone = [ref.generate(c, seed=s, max_new_tokens=n) for c, s in zip(conds, seeds)]
+    stats = BatchStats()
+    together = BatchedMeshPad(tmp_path).generate(conds, seeds, max_new_tokens=n, stats=stats)
+    for a, t in zip(alone, together):
+        assert t.tokens == a.tokens and t.spec == a.spec and t.steps == a.steps
+    assert stats.passes == max(a.steps for a in alone)
+    assert stats.batch_sizes[0] == 3
+
+
+def test_batched_sequences_leave_the_batch_when_they_finish(tmp_path):
+    import torch
+
+    from mesh_wrappers.meshpad_batch import BatchedMeshPad, BatchStats
+
+    cfg, model, spec = _tiny_shapeopt()
+    with torch.no_grad():  # the "&" token as likely as a frequent coordinate: sampled sequences get different lengths
+        model.lm_head.weight[ondevice.SEP] = model.lm_head.weight[65]
+    ref = _tiny_package(tmp_path, cfg, model, spec, 60)
+    torch.manual_seed(0)
+    conds = [torch.randn(cfg.cond_length, cfg.hidden_size) for _ in range(2)]
+    alone = [ref.generate(c, seed=s, max_new_tokens=60) for c, s in zip(conds, [0, 100])]
+    assert alone[0].steps != alone[1].steps
+    stats = BatchStats()
+    out = BatchedMeshPad(tmp_path).generate(conds, [0, 100], max_new_tokens=60, stats=stats)
+    assert [o.tokens for o in out] == [a.tokens for a in alone]
+    assert stats.passes == max(a.steps for a in alone) and stats.batch_sizes[-1] == 1  # one left the batch

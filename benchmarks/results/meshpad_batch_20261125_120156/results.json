@@ -1,0 +1,252 @@
+{
+  "device": "NVIDIA GeForce GT 1030",
+  "dtype": "fp16",
+  "seed": 0,
+  "max_new_tokens": 2000,
+  "objects": [
+    "box_01",
+    "lamp_01",
+    "table_01",
+    "bench_01",
+    "chair_01",
+    "bookcase_01"
+  ],
+  "runs": [
+    {
+      "group": 1,
+      "total_s": 101.9256717000003,
+      "passes": 1628,
+      "pass_ms_median": 60.86835000019164,
+      "full_batch_pass_ms_median": 60.86835000019164,
+      "peak_mb": 977.71923828125,
+      "same_tokens_as_first": 6,
+      "objects": {
+        "box_01": {
+          "tokens": 202,
+          "steps": 75,
+          "ready_s": 4.332151600000543,
+          "triangles": 39,
+          "detokenize_error": false,
+          "fscore": 0.7409094893673754
+        },
+        "lamp_01": {
+          "tokens": 241,
+          "steps": 92,
+          "ready_s": 9.637375800000427,
+          "triangles": 38,
+          "detokenize_error": false,
+          "fscore": 0.6055146117533361
+        },
+        "table_01": {
+          "tokens": 516,
+          "steps": 185,
+          "ready_s": 20.616143400000055,
+          "triangles": 125,
+          "detokenize_error": false,
+          "fscore": 0.7058384467088956
+        },
+        "bench_01": {
+          "tokens": 899,
+          "steps": 336,
+          "ready_s": 41.22033259999989,
+          "triangles": 171,
+          "detokenize_error": false,
+          "fscore": 0.6911329626286334
+        },
+        "chair_01": {
+          "tokens": 1223,
+          "steps": 454,
+          "ready_s": 70.24352210000052,
+          "triangles": 244,
+          "detokenize_error": false,
+          "fscore": 0.5360814707935769
+        },
+        "bookcase_01": {
+          "tokens": 1295,
+          "steps": 486,
+          "ready_s": 101.92395709999983,
+          "triangles": 240,
+          "detokenize_error": false,
+          "fscore": 0.6470438998997455
+        }
+      }
+    },
+    {
+      "group": 2,
+      "total_s": 67.59893779999993,
+      "passes": 914,
+      "pass_ms_median": 68.98555000020679,
+      "full_batch_pass_ms_median": 71.43335000000661,
+      "peak_mb": 1267.7265625,
+      "same_tokens_as_first": 6,
+      "objects": {
+        "box_01": {
+          "tokens": 202,
+          "steps": 75,
+          "ready_s": 5.134355099999993,
+          "triangles": 39,
+          "detokenize_error": false,
+          "fscore": 0.7409094893673754
+        },
+        "lamp_01": {
+          "tokens": 241,
+          "steps": 92,
+          "ready_s": 6.149780199999896,
+          "triangles": 38,
+          "detokenize_error": false,
+          "fscore": 0.6055146117533361
+        },
+        "table_01": {
+          "tokens": 516,
+          "steps": 185,
+          "ready_s": 19.01551960000006,
+          "triangles": 125,
+          "detokenize_error": false,
+          "fscore": 0.7058384467088956
+        },
+        "bench_01": {
+          "tokens": 899,
+          "steps": 336,
+          "ready_s": 28.807342399999925,
+          "triangles": 171,
+          "detokenize_error": false,
+          "fscore": 0.6911329626286334
+        },
+        "chair_01": {
+          "tokens": 1223,
+          "steps": 454,
+          "ready_s": 65.21968330000027,
+          "triangles": 244,
+          "detokenize_error": false,
+          "fscore": 0.5360814707935769
+        },
+        "bookcase_01": {
+          "tokens": 1295,
+          "steps": 486,
+          "ready_s": 67.59624239999994,
+          "triangles": 240,
+          "detokenize_error": false,
+          "fscore": 0.6470438998997455
+        }
+      }
+    },
+    {
+      "group": 3,
+      "total_s": 55.30862479999996,
+      "passes": 671,
+      "pass_ms_median": 79.61560000012469,
+      "full_batch_pass_ms_median": 80.95480000019961,
+      "peak_mb": 1342.033203125,
+      "same_tokens_as_first": 6,
+      "objects": {
+        "box_01": {
+          "tokens": 202,
+          "steps": 75,
+          "ready_s": 5.7460130999998,
+          "triangles": 39,
+          "detokenize_error": false,
+          "fscore": 0.7409094893673754
+        },
+        "lamp_01": {
+          "tokens": 241,
+          "steps": 92,
+          "ready_s": 6.905789999999797,
+          "triangles": 38,
+          "detokenize_error": false,
+          "fscore": 0.6055146117533361
+        },
+        "table_01": {
+          "tokens": 516,
+          "steps": 185,
+          "ready_s": 12.554183799999919,
+          "triangles": 125,
+          "detokenize_error": false,
+          "fscore": 0.7058384467088956
+        },
+        "bench_01": {
+          "tokens": 899,
+          "steps": 336,
+          "ready_s": 41.88490150000007,
+          "triangles": 171,
+          "detokenize_error": false,
+          "fscore": 0.6911329626286334
+        },
+        "chair_01": {
+          "tokens": 1223,
+          "steps": 454,
+          "ready_s": 52.9284219000001,
+          "triangles": 244,
+          "detokenize_error": false,
+          "fscore": 0.5360814707935769
+        },
+        "bookcase_01": {
+          "tokens": 1295,
+          "steps": 486,
+          "ready_s": 55.30510129999993,
+          "triangles": 240,
+          "detokenize_error": false,
+          "fscore": 0.6470438998997455
+        }
+      }
+    },
+    {
+      "group": 6,
+      "total_s": 44.157436699999835,
+      "passes": 486,
+      "pass_ms_median": 92.02495000022282,
+      "full_batch_pass_ms_median": 64.2281999998886,
+      "peak_mb": 1341.92822265625,
+      "same_tokens_as_first": 6,
+      "objects": {
+        "box_01": {
+          "tokens": 202,
+          "steps": 75,
+          "ready_s": 5.785273399999824,
+          "triangles": 39,
+          "detokenize_error": false,
+          "fscore": 0.7409094893673754
+        },
+        "lamp_01": {
+          "tokens": 241,
+          "steps": 92,
+          "ready_s": 7.325245399999858,
+          "triangles": 38,
+          "detokenize_error": false,
+          "fscore": 0.6055146117533361
+        },
+        "table_01": {
+          "tokens": 516,
+          "steps": 185,
+          "ready_s": 15.929648299999826,
+          "triangles": 125,
+          "detokenize_error": false,
+          "fscore": 0.7058384467088956
+        },
+        "bench_01": {
+          "tokens": 899,
+          "steps": 336,
+          "ready_s": 30.69057120000025,
+          "triangles": 171,
+          "detokenize_error": false,
+          "fscore": 0.6911329626286334
+        },
+        "chair_01": {
+          "tokens": 1223,
+          "steps": 454,
+          "ready_s": 41.76428759999999,
+          "triangles": 244,
+          "detokenize_error": false,
+          "fscore": 0.5360814707935769
+        },
+        "bookcase_01": {
+          "tokens": 1295,
+          "steps": 486,
+          "ready_s": 44.15149610000026,
+          "triangles": 240,
+          "detokenize_error": false,
+          "fscore": 0.6470438998997455
+        }
+      }
+    }
+  ]
+}

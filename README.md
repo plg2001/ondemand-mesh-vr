@@ -646,6 +646,13 @@ Opzioni: `-ondeviceBackend cpu`, `-ondevicePrecision fp32`, `-ondeviceParts deco
 fa invece tutto il percorso dell'app (caricamento, generazione, CSV e OBJ in `%USERPROFILE%\AppData\LocalLow\DefaultCompany\OnDemandMeshVR`).
 Nell'editor, in Play: `PointCloudScene` → **On Device In Editor** genera le mesh sul PC con il pacchetto di `checkpoints`.
 
+### 9.3 Più oggetti insieme sull'Edge
+
+`models/mesh_wrappers/meshpad_batch.py` fa avanzare più oggetti nello stesso passaggio del decoder (ognuno con i token
+che avrebbe da solo); `python models/test_meshpad_batch.py` confronta i sei oggetti della scena uno alla volta, a gruppi di
+2, 3 e tutti insieme (`--groups`, `--device`, `--dtype`). Sulla GT 1030: la scena intera in 44 s invece di 102.
+Risultati in `benchmarks/results/meshpad_batch_<data>/`. Non è ancora usato dal server.
+
 ## Note e limiti noti
 
 - **Windows e VRAM**: con la "CUDA Sysmem Fallback Policy" del driver (attiva di default) le allocazioni
