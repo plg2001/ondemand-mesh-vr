@@ -1,158 +1,160 @@
 # ondemand-mesh-vr
 
-Ricostruzione **on-demand** di mesh 3D da point cloud sparse per visori VR standalone
-(Meta Quest 2 / Quest 3S) tramite inferenza assistita da un nodo **Edge**.
+**On-demand** reconstruction of 3D meshes from sparse point clouds for standalone VR headsets
+(Meta Quest 2 / Quest 3S), with inference assisted by an **Edge** node.
 
-**Fase 1, costo dei modelli** (sezioni 1-7):
-- integrazione di tre modelli generativi point-cloud→mesh dello stato dell'arte:
+**Phase 1, cost of the models** (sections 1-7):
+- integration of three state-of-the-art point-cloud→mesh generative models:
   [MeshAnything V2](https://github.com/buaacyw/MeshAnythingV2), [FastMesh](https://github.com/jhkim0759/FastMesh)
-  e [TreeMeshGPT](https://github.com/sail-sg/TreeMeshGPT);
-- una suite di benchmark che misura latenza, memoria e dimensione della mesh prodotta;
-- una stima della fattibilità sul SoC dei visori, che motiva l'offloading sull'Edge.
+  and [TreeMeshGPT](https://github.com/sail-sg/TreeMeshGPT);
+- a benchmark suite that measures latency, memory and the size of the mesh produced;
+- an estimate of feasibility on the headsets' SoC, which motivates offloading to the Edge.
 
-**Fase 2, prototipo on demand** (sezione 8): server Edge, app Unity per il Quest 2 che chiede la mesh di un oggetto
-quando entra nel campo visivo, strumenti per misurare le sessioni sul visore.
+**Phase 2, on-demand prototype** (section 8): Edge server, Unity app for the Quest 2 that asks for an object's mesh
+when the object enters the field of view, tools to measure sessions on the headset.
 
-**Fase 3, dagli schizzi 2D** (sezione 9, dal 18 novembre 2026): [MeshPad](https://derkleineli.github.io/meshpad/), un
-modello autoregressivo che genera la mesh da uno schizzo (un'immagine dei bordi dell'oggetto), integrato come gli altri
-modelli e nel server Edge. Il lavoro delle fasi 1 e 2 è archiviato sul disco esterno (`docs/stato_progetto.md`, sezione 0).
-Dal 24 novembre MeshPad può girare anche **sul visore stesso**, senza server, per misurare quanto calano le prestazioni
-(sezione 9.2).
+**Phase 3, from 2D sketches** (section 9, since 18 November 2026): [MeshPad](https://derkleineli.github.io/meshpad/), an
+autoregressive model that generates the mesh from a sketch (an image of the object's edges), integrated like the other
+models and into the Edge server. The work of phases 1 and 2 is archived on the external disk
+(`docs/stato_progetto.md`, section 0). Since 24 November MeshPad can also run **on the headset itself**, with no server,
+to measure how much performance drops (section 9.2).
 
-Documentazione:
-- [`docs/stato_progetto.md`](docs/stato_progetto.md): **da leggere per primo**. Dove siamo, cosa è stato misurato, cosa non è verificato, cosa resta da fare.
-- [`docs/requisiti_calcolo.md`](docs/requisiti_calcolo.md): analisi di VRAM/RAM, banda, FLOPs ed energia, e incompatibilità con ARM64/Horizon OS.
-- [`docs/metodologia_benchmark.md`](docs/metodologia_benchmark.md): come si misura, le formule di stima e i limiti.
-- [`docs/risultati_benchmark.md`](docs/risultati_benchmark.md): tabelle generate dai report in `benchmarks/results/final_*`.
+Documentation (the documents in `docs/` are in Italian):
+- [`docs/stato_progetto.md`](docs/stato_progetto.md): **read this first**. Where the project stands, what was measured, what is not verified, what is left to do.
+- [`docs/requisiti_calcolo.md`](docs/requisiti_calcolo.md): analysis of VRAM/RAM, bandwidth, FLOPs and energy, and incompatibilities with ARM64/Horizon OS.
+- [`docs/metodologia_benchmark.md`](docs/metodologia_benchmark.md): how measurements are taken, the estimation formulas and their limits.
+- [`docs/risultati_benchmark.md`](docs/risultati_benchmark.md): tables generated from the reports in `benchmarks/results/final_*`.
 
-**In sintesi (Fase 1):**
-- **Costo indipendente dalla densità.** Il costo è dominato dal decoding autoregressivo, che è
-  memory-bound: ogni token rilegge ~0,6 GB di pesi.
-  - Non dipende dalla densità della nuvola: con 100, 500 o 2048 punti la latenza per token cambia di ±4%.
-  - Dipende dal numero di facce generate.
-- **Misure su hardware di classe mobile** (GeForce GT 1030, banda simile all'Adreno 650 del Quest 2):
-  - MeshAnything V2 genera ~23 token/s, cioè 74 s per un semplice box;
-  - su una forma più complessa non termina in 25 minuti.
-- **Misure su CPU desktop:**
-  - FastMesh produce una mesh completa (1 112 vertici) in 225 s;
-  - MeshAnything V2 e TreeMeshGPT richiederebbero circa 7–8 minuti per 800 facce.
-- **Stime roofline sul visore**, validate entro il 20% sulla GPU locale a contesto breve (ottimistiche
-  a contesto lungo):
-  - per una mesh da 800 facce in fp16, da ~27 s (FastMesh) a ~3,6 min (MeshAnything V2) sul Quest 2;
-  - fino a ~2,6% di batteria per mesh;
-  - dal 35% al 57% del budget di memoria dell'app.
-- **Offloading.** Su un nodo Edge con GPU moderna la stessa generazione richiede secondi, e la rete
-  (pochi KB in upload, decine di KB in download) è trascurabile.
+**In short (Phase 1):**
+- **Cost independent of density.** The cost is dominated by autoregressive decoding, which is
+  memory-bound: every token reads ~0.6 GB of weights again.
+  - It does not depend on the density of the cloud: with 100, 500 or 2048 points the latency per token changes by ±4%.
+  - It depends on the number of faces generated.
+- **Measurements on mobile-class hardware** (GeForce GT 1030, bandwidth similar to the Quest 2's Adreno 650):
+  - MeshAnything V2 generates ~23 tokens/s, that is 74 s for a simple box;
+  - on a more complex shape it does not finish within 25 minutes.
+- **Measurements on a desktop CPU:**
+  - FastMesh produces a complete mesh (1,112 vertices) in 225 s;
+  - MeshAnything V2 and TreeMeshGPT would need about 7–8 minutes for 800 faces.
+- **Roofline estimates on the headset**, validated within 20% on the local GPU with a short context (optimistic
+  with a long context):
+  - for an 800-face mesh in fp16, from ~27 s (FastMesh) to ~3.6 min (MeshAnything V2) on the Quest 2;
+  - up to ~2.6% of the battery per mesh;
+  - from 35% to 57% of the app's memory budget.
+- **Offloading.** On an Edge node with a modern GPU the same generation takes seconds, and the network
+  (a few KB up, tens of KB down) is negligible.
 
 ---
 
-## Struttura
+## Layout
 
 ```
-models/                     wrapper dei modelli (NON è un package Python: vedi nota sotto)
-  setup_models.py           clona i repo ufficiali a commit fissati + scarica i pesi (lock: upstream.lock.json)
-  test_inference.py         CLI di inferenza / profiling (modalità real | mock | auto)
-  test_meshpad.py           MeshPad sugli schizzi: tempi, memoria, accuratezza (sezione 9)
-  export_ondevice.py        pacchetto di MeshPad per il visore (Sentis), con verifica contro l'originale (sezione 9.2)
-  specs/*.yaml              iperparametri architetturali (letti dai sorgenti ufficiali) per mock e stimatore
-  mesh_wrappers/            wrapper per modello, shim FlashAttention-2→SDPA, I/O point cloud, export mesh
-data/inputs/                generate_pointclouds.py → nuvole .ply/.xyz/.npy da 100 a 8192 punti + manifest.json
-data/outputs/               mesh generate (.obj / .glb)
-data/scenes/                build_scene.py + demo_room.yaml → scena di più oggetti salvati come nuvole sparse
-benchmarks/                 profiler, modello FLOPs/memoria, stimatore visore, sweep, riepiloghi
-  device_profiles.yaml      Quest 2, Quest 3S, GPU edge di riferimento, macchina locale (ogni valore con fonte)
-  quest_report.py           riassunto di una sessione sul Quest (rete, caricamento, coda, fps)
-  results/                  report JSON/CSV/Markdown: final_* = Fase 1, quest/ = sessioni sul visore
-docs/                       stato del progetto, analisi dei requisiti, metodologia, risultati
-edge/                       server Edge prototipo (FastAPI): nuvola di punti in ingresso, mesh .glb in uscita
-EdgeControl.exe             pannello di controllo per Windows (doppio clic): server, visore, sessioni, risultati,
-                            preparazione del PC, con una console (sezione 8.1); sorgenti in tools/control/
-tools/quest/quest.py        strumenti per il Quest da riga di comando: verifica, installazione, sessioni di misura,
-                            server via cavo o Wi-Fi, log (vedi sezione 8); EdgeControl li usa
-unity/OnDemandMeshVR/       progetto Unity 6.3 (template VR): client che chiede le mesh al server e le mostra,
-                            o le genera da solo sul visore (Assets/Scripts/OnDevice, sezione 9.2)
-tests/                      test unitari (pytest)
-third_party/, checkpoints/  codice e pesi upstream (scaricati, non versionati)
-                            checkpoints/huggingface/  = pesi MeshAnything V2, FastMesh, OPT (cache HF spostata qui)
-                            checkpoints/treemeshgpt/  = pesi TreeMeshGPT (Google Drive)
-                            checkpoints/meshpad/      = pesi MeshPad (Google Drive degli autori)
-                            checkpoints/torch/        = cache di torch.hub (RADIO v2.5-H, l'encoder di MeshPad)
-                            checkpoints/ondevice/     = pacchetti per il visore (export_ondevice.py)
+models/                     model wrappers (NOT a Python package: see the note below)
+  setup_models.py           clones the official repos at pinned commits + downloads the weights (lock: upstream.lock.json)
+  test_inference.py         inference / profiling CLI (mode real | mock | auto)
+  test_meshpad.py           MeshPad on sketches: times, memory, accuracy (section 9)
+  export_ondevice.py        MeshPad package for the headset (Sentis), checked against the original (section 9.2)
+  specs/*.yaml              architectural hyperparameters (read from the official sources) for mock and estimator
+  mesh_wrappers/            one wrapper per model, FlashAttention-2→SDPA shim, point cloud I/O, mesh export
+data/inputs/                generate_pointclouds.py → .ply/.xyz/.npy clouds from 100 to 8192 points + manifest.json
+data/outputs/               generated meshes (.obj / .glb)
+data/scenes/                build_scene.py + demo_room.yaml → scene of several objects saved as sparse clouds
+benchmarks/                 profiler, FLOPs/memory model, headset estimator, sweeps, summaries
+  device_profiles.yaml      Quest 2, Quest 3S, reference edge GPUs, local machine (every value with its source)
+  quest_report.py           summary of a Quest session (network, loading, queue, fps)
+  results/                  JSON/CSV/Markdown reports: final_* = Phase 1, quest/ = sessions on the headset
+docs/                       project status, requirements analysis, methodology, results
+edge/                       prototype Edge server (FastAPI): point cloud in, .glb mesh out
+EdgeControl.exe             Windows control panel (double click): server, headset, sessions, results,
+                            PC setup, with a console (section 8.1); sources in tools/control/
+tools/quest/quest.py        command-line tools for the Quest: check, install, measured sessions,
+                            server over cable or Wi-Fi, logs (see section 8); EdgeControl uses them
+unity/OnDemandMeshVR/       Unity 6.3 project (VR template): client that asks the server for meshes and shows them,
+                            or generates them by itself on the headset (Assets/Scripts/OnDevice, section 9.2)
+tests/                      unit tests (pytest)
+third_party/, checkpoints/  upstream code and weights (downloaded, not versioned)
+                            checkpoints/huggingface/  = MeshAnything V2, FastMesh, OPT weights (HF cache moved here)
+                            checkpoints/treemeshgpt/  = TreeMeshGPT weights (Google Drive)
+                            checkpoints/meshpad/      = MeshPad weights (the authors' Google Drive)
+                            checkpoints/torch/        = torch.hub cache (RADIO v2.5-H, MeshPad's encoder)
+                            checkpoints/ondevice/     = packages for the headset (export_ondevice.py)
 ```
 
-> `models/` non contiene `__init__.py` di proposito: FastMesh ha un package top-level chiamato `models`,
-> che altrimenti verrebbe oscurato dalla nostra cartella. I nostri moduli stanno in `models/mesh_wrappers/`.
+> `models/` has no `__init__.py` on purpose: FastMesh has a top-level package called `models`,
+> which our folder would otherwise shadow. Our modules live in `models/mesh_wrappers/`.
 
-## 0. Su un PC nuovo (anche quello del laboratorio): un comando
+## 0. On a new PC (the lab's too): one command
 
 ```powershell
 git clone https://github.com/plg2001/ondemand-mesh-vr.git; cd ondemand-mesh-vr
 ```
 
-Poi doppio clic su **`EdgeControl.exe`**, pagina **Strumenti → Prepara / controlla il PC** (si apre anche senza
-l'ambiente Python; «Pesi da» = `--checkpoints-from`, per i pesi da un disco esterno), oppure da terminale
-`py tools\setup_pc.py`.
+Then double-click **`EdgeControl.exe`**, page **Strumenti** (Tools) **→ Prepara / controlla il PC** (prepare / check
+the PC; it opens even without the Python environment; «Pesi da» (weights from) = `--checkpoints-from`, for weights
+taken from an external disk), or from a terminal `py tools\setup_pc.py`. EdgeControl's interface is in Italian: this
+README quotes its labels as they appear on screen.
 
-`tools/setup_pc.py` prepara tutto e si può rilanciare (salta quello che è già fatto; su questo PC controlla soltanto):
-ambiente `.venv` con **Python 3.11** (con `uv`, se c'è, che scarica da solo il 3.11; altrimenti `py -3.11` /
-`python3.11`); **PyTorch 2.7.1 per la scheda del PC** (CUDA 12.8 per le RTX 50, CUDA 11.8 per le altre NVIDIA dalla
-GT 1030 alla RTX 40, CPU senza NVIDIA; `--cuda` la forza) e poi `requirements.txt`; codice dei modelli ai commit
-fissati e **pesi alle revisioni di `models/upstream.lock.json`** (stessi file su ogni PC, controllati con sha256);
-**adb**, se il PC non ne ha uno (Unity, Android SDK, Meta Quest Developer Hub): il pacchetto ufficiale platform-tools di
-Google (circa 7 MB, licenza dell'Android SDK) scaricato in `tools/platform-tools`; nuvole di prova e scena con le nuvole
-di riferimento per l'accuratezza; test. Opzioni: `--dry-run` (mostra soltanto), `--skip-weights`, `--no-tests` (in
-EdgeControl sono le caselle della stessa pagina), `--no-adb`.
+`tools/setup_pc.py` prepares everything and can be run again (it skips what is already done; on this PC it only checks):
+the `.venv` environment with **Python 3.11** (with `uv`, if present, which downloads 3.11 by itself; otherwise
+`py -3.11` / `python3.11`); **PyTorch 2.7.1 for the PC's graphics card** (CUDA 12.8 for the RTX 50 series, CUDA 11.8
+for the other NVIDIA cards from the GT 1030 to the RTX 40 series, CPU without NVIDIA; `--cuda` forces it) and then
+`requirements.txt`; the models' code at the pinned commits and **the weights at the revisions in
+`models/upstream.lock.json`** (the same files on every PC, checked with sha256); **adb**, if the PC has none (Unity,
+Android SDK, Meta Quest Developer Hub): Google's official platform-tools package (about 7 MB, Android SDK licence)
+downloaded into `tools/platform-tools`; test clouds and the scene with the reference clouds for accuracy; tests.
+Options: `--dry-run` (only shows), `--skip-weights`, `--no-tests` (in EdgeControl they are the checkboxes on the same
+page), `--no-adb`.
 
-**Pesi su disco esterno** (11 GB, utile se la rete del laboratorio è lenta o Google Drive blocca TreeMeshGPT): su questo
-PC `python tools/setup_pc.py --export-checkpoints E:/checkpoints` (in EdgeControl: «Esporta i pesi…») copia solo i 6 file dei pesi (10,6 GB, senza i
-doppioni della cache di Hugging Face); sull'altro PC `--checkpoints-from <quella cartella>` li copia e li verifica senza
-scaricare nulla. Senza Python 3.11 sul PC: installarlo da python.org, oppure installare
-[uv](https://docs.astral.sh/uv/), che lo scarica da solo.
+**Weights on an external disk** (11 GB, useful if the lab's network is slow or Google Drive blocks TreeMeshGPT): on
+this PC `python tools/setup_pc.py --export-checkpoints E:/checkpoints` (in EdgeControl: «Esporta i pesi…», export the
+weights) copies only the 6 weight files (10.6 GB, without the duplicates of the Hugging Face cache); on the other PC
+`--checkpoints-from <that folder>` copies and verifies them without downloading anything. With no Python 3.11 on the
+PC: install it from python.org, or install [uv](https://docs.astral.sh/uv/), which downloads it by itself.
 
-Niente dipende da questo PC: percorsi relativi alla cartella del progetto, pesi e cache dentro `checkpoints/`, orari
-dei log in secondi dal 1970 (`t_epoch`) e fuso del visore registrato a ogni sessione, `adb` cercato nei posti usuali,
-`EdgeControl.exe` che non va installato (usa il .NET Framework di Windows). Gli script Python funzionano anche su
-Linux e macOS, ma i due PC del progetto sono Windows.
+Nothing depends on this PC: paths relative to the project folder, weights and caches inside `checkpoints/`, log times
+in seconds since 1970 (`t_epoch`) and the headset's time zone recorded in every session, `adb` searched in the usual
+places, `EdgeControl.exe` that needs no installation (it uses Windows' .NET Framework). The Python scripts also work
+on Linux and macOS, but the project's two PCs run Windows.
 
-## 1. Ambiente (Windows 11, Python 3.11)
+## 1. Environment (Windows 11, Python 3.11)
 
-A mano, se non si usa `setup_pc` (su questo PC è già fatto):
+By hand, if `setup_pc` is not used (on this PC it is already done):
 
 ```powershell
-py -3.11 -m venv .venv                     # open3d 0.18 non ha wheel per Python >= 3.12
+py -3.11 -m venv .venv                     # open3d 0.18 has no wheels for Python >= 3.12
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-pip install --no-cache-dir -r requirements.txt   # torch 2.7.1+cu118 (~2.8 GB), include i kernel Pascal sm_61
+pip install --no-cache-dir -r requirements.txt   # torch 2.7.1+cu118 (~2.8 GB), includes the Pascal sm_61 kernels
 python -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_arch_list())"
 ```
 
-- **flash-attn non serve e non va installato** su Windows o su GPU pre-Ampere.
-  - MeshAnything V2 e FastMesh hanno `flash_attention_2` cablato nel codice.
-  - `mesh_wrappers/flash_shim.py` lo sostituisce a runtime con `torch.nn.functional.scaled_dot_product_attention`.
-  - Lo shim è numericamente equivalente: lo verifica `tests/test_flash_shim.py`.
-- Spazio su disco necessario: circa 5 GB per l'ambiente e circa 11 GB per i pesi di default.
+- **flash-attn is not needed and must not be installed** on Windows or on pre-Ampere GPUs.
+  - MeshAnything V2 and FastMesh have `flash_attention_2` hard-wired in their code.
+  - `mesh_wrappers/flash_shim.py` replaces it at runtime with `torch.nn.functional.scaled_dot_product_attention`.
+  - The shim is numerically equivalent: `tests/test_flash_shim.py` checks it.
+- Disk space needed: about 5 GB for the environment and about 11 GB for the default weights.
 
-## 2. Codice e pesi dei modelli
+## 2. Model code and weights
 
 ```powershell
-python models/setup_models.py                  # repo + pesi di default: MA V2, TreeMeshGPT 7bit, FastMesh V1K
-python models/setup_models.py --skip-weights   # solo codice (basta per la modalità mock)
+python models/setup_models.py                  # repos + default weights: MA V2, TreeMeshGPT 7bit, FastMesh V1K
+python models/setup_models.py --skip-weights   # code only (enough for mock mode)
 python models/setup_models.py --models fastmesh --fastmesh-variants V4K
 python models/setup_models.py --models treemeshgpt --tmg-variants 9bit
-python models/setup_models.py --models meshpad # MeshPad: 4 repo e 4,1 GB di pesi (sezione 9)
+python models/setup_models.py --models meshpad # MeshPad: 4 repos and 4.1 GB of weights (section 9)
 ```
 
-| Modello | Pesi | Dimensione | Licenza |
+| Model | Weights | Size | Licence |
 |---|---|---|---|
-| MeshAnything V2 | HF `Yiwen-ntu/meshanythingv2` | 2.0 GB | S-Lab 1.0 (non commerciale) |
-| FastMesh V1K / V4K | HF `WopperSet/FastMesh-V1K` / `-V4K` | 4.4 GB ciascuno | S-Lab 1.0 (non commerciale) |
+| MeshAnything V2 | HF `Yiwen-ntu/meshanythingv2` | 2.0 GB | S-Lab 1.0 (non-commercial) |
+| FastMesh V1K / V4K | HF `WopperSet/FastMesh-V1K` / `-V4K` | 4.4 GB each | S-Lab 1.0 (non-commercial) |
 | TreeMeshGPT 7bit / 9bit | Google Drive (gdown) | 5.0 GB (7bit) | MIT |
-| MeshPad (aggiunta + speculatore) | Google Drive degli autori, più RADIO v2.5-H da HF `nvidia/RADIO` | 1,9 + 2,2 GB | Automotive Development Public Non-Commercial 1.0 (MeshPad) |
+| MeshPad (addition + speculator) | the authors' Google Drive, plus RADIO v2.5-H from HF `nvidia/RADIO` | 1.9 + 2.2 GB | Automotive Development Public Non-Commercial 1.0 (MeshPad) |
 
-Se gdown fallisce per la quota di Google Drive, scarica a mano il file indicato nel messaggio di errore e
-salvalo in `checkpoints/treemeshgpt/`.
+If gdown fails because of the Google Drive quota, download by hand the file named in the error message and
+save it in `checkpoints/treemeshgpt/`.
 
-## 3. Point cloud di test
+## 3. Test point clouds
 
 ```powershell
 python data/inputs/generate_pointclouds.py                      # bunny, box, sphere, tmg_cat, mav2_wand, fastmesh_001
@@ -160,553 +162,569 @@ python data/inputs/generate_pointclouds.py --shapes bunny armadillo --counts 100
 python data/inputs/generate_pointclouds.py --list
 ```
 
-Per ogni forma e ogni N vengono scritti tre file:
-- `.ply`: xyz + normali;
-- `.xyz`: solo coordinate, la rappresentazione "sparsa" da tenere sul visore;
-- `.npy`: formato `pc_normal` (N×6).
+For each shape and each N three files are written:
+- `.ply`: xyz + normals;
+- `.xyz`: coordinates only, the "sparse" representation to keep on the headset;
+- `.npy`: `pc_normal` format (N×6).
 
-Si aggiunge una nuvola densa di riferimento (50k punti) per le metriche di qualità.
-`test_inference.py` genera da sé gli input mancanti.
+A dense reference cloud (50k points) is added for the quality metrics.
+`test_inference.py` generates missing inputs by itself.
 
-## 4. Inferenza e profiling di un singolo caso
+## 4. Inference and profiling of a single case
 
 ```powershell
-# auto: real se repo, pesi e memoria disponibile lo consentono, altrimenti mock
+# auto: real if repo, weights and available memory allow it, otherwise mock
 python models/test_inference.py --model meshanything --points 500
 python models/test_inference.py --model treemeshgpt --points 2048
 python models/test_inference.py --model fastmesh --points 100
 
-# mock / profiling: senza pesi né GPU
+# mock / profiling: no weights and no GPU
 python models/test_inference.py --model fastmesh --points 2048 --mode mock --surrogate-layers 2
 
-# reale su CPU, troncato a 64 token: misura ms/token reali e stima la generazione completa
+# real on CPU, truncated at 64 tokens: measures real ms/token and estimates the full generation
 python models/test_inference.py --model meshanything --points 2048 --mode real --device cpu --max-new-tokens 64 --force
 
-# reale su GPU, generazione completa, con export .obj/.glb e metriche di qualità
+# real on GPU, full generation, with .obj/.glb export and quality metrics
 python models/test_inference.py --model meshanything --shape mav2_wand --points 2048 --mode real --device cuda --precision fp16-full --quality
 ```
 
-Flag principali:
+Main flags:
 
-| Flag | Significato |
+| Flag | Meaning |
 |---|---|
-| `--model` | `meshanything`, `fastmesh` o `treemeshgpt` |
-| `--variant` | FastMesh: `V1K` o `V4K`; TreeMeshGPT: `7bit` o `9bit` |
-| `--points N` | dimensione della nuvola sparsa (100, 500, 2048…) |
-| `--input` / `--shape` | file esplicito, oppure forma presa da `data/inputs/manifest.json` |
-| `--mode` | `auto`, `real` o `mock` |
-| `--device` | `auto`, `cpu` o `cuda` |
-| `--precision` | `fp32`, `fp16`/`bf16` (autocast con pesi fp32, come upstream), `fp16-full`/`bf16-full` (anche i pesi in mezza precisione) |
-| `--max-new-tokens N` | run troncato, con estrapolazione della generazione completa |
-| `--time-budget-s S` | interrompe la generazione dopo S secondi, conservando i tempi per token (run troncato) |
-| `--assume-faces F` | facce in uscita ipotizzate, per mock e stime (default 800) |
-| `--surrogate-layers k` | mock: cronometra k layer del decoder sul device reale e scala alla profondità piena |
-| `--upsample repeat\|jitter` | come portare la nuvola sparsa al numero di punti nativo del modello (8192/4096) |
-| `--normals auto\|file\|estimate` | normali dal file, oppure stimate con Open3D (KNN) |
-| `--repeats R --warmup W` | ripetizioni, con media ± deviazione standard |
-| `--quality` | Chamfer-L2 / F-score rispetto alla nuvola densa di riferimento |
-| `--force` | tenta comunque l'esecuzione reale anche se la memoria stimata non basta (dimostrazione OOM) |
-| `--json-out` / `--csv-out` | percorsi dei report |
+| `--model` | `meshanything`, `fastmesh` or `treemeshgpt` |
+| `--variant` | FastMesh: `V1K` or `V4K`; TreeMeshGPT: `7bit` or `9bit` |
+| `--points N` | size of the sparse cloud (100, 500, 2048…) |
+| `--input` / `--shape` | explicit file, or a shape taken from `data/inputs/manifest.json` |
+| `--mode` | `auto`, `real` or `mock` |
+| `--device` | `auto`, `cpu` or `cuda` |
+| `--precision` | `fp32`, `fp16`/`bf16` (autocast with fp32 weights, as upstream), `fp16-full`/`bf16-full` (weights in half precision too) |
+| `--max-new-tokens N` | truncated run, with extrapolation to the full generation |
+| `--time-budget-s S` | stops the generation after S seconds, keeping the per-token times (truncated run) |
+| `--assume-faces F` | assumed output faces, for mock and estimates (default 800) |
+| `--surrogate-layers k` | mock: times k decoder layers on the real device and scales to the full depth |
+| `--upsample repeat\|jitter` | how to bring the sparse cloud to the model's native number of points (8192/4096) |
+| `--normals auto\|file\|estimate` | normals from the file, or estimated with Open3D (KNN) |
+| `--repeats R --warmup W` | repetitions, with mean ± standard deviation |
+| `--quality` | Chamfer-L2 / F-score against the dense reference cloud |
+| `--force` | tries the real run anyway even if the estimated memory is not enough (OOM demonstration) |
+| `--json-out` / `--csv-out` | report paths |
 
-Lo script stampa una tabella `Metrica | Valore` con:
-- tempo di inferenza, diviso in encoder, prefill, decoding ed eventuale FaceGen;
-- ms/token, picco VRAM (`torch.cuda.max_memory_allocated` / `reserved`) e picco RAM host;
-- energia GPU (NVML, se il device la espone), FLOPs, vertici e triangoli, file `.obj`/`.glb`;
-- stima per Quest 2 e Quest 3S, e confronto con l'offload su edge.
+The script prints a `Metrica | Valore` (metric | value) table with:
+- inference time, split into encoder, prefill, decoding and FaceGen if any;
+- ms/token, peak VRAM (`torch.cuda.max_memory_allocated` / `reserved`) and peak host RAM;
+- GPU energy (NVML, if the device exposes it), FLOPs, vertices and triangles, `.obj`/`.glb` files;
+- estimate for Quest 2 and Quest 3S, and comparison with offloading to the edge.
 
-Il report JSON completo viene salvato in `benchmarks/results/runs/`.
+The full JSON report is saved in `benchmarks/results/runs/`.
 
-## 5. Sweep di benchmark
+## 5. Benchmark sweeps
 
 ```powershell
-python -m benchmarks.run_benchmarks --modes mock --points 100 500 2048            # tutti i modelli, senza pesi
+python -m benchmarks.run_benchmarks --modes mock --points 100 500 2048            # all models, no weights
 python -m benchmarks.run_benchmarks --modes real --device cpu --points 500 2048 --max-new-tokens 64 --force
-python -m benchmarks.run_benchmarks --modes real --device cuda --repeats 3 --warmup 1 --quality   # nodo edge
+python -m benchmarks.run_benchmarks --modes real --device cuda --repeats 3 --warmup 1 --quality   # edge node
 python -m benchmarks.summarize "benchmarks/results/runs/*.json" --out docs/risultati_benchmark.md
-python -m benchmarks.requirements_tables --faces 400 800 1500   # tabelle memoria/latenza/energia del visore
+python -m benchmarks.requirements_tables --faces 400 800 1500   # headset memory/latency/energy tables
 ```
 
-- Ogni configurazione gira in un processo separato, così l'OOM di un run non interrompe lo sweep.
-- L'output va in `benchmarks/results/<timestamp>/`: `results.csv`, `results.json`, `system.json` e `summary.md`. Un
-  run che non finisce lascia il suo output in `runs/<configurazione>.log.txt` e il motivo compare a schermo.
-- Prima di partire `test_inference.py` stima la memoria necessaria e rinuncia se non basta: sulla GT 1030
-  MeshAnything V2 è appena sopra la stima (1,77 GB contro 1,60 liberi) ma in pratica ci sta, quindi qui serve
-  `--force`; sulla GPU del laboratorio no.
-- `--normals file|estimate` (anche tutti e due: una configurazione ciascuno): `file` dà ai modelli le normali vere
-  della mesh originale, `estimate` le stima dai punti con Open3D, **come fa il server per il visore**, che manda solo
-  i punti. Il default `auto` usa quelle del file (così sono stati misurati tutti i risultati della Fase 1). La tabella
-  ha una colonna *Normali*; TreeMeshGPT 7 bit non le usa.
+- Each configuration runs in a separate process, so one run's OOM does not stop the sweep.
+- The output goes to `benchmarks/results/<timestamp>/`: `results.csv`, `results.json`, `system.json` and `summary.md`.
+  A run that does not finish leaves its output in `runs/<configuration>.log.txt` and the reason is printed.
+- Before starting, `test_inference.py` estimates the memory needed and gives up if it is not enough: on the GT 1030
+  MeshAnything V2 is just above the estimate (1.77 GB against 1.60 free) but in practice it fits, so here `--force`
+  is needed; on the lab's GPU it is not.
+- `--normals file|estimate` (also both: one configuration each): `file` gives the models the true normals of the
+  original mesh, `estimate` estimates them from the points with Open3D, **as the server does for the headset**, which
+  sends only the points. The default `auto` uses those in the file (this is how all the Phase 1 results were
+  measured). The table has a *Normali* (normals) column; TreeMeshGPT 7bit does not use them.
 
-**La tabella della tesi** (sul PC del laboratorio, nessun visore): le sei forme della scena di prova (`box`, `bunny`,
-`fastmesh_001` = pupazzo, `sphere`, `tmg_cat` = gatto, `mav2_wand` = bacchetta), i tre modelli, accuratezza, normali
-vere e stimate. Circa un'ora sulla GPU:
-
-```bash
-.venv/bin/python -m benchmarks.run_benchmarks --modes real --device cuda --points 2048 --quality --time-budget-s 300 --repeats 3 --warmup 1 --shapes box bunny fastmesh_001 sphere tmg_cat mav2_wand --normals file estimate
-```
-
-**Metodi classici** (`models/mesh_wrappers/classical.py`, Open3D, CPU): involucro convesso, alpha shape, Ball
-Pivoting, Poisson, sugli stessi ingressi, riferimento e misura dei generativi, per rispondere a "serve davvero un
-modello generativo?". Normali vere e stimate, piena risoluzione e ridotta a 1000 triangoli, e nella stessa tabella le
-mesh complete dei generativi già misurate (risultati e commento: `docs/stato_progetto.md`, sezione 4.6). Un paio di
-minuti su questo PC:
+**The thesis table** (on the lab's PC, no headset): the six shapes of the test scene (`box`, `bunny`,
+`fastmesh_001` = doll, `sphere`, `tmg_cat` = cat, `mav2_wand` = wand), the three models, accuracy, true and estimated
+normals. About an hour on the GPU:
 
 ```powershell
-python -m benchmarks.classical_baselines                          # sei forme della scena, 2048 punti
-python -m benchmarks.classical_baselines --shapes bunny --points 500 2048 --target-faces 500 1000
-python -m edge.server --backend classical --method ball_pivoting  # gli stessi metodi dal server, anche per il visore
+.venv\Scripts\python.exe -m benchmarks.run_benchmarks --modes real --device cuda --points 2048 --quality --time-budget-s 300 --repeats 3 --warmup 1 --shapes box bunny fastmesh_001 sphere tmg_cat mav2_wand --normals file estimate
 ```
 
-## 6. Test
+**Classical methods** (`models/mesh_wrappers/classical.py`, Open3D, CPU): convex hull, alpha shape, Ball Pivoting,
+Poisson, on the same inputs, reference and measure as the generative models, to answer "is a generative model really
+needed?". True and estimated normals, full resolution and reduced to 1000 triangles, and in the same table the complete
+meshes of the generative models already measured (results and comments: `docs/stato_progetto.md`, section 4.6). A
+couple of minutes on this PC:
+
+```powershell
+python -m benchmarks.classical_baselines                          # six scene shapes, 2048 points
+python -m benchmarks.classical_baselines --shapes bunny --points 500 2048 --target-faces 500 1000
+python -m edge.server --backend classical --method ball_pivoting  # the same methods from the server, for the headset too
+```
+
+## 6. Tests
 
 ```powershell
 python -m pytest -q tests
 ```
 
-## 7. Il PC del laboratorio (Windows, GPU NVIDIA)
+## 7. The lab's PC (Windows, NVIDIA GPU)
 
-Sul PC del laboratorio gira lo stesso codice: si prepara come ogni PC nuovo (sezione 0), con EdgeControl. Su Windows
-non c'è il kernel FlashAttention: si usa lo shim SDPA (sezione 1), con gli stessi risultati. La tabella della tesi:
+The lab's PC runs the same code: it is prepared like any new PC (section 0), with EdgeControl. On Windows there is no
+FlashAttention kernel: the SDPA shim is used (section 1), with the same results. The thesis table:
 
 ```powershell
 .venv\Scripts\python.exe -m benchmarks.run_benchmarks --modes real --device cuda --precision fp16 --repeats 3 --warmup 1 --quality
 ```
 
-Il profiler legge l'energia della GPU via NVML (se la scheda la fornisce); quella della CPU (RAPL) solo su Linux.
+The profiler reads the GPU's energy through NVML (if the card provides it); the CPU's (RAPL) only on Linux.
 
-**Con il visore**, due modi:
+**With the headset**, two ways:
 
-1. **Visore collegato al PC del laboratorio** (più semplice, niente rete da configurare): lì si usa EdgeControl come
-   qui (pagina Server, «Sessione di misura»). `adb` arriva con Unity (modulo Android Build Support) o con Meta Quest
-   Developer Hub; Unity serve solo per ricostruire l'app: l'APK già installato sul visore basta.
-2. **Visore collegato a questo portatile, server sul PC del laboratorio**: sul laboratorio, in EdgeControl, pagina
-   Server: «Quest via Wi-Fi» (il server risponde alla rete), il modello e, nelle opzioni avanzate, «salva le mesh»,
-   poi «Avvia server»; alla prima volta Windows chiede il permesso del firewall: va consentito sulle reti private.
-   Sul portatile la sessione si avvia da terminale (EdgeControl non ha questa scelta):
-   `python tools\quest\quest.py session wifi --server http://<indirizzo del laboratorio>:8000`. La sessione non avvia nessun
-   server, misura la differenza tra gli orologi di visore, portatile e server, e alla fine scarica dal server le righe
-   del suo log e le mesh di questa sessione (`GET /requests`, `GET /meshes/...`). Le reti universitarie spesso
-   isolano i dispositivi: se il visore non raggiunge il server, serve un router proprio (o il modo 1).
+1. **Headset connected to the lab's PC** (simpler, no network to set up): EdgeControl is used there as it is here
+   (Server page, «Sessione di misura», measured session). `adb` comes with Unity (Android Build Support module) or with
+   Meta Quest Developer Hub; Unity is only needed to rebuild the app: the APK already installed on the headset is
+   enough.
+2. **Headset connected to this laptop, server on the lab's PC**: on the lab's PC, in EdgeControl, Server page:
+   «Quest via Wi-Fi» (the server answers the network), the model and, in the advanced options, «salva le mesh» (save
+   the meshes), then «Avvia server» (start server); the first time Windows asks for firewall permission: allow it on
+   private networks. On the laptop the session is started from a terminal (EdgeControl has no such choice):
+   `python tools\quest\quest.py session wifi --server http://<lab PC address>:8000`. The session starts no server,
+   measures the differences between the clocks of headset, laptop and server, and at the end downloads from the server
+   its log rows and the meshes of this session (`GET /requests`, `GET /meshes/...`). University networks often isolate
+   devices: if the headset cannot reach the server, you need your own router (or way 1).
 
-## 8. Prototipo on-demand: server Edge + client Unity
+## 8. On-demand prototype: Edge server + Unity client
 
-Il visore (il Quest 2, oppure Unity sul PC con l'XR Device Simulator) manda una nuvola di punti al server Edge, che
-risponde con la mesh ricostruita in formato `.glb`; Unity la carica a runtime.
+The headset (the Quest 2, or Unity on the PC with the XR Device Simulator) sends a point cloud to the Edge server,
+which answers with the reconstructed mesh in `.glb` format; Unity loads it at runtime. (With MeshPad it sends a sketch
+instead: section 9.)
 
 ```
-Unity (SceneObject)     ── punti float32, ~24 KB ──►  server Edge (python -m edge.server)
-                                                       modello: mock (inviluppo convesso) o rete vera
-Unity (RuntimeMeshLoader) ◄──── mesh .glb ───────────  + header con i tempi di ogni fase
+Unity (SceneObject)     ── float32 points, ~24 KB ──►  Edge server (python -m edge.server)
+                                                       model: mock (convex hull) or real network
+Unity (RuntimeMeshLoader) ◄──── .glb mesh ───────────  + headers with the time of each phase
 ```
 
-**Server**: su Windows si avvia da **`EdgeControl.exe`**, pagina Server (sezione 8.1): chi lo usa (simulatore, Quest
-via Wi-Fi o via cavo), come ricostruisce (finto con 2 s di attesa, modello generativo con il limite di tempo, metodo
-classico) e quali oggetti, poi «Avvia server». Da terminale, dalla radice del repository:
+**Server**: on Windows it is started from **`EdgeControl.exe`**, Server page (section 8.1): who uses it (simulator,
+Quest over Wi-Fi or cable), how it reconstructs (mock with a 2 s wait, generative model with a time limit, classical
+method) and which objects, then «Avvia server». From a terminal, from the repository root:
 
 ```powershell
-python -m edge.server                                       # backend mock: inviluppo convesso, niente pesi né GPU
-python -m edge.server --mock-delay-s 3                      # mock con 3 s di inferenza simulata per richiesta
-python -m edge.server --backend model --model meshanything  # modello vero (pesi in checkpoints/)
-python -m edge.server --backend model --model fastmesh --time-budget-s 300   # risposta 504 dopo 5 minuti
-python -m edge.server --backend model --model meshanything --objects box_01  # serve solo questi oggetti, gli altri 409
-python -m edge.server --save-meshes out/meshes              # salva anche ogni mesh inviata (.glb)
-python -m edge.server --no-quality                          # niente misura dell'accuratezza (latenza pura)
+python -m edge.server                                       # mock backend: convex hull, no weights and no GPU
+python -m edge.server --mock-delay-s 3                      # mock with 3 s of simulated inference per request
+python -m edge.server --backend model --model meshanything  # real model (weights in checkpoints/)
+python -m edge.server --backend model --model fastmesh --time-budget-s 300   # answers 504 after 5 minutes
+python -m edge.server --backend model --model meshanything --objects box_01  # serves only these objects, 409 for the others
+python -m edge.server --save-meshes out/meshes              # also saves every mesh sent (.glb)
+python -m edge.server --no-quality                          # no accuracy measurement (pure latency)
 ```
 
-- Documentazione interattiva delle API, con la possibilità di provarle dal browser: http://127.0.0.1:8000/docs
-- Il backend **mock** serve a sviluppare il protocollo sul PC: risponde in pochi ms con l'inviluppo convesso dei
-  punti, nella stessa posizione e dimensione dell'oggetto. Il backend **model** carica la rete una sola volta
-  all'avvio e la riusa per ogni richiesta.
-- Le richieste vengono servite **una alla volta** (il modello occupa la GPU): quelle in attesa lo vedono in `X-Queue-Ms`.
-- Con `--host 0.0.0.0` il server è raggiungibile dagli altri dispositivi della rete (per il Quest); serve anche
-  aprire la porta nel firewall di Windows.
+- Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
+- The **mock** backend is for developing the protocol on the PC: it answers within a few ms with the convex hull of
+  the points, at the same position and size as the object. The **model** backend loads the network only once at
+  startup and reuses it for every request.
+- Requests are served **one at a time** (the model occupies the GPU): the waiting ones see it in `X-Queue-Ms`. The
+  exception is MeshPad with `--batch N` (section 9.3).
+- With `--host 0.0.0.0` the server is reachable by the other devices on the network (for the Quest); the port also has
+  to be opened in the Windows firewall.
 
-| Endpoint | Cosa fa |
+| Endpoint | What it does |
 |---|---|
-| `GET /health` | stato del server, backend e modello caricati |
-| `POST /reconstruct?format=xyz&object_id=...` | corpo = punti float32 little-endian (N×3, oppure N×6 con `format=xyzn`) → `.glb` |
-| `GET /shapes` | nuvole salvate sul server (`data/inputs/manifest.json`) |
-| `GET /shapes/{nome}/points?points=2048` | punti di una nuvola salvata sull'Edge (scenario "la scena sta sull'Edge") |
-| `GET /shapes/{nome}/mesh?points=2048` | mesh ricostruita da una nuvola salvata sull'Edge |
+| `GET /health` | server status, loaded backend and model |
+| `POST /reconstruct?format=xyz&object_id=...` | body = little-endian float32 points (N×3, or N×6 with `format=xyzn`) → `.glb` |
+| `GET /shapes` | clouds stored on the server (`data/inputs/manifest.json`) |
+| `GET /shapes/{name}/points?points=2048` | points of a cloud stored on the Edge ("the scene lives on the Edge" scenario) |
+| `GET /shapes/{name}/mesh?points=2048` | mesh reconstructed from a cloud stored on the Edge |
 
-Header della risposta, in millisecondi: `X-Queue-Ms`, `X-Preprocess-Ms`, `X-Inference-Ms`, `X-Postprocess-Ms`,
-`X-Export-Ms`, `X-Server-Ms` (totale lato server). Il client calcola rete + overhead HTTP come
-`round trip − X-Server-Ms`. Ogni richiesta è registrata anche in `benchmarks/results/tmp/edge_requests.csv`
-(cartella non versionata), con l'indirizzo da cui è arrivata (`client`: `127.0.0.1` per l'editor e per il visore via
-cavo, l'indirizzo del visore via Wi-Fi). Un log con le colonne di una versione precedente viene rinominato
-(`edge_requests_old_<data>.csv`) invece di essere mescolato alle righe nuove.
+Response headers, in milliseconds: `X-Queue-Ms`, `X-Preprocess-Ms`, `X-Inference-Ms`, `X-Postprocess-Ms`,
+`X-Export-Ms`, `X-Server-Ms` (total on the server side). The client computes network + HTTP overhead as
+`round trip − X-Server-Ms`. Every request is also logged in `benchmarks/results/tmp/edge_requests.csv`
+(unversioned folder), with the address it came from (`client`: `127.0.0.1` for the editor and for the headset over
+cable, the headset's address over Wi-Fi). A log with the columns of an earlier version is renamed
+(`edge_requests_old_<date>.csv`) instead of being mixed with the new rows.
 
-**Accuratezza.** Se l'oggetto è uno della scena (`--scene`, default `demo_room`) il server confronta la mesh con
-quella originale, cioè con la nuvola densa che `build_scene.py` ne ha campionato (`data/scenes/<scena>/<id>_ref.npy`,
-stesso sistema di riferimento dei punti e della mesh): F-score all'1% della diagonale, precisione (la mesh non
-inventa parti), richiamo (non ne dimentica), Chamfer-L2. Vanno negli header `X-FScore`, `X-Precision`, `X-Recall`,
-`X-Chamfer-L2` e nel log; `X-Quality-Ms` è il tempo del calcolo (50-350 ms, cresce con i triangoli), **compreso** in `X-Server-Ms`: va tolto per
-la latenza della sola ricostruzione. Le nuvole di riferimento non sono versionate: su un altro PC (laboratorio) vanno
-generate con `python data/scenes/build_scene.py`, altrimenti il server lo dice e salta la misura. Con il mock
-l'involucro convesso fa da riferimento minimo: F-score 1,00 sulla sfera e 0,98 sulla scatola (convesse), 0,39 sul
-coniglio, 0,31 sulla bacchetta, 0,26 sul pupazzo, 0,16 sul gatto. `/health` dà anche `typical_s` (mediana del tempo del server sulle ultime mesh; col mock il suo ritardo) e
-`budget_s` (limite di tempo, 0 = nessuno), che l'app usa per stimare quanto manca.
+**Accuracy.** If the object is one of the scene's (`--scene`, default `demo_room`), the server compares the mesh with
+the original one, that is with the dense cloud that `build_scene.py` sampled from it
+(`data/scenes/<scene>/<id>_ref.npy`, same frame as the points and the mesh): F-score at 1% of the diagonal, precision
+(the mesh does not invent parts), recall (it does not forget any), Chamfer-L2. They go into the `X-FScore`,
+`X-Precision`, `X-Recall`, `X-Chamfer-L2` headers and into the log; `X-Quality-Ms` is the time of the computation
+(50-350 ms, it grows with the triangles), **included** in `X-Server-Ms`: subtract it to get the latency of the
+reconstruction alone. The reference clouds are not versioned: on another PC (the lab's) they must be generated with
+`python data/scenes/build_scene.py`, otherwise the server says so and skips the measurement. With the mock, the convex
+hull acts as a minimum baseline: F-score 1.00 on the sphere and 0.98 on the box (convex), 0.39 on the bunny, 0.31 on
+the wand, 0.26 on the doll, 0.16 on the cat. `/health` also gives `typical_s` (median server time over the latest
+meshes; with the mock, its delay) and `budget_s` (time limit, 0 = none), which the app uses to estimate the time left.
 
-**Client Unity** (`unity/OnDemandMeshVR/Assets/Scripts/`): la scena con più oggetti descritta qui sotto. Per ogni mesh
-ricevuta la Console di Unity riporta i KB inviati e ricevuti, il round trip diviso in tempo del server e tempo di rete,
-e il tempo di caricamento del `.glb`; le stesse misure vanno in `edge_timings.csv`, in `Application.persistentDataPath`
-(il percorso viene stampato nella Console alla prima richiesta). Gli endpoint `/shapes/...` (nuvole salvate sull'Edge)
-non sono usati dall'app: restano per l'esperimento facoltativo "i punti stanno sull'Edge".
+**Unity client** (`unity/OnDemandMeshVR/Assets/Scripts/`): the multi-object scene described below. For every mesh
+received, Unity's Console reports the KB sent and received, the round trip split into server time and network time, and
+the loading time of the `.glb`; the same measurements go into `edge_timings.csv`, in
+`Application.persistentDataPath` (the path is printed in the Console at the first request). The `/shapes/...` endpoints
+(clouds stored on the Edge) are not used by the app: they remain for the optional experiment "the points live on the
+Edge".
 
-**Scena con più oggetti** (`data/scenes/`). Una scena nasce come mesh disposte in una stanza: un file YAML elenca
-forma, posizione, rotazione e dimensione di ogni oggetto ([`data/scenes/demo_room.yaml`](data/scenes/demo_room.yaml):
-6 oggetti). Lo script, lanciato una volta sola, campiona ogni oggetto in una nuvola sparsa e scrive la descrizione
-della scena:
+**Multi-object scene** (`data/scenes/`). A scene starts as meshes arranged in a room: a YAML file lists the shape,
+position, rotation and size of each object ([`data/scenes/demo_room.yaml`](data/scenes/demo_room.yaml): 6 objects).
+The script, run only once, samples each object into a sparse cloud and writes the description of the scene:
 
 ```powershell
-python data/scenes/build_scene.py                           # demo_room: 6 oggetti x 2048 punti = 144 KB
-python data/scenes/build_scene.py --points 500              # nuvole più sparse
+python data/scenes/build_scene.py                           # demo_room: 6 objects x 2048 points = 144 KB
+python data/scenes/build_scene.py --points 500              # sparser clouds
 ```
 
-- In `data/scenes/<nome>/` (non versionata): `scene.json`, una nuvola `<id>.xyz` per oggetto e una nuvola densa di
-  riferimento `<id>_ref.npy` per le metriche di qualità.
-- `scene.json` e le nuvole `.xyz` vengono copiate in `unity/OnDemandMeshVR/Assets/StreamingAssets/Scenes/<nome>/`.
-- I punti di ogni oggetto stanno nel suo **sistema locale** (forma centrata, lato maggiore 1): sono quelli che il
-  visore conserva e invia. Posizione, rotazione e scala, come in un nodo glTF, lo collocano nella stanza. Così la
-  mesh che torna dall'Edge, anch'essa locale, si posiziona da sola.
-- Riferimento: glTF (destrorso, +Y in alto, metri). Unity converte come glTFast fa per ogni `.glb`: posizione
-  `(-x, y, z)`, rotazione `(x, -y, -z, w)`. Per questo un oggetto con x positivo nel YAML appare a sinistra in Unity.
+- In `data/scenes/<name>/` (unversioned): `scene.json`, one `<id>.xyz` cloud per object and one dense reference cloud
+  `<id>_ref.npy` for the quality metrics.
+- `scene.json` and the `.xyz` clouds are copied into `unity/OnDemandMeshVR/Assets/StreamingAssets/Scenes/<name>/`.
+- The points of each object are in its **local frame** (shape centred, longest side 1): they are what the headset keeps
+  and sends. Position, rotation and scale, as in a glTF node, place it in the room. So the mesh that comes back from
+  the Edge, also local, positions itself.
+- Frame: glTF (right-handed, +Y up, metres). Unity converts it as glTFast does for every `.glb`: position
+  `(-x, y, z)`, rotation `(x, -y, -z, w)`. This is why an object with positive x in the YAML appears on the left in
+  Unity.
 
-In Unity: crea un GameObject vuoto in posizione `(0, 0, 0)`, aggiungi il componente **Point Cloud Scene**
-(`PointCloudScene.cs`) e assegna `MeshGrey` a *Mesh Material*. Al Play crea un oggetto per ogni elemento della scena e
-ne disegna la nuvola come **punti** (segnaposto): piccoli quadratini rivolti verso la camera, colore e diametro in
-*Point Color* e *Point Size*. Con *Gizmos* attivo, il riquadro di ogni oggetto ne mostra lo stato: grigio = punti fuori
-vista, azzurro = in vista e in attesa, giallo = richiesta in corso, verde = mesh mostrata, rosso = errore (verrà
-richiesto di nuovo), magenta = errore, non più richiesto.
+In Unity: create an empty GameObject at position `(0, 0, 0)`, add the **Point Cloud Scene** component
+(`PointCloudScene.cs`) and assign `MeshGrey` to *Mesh Material*. On Play it creates one object for each element of the
+scene and draws its cloud as **points** (placeholder): small squares facing the camera, colour and diameter in
+*Point Color* and *Point Size*. With *Gizmos* on, the box of each object shows its state: grey = points out of view,
+light blue = in view and waiting, yellow = request in progress, green = mesh shown, red = error (it will be requested
+again), magenta = error, not requested again.
 
-*Mode* sceglie il comportamento:
+*Mode* chooses the behaviour:
 
-| Mode | Cosa fa |
+| Mode | What it does |
 |---|---|
-| `OnDemand` (default) | ogni *Check Interval Seconds* (0,1 s) controlla quali oggetti sono nel campo visivo della camera; chiede all'Edge solo quelli senza mesh, uno alla volta, **prima quello più vicino al centro della vista** (*Queue Order* = `CenterOfView`; con `Nearest` prima il più vicino), e sostituisce i punti con la mesh. Un oggetto fallito viene richiesto di nuovo solo se può servire: server irraggiungibile (quando torna) o errore passeggero (pausa che raddoppia a ogni errore, al massimo 5 minuti). Quelli che il server ha abbandonato per il limite di tempo (504) o rifiutato (4xx, per esempio `--objects`) restano punti. Una mesh che resta fuori vista per *Release After Seconds* (3 s) viene eliminata e l'oggetto torna ai punti. Con *Cache Meshes* il `.glb` ricevuto resta in memoria: quando l'oggetto rientra in vista ricompare subito, senza nuova richiesta e senza attendere quelle in corso verso l'Edge. L'attesa misurata parte da quando l'oggetto entra in vista senza mesh e non si azzera se esce e rientra per poco, né finché la sua richiesta è in corso |
-| `ReconstructAllOnStart` | chiede tutti gli oggetti all'avvio, dal più vicino, senza guardare il campo visivo |
-| `Manual` | niente di automatico: si usa il menu del componente |
+| `OnDemand` (default) | every *Check Interval Seconds* (0.1 s) it checks which objects are in the camera's field of view; it asks the Edge only for those without a mesh, one at a time (up to N at a time with a `--batch N` server, section 9.3), **the one closest to the centre of the view first** (*Queue Order* = `CenterOfView`; with `Nearest`, the nearest first), and replaces the points with the mesh. A failed object is requested again only if that can help: server unreachable (when it comes back) or temporary error (a pause that doubles at each error, at most 5 minutes). Those the server gave up on because of the time limit (504) or refused (4xx, for example `--objects`) stay as points. A mesh that stays out of view for *Release After Seconds* (3 s) is removed and the object goes back to points. With *Cache Meshes* the `.glb` received stays in memory: when the object comes back into view it reappears at once, with no new request and without waiting for those in progress to the Edge. The measured wait starts when the object enters the view without a mesh and is not reset if it briefly leaves and comes back, nor while its request is in progress |
+| `ReconstructAllOnStart` | requests all objects at start, nearest first, without looking at the field of view |
+| `Manual` | nothing automatic: the component's menu is used |
 
-Altri parametri: *View Margin* (allarga il controllo del campo visivo, così la richiesta parte un po' prima),
-*Max Distance* (oltre questa distanza gli oggetti restano punti), *Retry After Seconds* (prima pausa dopo un errore
-passeggero), *Warm Up Mesh Loading* (all'avvio carica e disegna una volta, invisibile, una mesh minuscola fatta
-dall'esportatore del server, `WarmUpMesh.cs`: così la prima mesh vera non paga l'avvio di glTFast e la preparazione
-dello shader). Dal menu ⋮ del componente: *Reconstruct all objects*, *Remove all meshes*, *Retry failed objects*,
-*Print memory report* (oggetti in vista, mesh mostrate e loro triangoli, memoria dei punti e della cache).
+Other parameters: *View Margin* (widens the field-of-view check, so the request starts a little earlier),
+*Max Distance* (beyond this distance objects stay as points), *Retry After Seconds* (first pause after a temporary
+error), *Warm Up Mesh Loading* (at start it loads and draws once, invisibly, a tiny mesh made by the server's
+exporter, `WarmUpMesh.cs`: so the first real mesh does not pay for glTFast's startup and the shader preparation). From
+the component's ⋮ menu: *Reconstruct all objects*, *Remove all meshes*, *Retry failed objects*,
+*Print memory report* (objects in view, meshes shown and their triangles, memory of the points and of the cache).
 
-Nel visore il **pannello di stato** ha una riga per la richiesta in corso: oggetto, modello, secondi trascorsi e una
-stima di quanto manca, per esempio `Reconstructing box_01 (MeshAnything V2): 23 s, about 43 s left (last time 66 s),
-gives up at 120 s`. La stima è il tempo che lo stesso oggetto ha richiesto l'ultima volta con lo stesso modello
-(ricordato dall'app tra un avvio e l'altro); se non è mai stato chiesto, il tempo tipico del server. Sopra ogni oggetto
-con la mesh compare un'**etichetta** (*Show Object Labels*, `ObjectLabel.cs`) con modello, triangoli, tempo e
-accuratezza misurata dal server (F-score, Chamfer, precisione, richiamo); è sempre rivolta verso chi guarda e ha la
-stessa grandezza apparente da vicino e da lontano.
+In the headset the **status panel** has a line for the request in progress: object, model, seconds elapsed and an
+estimate of the time left, for example `Reconstructing box_01 (MeshAnything V2): 23 s, about 43 s left (last time
+66 s), gives up at 120 s`. The estimate is the time the same object took the last time with the same model (remembered
+by the app between launches); if it has never been requested, the server's typical time. Above each object with a mesh
+a **label** appears (*Show Object Labels*, `ObjectLabel.cs`) with model, triangles, time and the accuracy measured by
+the server (F-score, Chamfer, precision, recall); it always faces the viewer and has the same apparent size near and
+far.
 
-Ogni volta che una mesh compare, la Console stampa **quanto è passato da quando l'oggetto è entrato in vista**
-(la latenza percepita), quanta parte di quel tempo l'oggetto ha atteso il proprio turno e se la mesh arriva dall'Edge o
-dalla cache. Le stesse misure vanno in `ondemand_events.csv`, accanto a `edge_timings.csv` in
+Every time a mesh appears, the Console prints **how long it has been since the object entered the view** (the perceived
+latency), how much of that time the object waited for its turn and whether the mesh comes from the Edge or from the
+cache. The same measurements go into `ondemand_events.csv`, next to `edge_timings.csv` in
 `Application.persistentDataPath`.
 
-Per *Point Material* vuoto il componente crea a runtime un materiale `Universal Render Pipeline/Particles/Unlit`:
-va bene nell'editor, ma per una build sul visore conviene assegnare un materiale, perché Unity può escludere dalla
-build gli shader non usati.
+If *Point Material* is empty the component creates at runtime a `Universal Render Pipeline/Particles/Unlit` material:
+fine in the editor, but for a headset build it is better to assign a material, because Unity may leave unused shaders
+out of the build.
 
-**Sul Quest** (modalità sviluppatore attiva e debug USB autorizzato dentro il visore): la stessa app
-gira sul visore. I file di `StreamingAssets` si leggono anche da dentro l'`.apk`, un pannello di stato sotto la linea
-dello sguardo mostra server, oggetti e fps, e i materiali dei punti e del pannello stanno in `Assets/Resources` per
-finire sempre nella build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/QuestBuild.cs`)
-applica le impostazioni per il Quest (API minima 29, Internet, IL2CPP/ARM64, simulatore `EditorOnly`) e costruisce
-`unity/OnDemandMeshVR/Builds/OnDemandMeshVR.apk`, senza bisogno del visore. Per il resto c'è `EdgeControl.exe`
-(sezione 8.1) o, da terminale e su ogni sistema, `tools/quest/quest.py`, che usa `adb` di Unity:
+**On the Quest** (developer mode on and USB debugging authorised inside the headset): the same app runs on the headset.
+The `StreamingAssets` files are also read from inside the `.apk`, a status panel below the line of sight shows server,
+objects and fps, and the materials of the points and of the panel are in `Assets/Resources` so they always end up in the
+build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/QuestBuild.cs`) applies the Quest settings
+(minimum API 29, Internet, IL2CPP/ARM64, simulator `EditorOnly`) and builds
+`unity/OnDemandMeshVR/Builds/OnDemandMeshVR.apk`, with no need for the headset. For the rest there is
+`EdgeControl.exe` (section 8.1) or, from a terminal and on any system, `tools/quest/quest.py`, which uses Unity's
+`adb`:
 
-| Comando (`python tools/quest/quest.py ...`) | Cosa fa | In EdgeControl |
+| Command (`python tools/quest/quest.py ...`) | What it does | In EdgeControl |
 |---|---|---|
-| `check` | visore collegato e autorizzato? Android abbastanza recente? app installata? | Visore → Controllo completo |
-| `install --run` | installa sul visore `Builds\OnDemandMeshVR.apk` (costruito da Unity) e lo avvia | Visore → Installa e avvia |
-| `usb --serve` | il visore raggiunge il server **attraverso il cavo** (`adb reverse`), poi avvia il server | Server → Quest via cavo USB |
-| `wifi --serve` | scrive sul visore l'indirizzo del PC in rete (`edge_server.txt` nei dati dell'app, letto all'avvio: non serve rifare la build) e avvia il server raggiungibile dal Wi-Fi | Server → Quest via Wi-Fi |
-| `logs` | la Console dell'app sul visore, in diretta | Visore → Log Unity dal vivo |
-| `pull` | copia i CSV dei tempi dal visore in `benchmarks/results/quest/<data_ora>/` | Visore o Risultati → Copia i CSV |
-| `session usb` / `session wifi` | una sessione di misura completa: collegamento, server con un log suo, riavvio dell'app, fps registrati dal visore; con Invio copia tutto in `benchmarks/results/quest/<data_ora>_usb` (o `_wifi`) e scrive `summary.md` | Server → Sessione di misura, poi Termina e salva |
+| `check` | headset connected and authorised? Android recent enough? app installed? | Visore → Controllo completo |
+| `install --run` | installs `Builds\OnDemandMeshVR.apk` (built by Unity) on the headset and starts it | Visore → Installa e avvia |
+| `usb --serve` | the headset reaches the server **through the cable** (`adb reverse`), then starts the server | Server → Quest via cavo USB |
+| `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi | Server → Quest via Wi-Fi |
+| `logs` | the Console of the app on the headset, live | Visore → Log Unity dal vivo |
+| `pull` | copies the timing CSVs from the headset to `benchmarks/results/quest/<date_time>/` | Visore or Risultati → Copia i CSV |
+| `session usb` / `session wifi` | a complete measured session: link, server with its own log, app restart, fps recorded from the headset; on Enter it copies everything to `benchmarks/results/quest/<date_time>_usb` (or `_wifi`) and writes `summary.md` | Server → Sessione di misura, then Termina e salva |
 
-Le opzioni del server passano con `--server-args`, per esempio
+Server options are passed with `--server-args`, for example
 `quest.py wifi --serve --server-args "--backend model --model meshanything --time-budget-s 300 --objects box_01"`.
-Il riassunto si può rigenerare, anche per le cartelle vecchie, con
-`python -m benchmarks.quest_report benchmarks/results/quest/<cartella>` (EdgeControl: Risultati → Rigenera il riassunto).
+The summary can be regenerated, for old folders too, with
+`python -m benchmarks.quest_report benchmarks/results/quest/<folder>` (EdgeControl: Risultati → Rigenera il riassunto).
 
-Note pratiche per le sessioni:
-- il cavo resta collegato anche nella sessione Wi-Fi: porta solo il registro degli fps, le richieste passano dal Wi-Fi;
-- per finire, **sempre «Termina e salva»** (da terminale: Invio), mai «Interrompi» o la X: i risultati si salvano
-  solo così. Va bene anche togliere prima il visore: si perdono solo gli fps degli ultimi secondi (in standby non si
-  disegna nulla);
-- per un modello vero: Modello generativo, MeshAnything V2, rinuncia dopo 300 s, solo la scatola.
-  Sulla GT 1030 MeshAnything V2 ricostruisce la scatola in circa 70 s e non finisce le altre forme in 5 minuti;
-  `--objects` («Solo questi») rifiuta subito gli altri oggetti, invece di spendere 5 minuti per ognuno prima di arrendersi;
-- Wi-Fi: la prima volta Windows Defender chiede l'accesso, va consentito sulle **reti private**, e la rete del PC deve
-  essere *privata* (*Impostazioni → Rete e Internet → Wi-Fi*); prova da telefono: `http://<ip del PC>:8000/health`;
-- l'orologio del PC può essere sbagliato di qualche secondo: la sessione misura la differenza col visore e il
-  riassunto la corregge (avvisa se cambia durante la sessione);
-- lo stick difettoso non serve: sul visore l'app spegne lo spostamento con gli stick (`sticks off` sul pannello), ci si
-  muove camminando.
+Practical notes for sessions:
+- the cable stays connected in the Wi-Fi session too: it carries only the fps log, the requests go over Wi-Fi;
+- to finish, **always «Termina e salva»** (end and save; from a terminal: Enter), never «Interrompi» (stop) or the X:
+  this is the only way the results are saved. Taking the headset off first is also fine: only the fps of the last
+  seconds are lost (in standby nothing is drawn);
+- for a real model: «Modello generativo» (generative model), MeshAnything V2, give up after 300 s, the box only. On the
+  GT 1030 MeshAnything V2 reconstructs the box in about 70 s and does not finish the other shapes in 5 minutes;
+  `--objects` («Solo questi», only these) refuses the other objects at once, instead of spending 5 minutes on each
+  before giving up;
+- Wi-Fi: the first time Windows Defender asks for access, allow it on **private networks**, and the PC's network must
+  be *private* (*Settings → Network & internet → Wi-Fi*); test from a phone: `http://<PC IP>:8000/health`;
+- the PC's clock may be off by a few seconds: the session measures the difference with the headset and the summary
+  corrects it (it warns if it changes during the session);
+- the faulty thumbstick is not needed: on the headset the app turns off stick locomotion (`sticks off` on the panel),
+  you move by walking.
 
-Limiti del prototipo:
-- le misure lato Unity riguardano il dispositivo su cui gira: il PC nell'editor, il Quest nella build;
-- il progetto Unity consente HTTP non cifrato (*Allow downloads over HTTP* = *Always allowed*): accettabile in
-  una rete locale di laboratorio, non per un'app pubblicata.
+Limits of the prototype:
+- the measurements on the Unity side refer to the device it runs on: the PC in the editor, the Quest in the build;
+- the Unity project allows unencrypted HTTP (*Allow downloads over HTTP* = *Always allowed*): acceptable on a local
+  lab network, not for a published app.
 
-### 8.1 EdgeControl: il pannello di controllo (Windows)
+### 8.1 EdgeControl: the control panel (Windows)
 
-**`EdgeControl.exe`**, nella cartella del progetto, riunisce in una finestra quello che facevano i file `.bat`: doppio
-clic e si sceglie cosa fare. Non va installato (usa il .NET Framework 4.8 che c'è in Windows 10/11) e non apre
-terminali: esegue gli stessi script del progetto (`python -m edge.server`, `tools/quest/quest.py`, `tools/setup_pc.py`)
-e ne mostra l'output nella console in basso.
+**`EdgeControl.exe`**, in the project folder, brings into one window what the `.bat` files used to do: double-click it
+and choose what to do. It needs no installation (it uses the .NET Framework 4.8 included in Windows 10/11) and opens no
+terminals: it runs the project's own scripts (`python -m edge.server`, `tools/quest/quest.py`, `tools/setup_pc.py`)
+and shows their output in the console at the bottom.
 
-- **A sinistra, sempre visibili**: le cinque pagine, ognuna con il suo stato e una spia (verde = acceso o collegato,
-  ambra lampeggiante = in avvio, rossa = guasto, grigia = spento): il server (cosa ricostruisce, se è raggiungibile dalla
-  rete, quante richieste), il modello sul visore (se l'app genera da sola e con quale modello), il visore (collegato
-  via cavo, da autorizzare, batteria, app aperta; senza cavo, l'ultima
-  richiesta arrivata via Wi-Fi), le sessioni salvate (quante, l'ultima) e, sotto Strumenti, questo PC (indirizzo in
-  rete, memoria e uso della GPU). I pulsanti verdi avviano qualcosa, i rossi lo fermano.
-- **Server**: (1) chi lo usa: *Simulatore Unity su questo PC* (`python -m edge.server`, risponde solo a questo PC),
-  *Quest via Wi-Fi* (`quest.py wifi --serve`: scrive l'indirizzo sul visore se è collegato col cavo e avvia il server
-  raggiungibile dalla rete; si può scegliere l'IP se il PC ne ha più d'uno), *Quest via cavo USB* (`quest.py usb
-  --serve`); (2) come ricostruisce: *finto* (involucro convesso, con l'attesa in secondi), *modello generativo*
-  (MeshPad, MeshAnything V2, FastMesh, TreeMeshGPT; «rinuncia dopo» = `--time-budget-s`, 300 s di default; per MeshPad
-  «insieme, fino a N oggetti» = `--batch N`, sezione 9.3), *metodo classico*
-  (Ball Pivoting, Poisson, alpha shape, involucro convesso; riduzione a N triangoli); (3) quali oggetti: tutti, oppure
-  solo quelli spuntati (`--objects`: gli altri restano punti). «Opzioni avanzate»: porta, dispositivo, precisione,
-  variante, token massimi, misura dell'accuratezza, salvataggio delle mesh, altre opzioni. La riga «Comando» mostra il
-  comando esatto (si può copiare). Se c'è già un server acceso fuori dall'app, l'app lo dice e può fermarlo.
-- **Sessione di misura** (stessa pagina, con le stesse scelte; Quest via Wi-Fi o via cavo): riavvia sempre l'app
-  sul visore (la avvia se è chiusa, la chiude e la riapre se è aperta, così parte senza mesh in memoria); l'indirizzo
-  di questo PC è scelto da solo. Mostra da quanto è in corso, gli fps
-  dell'app e le richieste; «Termina e salva» manda l'Invio, poi «Riassunto» apre il `summary.md` della sessione;
-  «Termina senza salvare» (o «Interrompi» nella scheda Sessione), dopo una conferma, ferma sessione e server e cancella la
-  cartella della sessione.
-  Chiudere l'app durante una sessione chiede se terminarla e salvarla prima.
-- **Sul visore**: MeshPad fatto girare dal visore stesso, senza server (sezione 9.2): come (GPU o CPU, pesi fp16 o
-  fp32, dove si codificano gli schizzi, speculatore, lettura sincrona, limiti, quali oggetti), il pacchetto su questo PC e sul visore,
-  «Prepara sul PC», «Copia e attiva», «Togli dal visore» e la «Sessione sul visore» (copia quello che manca e usa le
-  impostazioni della pagina; stessi pulsanti di fine sessione della pagina Server). Dopo non c'è niente da rimettere a
-  posto: la «Sessione di misura», il server avviato per il Quest e i collegamenti della pagina Visore riportano da soli
-  l'app al server Edge.
-- **Visore**: stato (modello, Android, batteria, app installata e quando, indirizzo del server usato dall'app, tunnel
-  USB, indirizzo Wi-Fi del visore), «Controllo completo», «Installa e avvia» (avvisa quando l'APK sul PC è più recente di
-  quella installata), Avvia / Riavvia / Chiudi l'app, dove l'app cerca il server (Wi-Fi di questo PC, cavo USB, un
-  altro PC) senza avviarlo, log di Unity dal vivo, copia dei CSV.
-- **Risultati**: le cartelle di `benchmarks/results/quest` con data, collegamento e cosa ricostruiva il server;
-  anteprima di `summary.md`, apertura della cartella, «Rigenera il riassunto»; le caselle accanto alle sessioni scelgono
-  quelle da cancellare con «Cancella» (dopo una conferma; le cartelle vanno nel Cestino di Windows).
-- **Strumenti**: «Prepara / controlla il PC» (`tools/setup_pc.py`, con le sue opzioni e i pesi da un'altra cartella),
-  «Esporta i pesi», altri comandi del progetto (test, scena di prova, nuvole, modelli, metodi classici, tabelle dei
-  requisiti, stato della GPU) e scorciatoie (cartella, README, stato del progetto, API del server, log del server,
-  progetto Unity).
-- **Console**: una scheda per il server, una con le **richieste** ricevute dal server (ora, oggetto, esito, tempo,
-  triangoli, F-score, da dove), una per la sessione, una per il log del visore e una per gli altri comandi; la spia
-  verde indica cosa è in corso. «Interrompi» ferma il processo e tutto quello che ha avviato. Nella riga in basso si
-  risponde al processo in corso o, se non ce n'è, si scrive un comando qualsiasi, eseguito nella cartella del progetto
-  con la `.venv` attiva (frecce su/giù: comandi precedenti).
-- Chiudendo l'app si fermano, dopo una conferma, anche i processi che ha avviato (anche se l'app si chiudesse per un
-  errore: nessun server resta acceso di nascosto). Le scelte vengono ricordate
-  (`%LOCALAPPDATA%\ondemand-mesh-vr\EdgeControl.ini`); un secondo doppio clic riporta in primo piano quella già aperta.
+- **On the left, always visible**: the five pages, each with its state and a lamp (green = on or connected, blinking
+  amber = starting, red = fault, grey = off): the server (what it reconstructs with, whether it is reachable from the
+  network, how many requests), the model on the headset (whether the app generates by itself and with which model), the
+  headset (connected by cable, to be authorised, battery, app open; without a cable, the last request received over
+  Wi-Fi), the saved sessions (how many, the latest) and, under Strumenti, this PC (network address, GPU memory and
+  usage). Green buttons start something, red ones stop it.
+- **Server**: (1) who uses it: «Simulatore Unity su questo PC» (Unity simulator on this PC; `python -m edge.server`,
+  answers only this PC), «Quest via Wi-Fi» (`quest.py wifi --serve`: writes the address on the headset if it is
+  connected by cable and starts the server reachable from the network; the PC's address is picked automatically),
+  «Quest via cavo USB» (over the USB cable; `quest.py usb --serve`); (2) how it reconstructs: «Finto» (mock: convex
+  hull, with the wait in seconds), «Modello generativo» (generative model: MeshPad, MeshAnything V2, FastMesh,
+  TreeMeshGPT; «rinuncia dopo» (give up after) = `--time-budget-s`, 300 s by default; for MeshPad
+  «insieme, fino a N oggetti» (together, up to N objects) = `--batch N`, section 9.3), «Metodo classico» (classical
+  method: Ball Pivoting, Poisson, alpha shape, convex hull; reduction to N triangles); (3) which objects: all, or only
+  the ticked ones (`--objects`: the others stay as points); the choice that is not selected is faded. «Opzioni
+  avanzate» (advanced options): port, device, precision, variant, maximum tokens, accuracy measurement, saving the
+  meshes, other options. The «Comando» (command) line shows the exact command (it can be copied). If a server started
+  outside the app is already on, the app says so and can stop it.
+- **Sessione di misura** (measured session; same page, with the same choices; Quest over Wi-Fi or cable): it always
+  restarts the app on the headset (starts it if it is closed, closes and reopens it if it is open, so it starts with no
+  meshes in memory). It shows how long it has been running, the app's fps and the requests; «Termina e salva» sends
+  the Enter, then «Riassunto» (summary) opens the session's `summary.md`; «Termina senza salvare» (end without saving;
+  or «Interrompi» in the Sessione tab), after a confirmation, stops the session and the server and deletes the
+  session's folder. Closing the app during a session asks whether to end and save it first.
+- **Sul visore** (on the headset): MeshPad run by the headset itself, with no server (section 9.2): how (GPU or CPU,
+  fp16 or fp32 weights, where the sketches are encoded, speculator, synchronous readback, limits, which objects), the
+  package on this PC and on the headset, «Prepara sul PC» (prepare on the PC), «Copia e attiva» (copy and activate),
+  «Togli dal visore» (remove from the headset) and the «Sessione sul visore» (session on the headset: copies what is
+  missing and uses the page's settings; same end-of-session buttons as the Server page). Afterwards nothing has to be
+  switched back: the «Sessione di misura», the server started for the Quest and the links on the Visore page bring the
+  app back to the Edge server by themselves.
+- **Visore** (headset): state (model, Android, battery, app installed and when, server address used by the app, USB
+  tunnel, the headset's Wi-Fi address), «Controllo completo» (full check), «Installa e avvia» (install and start; it
+  warns when the APK on the PC is newer than the installed one), start / restart / close the app, where the app looks
+  for the server (this PC's Wi-Fi, USB cable, another PC) without starting it, live Unity log, CSV copy.
+- **Risultati** (results): the folders of `benchmarks/results/quest` with date, link and what the server
+  reconstructed with; preview of `summary.md`, opening the folder, «Rigenera il riassunto» (regenerate the summary);
+  the checkboxes next to the sessions choose those to delete with «Cancella» (delete; after a confirmation; the folders
+  go to the Windows Recycle Bin).
+- **Strumenti** (tools): «Prepara / controlla il PC» (`tools/setup_pc.py`, with its options and the weights from
+  another folder), «Esporta i pesi», other project commands (tests, test scene, clouds, models, classical methods,
+  requirement tables, GPU status) and shortcuts (folder, README, project status, server API, server log, Unity
+  project).
+- **Console**: one tab for the server, one with the **requests** received by the server (time, object, outcome,
+  duration, triangles, F-score, where from), one for the session, one for the headset log and one for the other
+  commands; the green lamp shows what is running. «Interrompi» stops the process and everything it started. In the
+  bottom line you answer the running process or, if there is none, type any command, run in the project folder with the
+  `.venv` active (up/down arrows: previous commands).
+- Closing the app also stops, after a confirmation, the processes it started (even if the app closed because of an
+  error: no server stays on in hiding). The choices are remembered
+  (`%LOCALAPPDATA%\ondemand-mesh-vr\EdgeControl.ini`); a second double click brings the already open one to the front.
 
-| Prima (file rimossi) | In EdgeControl |
+| Before (removed files) | In EdgeControl |
 |---|---|
 | `tools\edge\start_edge_server.bat` | Server: Simulatore Unity, Finto, Avvia server |
-| `tools\edge\start_model_server.bat` | Server: Simulatore Unity, Modello generativo, oggetti, Avvia server |
+| `tools\edge\start_model_server.bat` | Server: Simulatore Unity, Modello generativo, objects, Avvia server |
 | `tools\quest\server_usb.bat`, `server_wifi.bat` | Server: Quest via cavo USB / via Wi-Fi, Avvia server |
 | `tools\quest\server_wifi_model.bat` | Server: Quest via Wi-Fi, Modello generativo, Solo questi, Avvia server |
-| `tools\quest\session_usb.bat`, `session_wifi.bat` | Server: Sessione di misura, poi Termina e salva |
-| `tools\quest\check_headset.bat` | Visore: Controllo completo (lo stato essenziale è sempre a sinistra) |
+| `tools\quest\session_usb.bat`, `session_wifi.bat` | Server: Sessione di misura, then Termina e salva |
+| `tools\quest\check_headset.bat` | Visore: Controllo completo (the essential state is always on the left) |
 | `tools\quest\install_app.bat` | Visore: Installa e avvia |
 | `tools\quest\show_logs.bat` | Visore: Log Unity dal vivo |
-| `tools\quest\pull_results.bat` | Visore o Risultati: Copia i CSV |
-| `setup_pc.bat` (e `setup_pc.sh`, `tools/edge/*.sh`) | Strumenti: Prepara / controlla il PC (i server: pagina Server) |
+| `tools\quest\pull_results.bat` | Visore or Risultati: Copia i CSV |
+| `setup_pc.bat` (and `setup_pc.sh`, `tools/edge/*.sh`) | Strumenti: Prepara / controlla il PC (servers: Server page) |
 
-Sorgenti in `tools/control/src/*.cs` (C# per il .NET Framework 4.8, Windows Forms). Dopo una modifica
-`python tools/control/build.py` ricompila `EdgeControl.exe` in pochi secondi, con il compilatore C# del .NET SDK o con
-quello dentro Unity; `tests/test_control_app.py` controlla che l'exe corrisponda ai sorgenti e che le opzioni che passa
-esistano davvero negli script. `EdgeControl.exe --snapshot <cartella>` salva un'immagine di ogni pagina (più le opzioni
-avanzate e l'elenco delle richieste) ed esce; `EdgeControl.exe --icon tools\control\EdgeControl.ico` ridisegna l'icona
-dal disegno del marchio nei sorgenti.
+Sources in `tools/control/src/*.cs` (C# for .NET Framework 4.8, Windows Forms). After a change,
+`python tools/control/build.py` rebuilds `EdgeControl.exe` in a few seconds, with the C# compiler of the .NET SDK or
+the one inside Unity; `tests/test_control_app.py` checks that the exe matches the sources and that the options it
+passes really exist in the scripts. `EdgeControl.exe --snapshot <folder>` saves an image of each page (plus the
+advanced options and the requests list) and exits; `EdgeControl.exe --icon tools\control\EdgeControl.ico` redraws the
+icon from the logo drawing in the sources.
 
-## 9. MeshPad: dallo schizzo alla mesh
+## 9. MeshPad: from sketch to mesh
 
-[MeshPad](https://derkleineli.github.io/meshpad/) (TU Monaco con AUDI, ICCV 2025) genera una mesh "da artista" da uno
-schizzo: un'immagine 224×224 con i bordi dell'oggetto in nero su bianco. È fatto di un encoder d'immagine (RADIO v2.5-H
-di NVIDIA, 652 milioni di parametri), dello stesso decoder autoregressivo di MeshAnything V2 (OPT-350M) e di uno
-*speculatore* che, insieme alla prima coordinata di ogni vertice, indovina le altre due. Analisi in
-`docs/stato_progetto.md`, sezione 0.1; risultati nella sezione 0.2.
+[MeshPad](https://derkleineli.github.io/meshpad/) (TU Munich with AUDI, ICCV 2025) generates an "artist-like" mesh
+from a sketch: a 224×224 image with the object's edges in black on white. It is made of an image encoder (NVIDIA's
+RADIO v2.5-H, 652 million parameters), the same autoregressive decoder as MeshAnything V2 (OPT-350M) and a
+*speculator* that, along with the first coordinate of each vertex, guesses the other two. Analysis in
+`docs/stato_progetto.md`, section 0.1; results in section 0.2.
 
 ```powershell
-python models/setup_models.py --models meshpad      # codice (4 repo ai commit fissati) e pesi: 4,1 GB
-python models/test_meshpad.py                       # i sei oggetti della scena, sulla GPU se c'è
+python models/setup_models.py --models meshpad      # code (4 repos at pinned commits) and weights: 4.1 GB
+python models/test_meshpad.py                       # the six scene objects, on the GPU if there is one
 python models/test_meshpad.py --shapes box tmg_cat --seeds 0 1 2 --time-budget-s 120
-python models/test_meshpad.py --images schizzo.png  # un'immagine qualsiasi: tratti scuri su fondo chiaro
+python models/test_meshpad.py --images sketch.png   # any image: dark strokes on a light background
 python -m edge.server --backend model --model meshpad --time-budget-s 120
 ```
 
-- **Schizzi**: `models/mesh_wrappers/sketch.py` li disegna come gli autori (Canny sulle immagini di profondità e di
-  normali della mesh; vista di default azimut 45°, elevazione 30°), con il ray casting di Open3D al posto di OpenGL.
-  Un PNG in bianco e nero pesa 1-2 KB.
-- **Su questo PC** (GT 1030 da 2 GB, di cui circa 0,8 occupati da Windows e dalle app): il decoder va sulla GPU in fp16
-  (circa 0,7 GB); RADIO resta sulla CPU (`--encoder-device auto`: CPU se la GPU ha meno di 6 GB), salvato in fp16 e
-  calcolato in fp32 un blocco alla volta. Il modello si costruisce "vuoto" e si riempie direttamente da
-  `addition.pth`: il caricamento dura pochi secondi.
-- **La generazione è campionata** come nella demo degli autori (top-k 10, top-p 0,8, temperatura 0,5): semi diversi
-  danno mesh diverse (`--seeds`); `--greedy` per una decodifica deterministica.
-- **Accuratezza**: rispetto alla nuvola densa della mesh originale, sia com'è uscita sia dopo la rotazione migliore
-  attorno all'asse verticale (MeshPad decide da solo il "davanti" di un oggetto). Risultati in
-  `benchmarks/results/meshpad_<data>/summary.md`, con gli schizzi e le mesh `.glb`.
-- **Server**: `POST /reconstruct?format=sketch` con il PNG nel corpo; la mesh torna nel sistema locale dell'oggetto
-  (riquadro centrato, lato più lungo 1, +Y in alto). Il backend mock risponde con un cubo unitario, per provare il
-  protocollo senza modello. Se una sequenza campionata non si decodifica, il server riprova con il seme successivo
-  (fino a 3 volte, entro `--time-budget-s`).
-- **Ambiente**: MeshPad richiede transformers 4.47 (prima 4.43). È aggiornato in `requirements.txt` e verificato con i
-  test e con la modalità mock degli altri tre modelli. flash-attn non serve (stesso shim SDPA).
+- **Sketches**: `models/mesh_wrappers/sketch.py` draws them as the authors do (Canny on the depth and normal images of
+  the mesh; default view azimuth 45°, elevation 30°), with Open3D ray casting instead of OpenGL. A black-and-white PNG
+  weighs 1-2 KB.
+- **On this PC** (2 GB GT 1030, about 0.8 of which taken by Windows and the apps): the decoder goes on the GPU in fp16
+  (about 0.7 GB); RADIO stays on the CPU (`--encoder-device auto`: CPU if the GPU has less than 6 GB), stored in fp16
+  and computed in fp32 one block at a time. The model is built "empty" and filled directly from `addition.pth`: loading
+  takes a few seconds.
+- **Generation is sampled** as in the authors' demo (top-k 10, top-p 0.8, temperature 0.5): different seeds give
+  different meshes (`--seeds`); `--greedy` for deterministic decoding.
+- **Accuracy**: against the dense cloud of the original mesh, both as it came out and after the best rotation about the
+  vertical axis (MeshPad decides by itself where an object's "front" is). Results in
+  `benchmarks/results/meshpad_<date>/summary.md`, with the sketches and the `.glb` meshes.
+- **Server**: `POST /reconstruct?format=sketch` with the PNG in the body; the mesh comes back in the object's local
+  frame (box centred, longest side 1, +Y up). The mock backend answers with a unit cube, to try the protocol without a
+  model. If a sampled sequence does not decode, the server tries again with the next seed (up to 3 times, within
+  `--time-budget-s`).
+- **Environment**: MeshPad requires transformers 4.47 (previously 4.43). It is updated in `requirements.txt` and
+  verified with the tests and with the mock mode of the other three models. flash-attn is not needed (same SDPA shim).
 
-### 9.1 MeshPad sul visore
+### 9.1 MeshPad on the headset, with the Edge server
 
-La scena di prova (`data/scenes/demo_room.yaml`) dal 18 novembre ha sei oggetti adatti a MeshPad: la scatola davanti e
-cinque mobili low-poly del Furniture Pack di Kenney (licenza CC0, in `data/models/kenney_furniture/`): sedia, tavolo,
-libreria, lampada da terra, panca. `build_scene.py` scrive per ogni oggetto, oltre alla nuvola, lo **schizzo**
-(`<id>_sketch.png`, 0,5-1,6 KB) e lo copia nell'app. Nell'app ogni oggetto senza mesh mostra il suo schizzo su un
-cartoncino bianco grande quanto l'oggetto, girato verso chi guarda; quando entra in vista l'app manda il PNG al server
-(`format=sketch`) e sostituisce il cartoncino con la mesh. Sceglie da sola cosa mandare: il server dice in `/health` se
-prende schizzi (MeshPad), punti (gli altri modelli, i metodi classici) o tutti e due (il mock, che agli schizzi risponde
-con un cubo). Il pannello nel visore mostra `input sketch` o `input points`; nell'Inspector, `PointCloudScene` →
-**Input** (Auto, Points, Sketch) lo forza.
+Since 18 November the test scene (`data/scenes/demo_room.yaml`) has six objects suited to MeshPad: the box in front and
+five low-poly pieces of furniture from Kenney's Furniture Pack (CC0 licence, in `data/models/kenney_furniture/`):
+chair, table, bookcase, floor lamp, bench. For each object `build_scene.py` writes, besides the cloud, the **sketch**
+(`<id>_sketch.png`, 0.5-1.6 KB) and copies it into the app. In the app every object without a mesh shows its sketch on
+a white card as large as the object, turned towards the viewer; when it enters the view the app sends the PNG to the
+server (`format=sketch`) and replaces the card with the mesh. It chooses by itself what to send: the server says in
+`/health` whether it takes sketches (MeshPad), points (the other models, the classical methods) or both (the mock,
+which answers sketches with a cube). The panel in the headset shows `input sketch` or `input points`; in the Inspector,
+`PointCloudScene` → **Input** (Auto, Points, Sketch) forces it.
 
-1. **Server**: EdgeControl, pagina Server, «Quest via Wi-Fi» (o via cavo), modello **MeshPad**, limite di tempo 120 s,
-   poi Avvia (oppure «Sessione di misura» per registrare tutto). Da terminale:
+1. **Server**: EdgeControl, Server page, «Quest via Wi-Fi» (or cable), model **MeshPad**, time limit 120 s, then
+   «Avvia server» (or «Sessione di misura» to record everything). From a terminal:
    `python tools\quest\quest.py wifi --serve --server-args "--backend model --model meshpad --time-budget-s 120"`.
-   Il server si avvia in circa 16 s.
-2. **App**: va ricostruita una volta (nuova scena e nuovo codice): in Unity **Tools → Quest → Prepare and build APK**,
-   oppure, con l'editor chiuso, da terminale:
+   The server starts in about 16 s.
+2. **App**: it must be rebuilt once (new scene and new code): in Unity **Tools → Quest → Prepare and build APK**,
+   or, with the editor closed, from a terminal:
    `& "C:\Program Files\Unity\Hub\Editor\6000.3.26f1\Editor\Unity.exe" -batchmode -quit -projectPath unity\OnDemandMeshVR -buildTarget Android -executeMethod QuestBuild.BuildFromCommandLine -logFile build.log`.
-   Poi EdgeControl, pagina Visore, «Installa e avvia».
-3. **Nel visore**: la scatola davanti arriva in circa 7 s; poi, girandosi, un oggetto alla volta (sulla GT 1030 circa
-   10-30 s l'uno: lampada la più veloce, libreria la più lenta). Le mesh restano in memoria: tornando a guardare un
-   oggetto, ricompare subito.
+   Then EdgeControl, Visore page, «Installa e avvia».
+3. **In the headset**: the box in front arrives in about 7 s; then, as you turn around, one object at a time (on the
+   GT 1030 about 10-30 s each: the lamp is the fastest, the bookcase the slowest). The meshes stay in memory: when you
+   look at an object again, it reappears at once.
 
-### 9.2 MeshPad *sul* visore, senza server
+### 9.2 MeshPad running *on* the headset, with no server
 
-L'app può generare le mesh **da sola, sul Quest**, senza nessun server: fa girare MeshPad con **Sentis**, la libreria di
-inferenza di Unity (`com.unity.ai.inference`, già nel progetto). Serve a misurare quanto calano le prestazioni rispetto
-all'Edge. Per ora c'è solo MeshPad (gli altri modelli hanno architetture diverse e vanno portati uno per uno).
+The app can generate the meshes **by itself, on the Quest**, with no server: it runs MeshPad with **Sentis**, Unity's
+inference library (`com.unity.ai.inference`, already in the project). It serves to measure how much performance drops
+compared with the Edge. For now there is only MeshPad (the other models have different architectures and have to be
+ported one by one).
 
-**Come funziona.**
-1. Sul PC `models/export_ondevice.py` scrive un **pacchetto** in `checkpoints/ondevice/meshpad/` (1,84 GB): i pesi di
-   MeshPad in file safetensors, senza cambiarne i valori (fp16 come nel checkpoint), con le matrici già trasposte e le
-   parti fisse di RADIO calcolate una volta (posizioni per 224×224, token iniziali).
-2. `quest.py ondevice push` lo copia sul visore (`<dati dell'app>/ondevice/meshpad/`, solo i file cambiati) e scrive
-   `ondevice.json` con le impostazioni scelte; `quest.py session device` fa lo stesso con le sue opzioni prima di
-   misurare. All'avvio l'app lo legge: se c'è, non cerca il server. Ogni comando che collega l'app a un server (`usb`,
-   `wifi`, `session usb|wifi`) toglie `ondevice.json` (i file del modello restano) e, se l'app stava generando da sola,
-   la riavvia: dopo una prova sul visore non c'è niente da rimettere a posto a mano.
-3. L'app costruisce le reti in C# (`Assets/Scripts/OnDevice/`): encoder RADIO, decoder OPT-350M con la cache
-   chiavi/valori scritta sul posto da un compute shader, speculatore, campionamento e decodifica dei token come
-   MeshPad. I pesi vanno direttamente sulla GPU del visore, un tensore alla volta (mai due copie in memoria).
-4. Il resto è come con l'Edge: un oggetto alla volta quando entra in vista, cache, etichette, pannello (riga
-   `On the headset READY`, token e token/s durante la generazione). Ogni mesh è salvata in `ondevice_meshes/` (OBJ) e
-   ogni tentativo in `ondevice_timings.csv`; il riassunto della sessione ne calcola l'accuratezza **sul PC**, con lo
-   stesso codice del server.
+**How it works.**
+1. On the PC `models/export_ondevice.py` writes a **package** in `checkpoints/ondevice/meshpad/` (1.84 GB): MeshPad's
+   weights in safetensors files, with their values unchanged (fp16 as in the checkpoint), with the matrices already
+   transposed and RADIO's fixed parts computed once (positions for 224×224, initial tokens).
+2. `quest.py ondevice push` copies it to the headset (`<app data>/ondevice/meshpad/`, changed files only) and writes
+   `ondevice.json` with the chosen settings; `quest.py session device` does the same with its own options before
+   measuring. At start the app reads it: if it is there, it does not look for the server. Every command that points the
+   app at a server (`usb`, `wifi`, `session usb|wifi`) removes `ondevice.json` (the model files stay) and, if the app
+   was generating by itself, restarts it: after a test on the headset nothing has to be switched back by hand.
+3. The app builds the networks in C# (`Assets/Scripts/OnDevice/`): RADIO encoder, OPT-350M decoder with the key/value
+   cache written in place by a compute shader, speculator, sampling and token decoding as in MeshPad. The weights go
+   straight to the headset's GPU, one tensor at a time (never two copies in memory).
+4. The rest is as with the Edge: one object at a time when it enters the view, cache, labels, panel (line
+   `On the headset READY`, tokens and tokens/s during generation). Every mesh is saved in `ondevice_meshes/` (OBJ) and
+   every attempt in `ondevice_timings.csv`; the session summary computes their accuracy **on the PC**, with the same
+   code as the server.
 
-**Verificato su questo PC** (24 novembre, GT 1030, Sentis GPU): l'implementazione di riferimento in Python del
-pacchetto dà gli stessi token di MeshPad originale (`export_ondevice.py --check`), e il codice C# dà gli stessi token
-del riferimento, sia in modo deterministico sia campionando con lo stesso seme (autotest, sotto). **Non ancora provato
-sul visore.**
+**Verified on this PC** (24 November, GT 1030, Sentis GPU): the Python reference implementation of the package gives
+the same tokens as the original MeshPad (`export_ondevice.py --check`), and the C# code gives the same tokens as the
+reference, both deterministically and when sampling with the same seed (self-test, below). It was **then measured on
+the Quest 2**: the sessions are in `benchmarks/results/quest/*_device`, each with its `summary.md`.
 
-**Da EdgeControl**, pagina **Sul visore**: scegli come farlo girare, poi «Sessione sul visore» (copia quello che manca,
-la prima volta un paio di minuti per 1,9 GB via cavo, e scrive le impostazioni della pagina), guarda gli oggetti,
-«Termina e salva». «Copia e attiva» copia in anticipo e fa generare l'app da sola anche senza sessione. Per tornare
-all'Edge non serve niente: la «Sessione di misura» o il server avviato per il Quest (pagina Server) riportano l'app al
-server da soli (i file restano sul visore); «Togli dal visore» li cancella. Serve l'APK nuovo (sezione 9.1, punto 2).
+**From EdgeControl**, page **Sul visore**: choose how to run it, then «Sessione sul visore» (it copies what is missing,
+the first time a couple of minutes for 1.9 GB over the cable, and writes the page's settings), look at the objects,
+«Termina e salva». «Copia e attiva» copies in advance and makes the app generate by itself even without a session. To
+go back to the Edge nothing is needed: the «Sessione di misura» or the server started for the Quest (Server page) bring
+the app back to the server by themselves (the files stay on the headset); «Togli dal visore» deletes them. The new APK
+is required (section 9.1, point 2).
 
-| Opzione | Scelte | Cosa cambia |
+| Option | Choices | What changes |
 |---|---|---|
-| Calcolo | GPU, CPU | dove Sentis esegue le reti; la GPU è anche quella che disegna la scena |
-| Pesi | fp16, fp32 | decoder in memoria: 0,7 GB convertiti a ogni uso, o 1,4 GB senza conversioni (più veloce) |
-| Schizzi | sul visore all'avvio, sul visore a ogni richiesta, calcolati sul PC | all'avvio: l'encoder (1,2 GB) codifica tutti gli schizzi e poi viene liberato; a ogni richiesta: resta in memoria e il tempo per oggetto lo comprende; sul PC: niente encoder sul visore |
-| Speculatore | sì, no | circa 2,7 token per passo invece di 1 |
-| Lettura sincrona | sì, no | aspetta la GPU senza cedere il frame: più veloce, fps più bassi |
-| Limiti | 300 s, 4000 token | di una mesh (MeshPad ne ammette fino a 10083 token; la cache cresce di 0,19 MB a token) |
-| Quali oggetti | tutti, solo questi | come `--objects` del server: gli altri restano schizzi (e all'avvio non vengono codificati). Per la prima prova basta la scatola: sul visore ogni oggetto può richiedere minuti |
+| «Calcolo» (compute) | GPU, CPU | where Sentis runs the networks; the GPU is also the one that draws the scene |
+| «pesi» (weights) | fp16, fp32 | decoder in memory: 0.7 GB converted at every use, or 1.4 GB with no conversions (faster) |
+| «Schizzi» (sketches) | on the headset at start, on the headset at each request, computed on the PC | at start: the encoder (1.2 GB) encodes all the sketches and is then freed; at each request: it stays in memory and the time per object includes it; on the PC: no encoder on the headset |
+| «speculatore» (speculator) | yes, no | about 2.7 tokens per step instead of 1 |
+| «lettura sincrona» (synchronous readback) | yes, no | waits for the GPU without yielding the frame: faster, lower fps |
+| «Limiti» (limits) | 300 s, 4000 tokens | of one mesh (MeshPad allows up to 10083 tokens; the cache grows by 0.19 MB per token) |
+| «Quali oggetti» (which objects) | all, only these | like the server's `--objects`: the others stay as sketches (and are not encoded at start). For the first test the box is enough: on the headset each object can take minutes |
 
 ```powershell
-python models\export_ondevice.py                    # pacchetto (una volta, circa 30 s); --scene demo_room per «calcolati sul PC»
-python models\export_ondevice.py --check            # riferimento contro MeshPad originale (CPU, qualche minuto)
+python models\export_ondevice.py                    # package (once, about 30 s); --scene demo_room for "computed on the PC"
+python models\export_ondevice.py --check            # reference against the original MeshPad (CPU, a few minutes)
 python tools\quest\quest.py ondevice push --backend gpu --precision fp16 --encoder start --objects box_01
-python tools\quest\quest.py session device --backend cpu --precision fp32   # copia, imposta e misura, senza server
-python tools\quest\quest.py ondevice off            # solo tornare all'Edge (usb, wifi e session usb|wifi lo fanno da sé)
+python tools\quest\quest.py session device --backend cpu --precision fp32   # copy, set up and measure, no server
+python tools\quest\quest.py ondevice off            # only go back to the Edge (usb, wifi and session usb|wifi do it themselves)
 ```
 
-**Autotest del codice C#** (con l'editor di Unity chiuso; codice di uscita 0 = superato), contro i dati scritti da
+**Self-test of the C# code** (with the Unity editor closed; exit code 0 = passed), against the data written by
 `export_ondevice.py --fixtures`:
 
 ```powershell
 & "C:\Program Files\Unity\Hub\Editor\6000.3.26f1\Editor\Unity.exe" -batchmode -projectPath unity\OnDemandMeshVR -executeMethod OnDeviceSelfTest.RunFromCommandLine -logFile selftest.log
 ```
 
-Opzioni: `-ondeviceBackend cpu`, `-ondevicePrecision fp32`, `-ondeviceParts decoder`. `OnDeviceSelfTest.ReconstructFromCommandLine`
-fa invece tutto il percorso dell'app (caricamento, generazione, CSV e OBJ in `%USERPROFILE%\AppData\LocalLow\DefaultCompany\OnDemandMeshVR`).
-Nell'editor, in Play: `PointCloudScene` → **On Device In Editor** genera le mesh sul PC con il pacchetto di `checkpoints`.
+Options: `-ondeviceBackend cpu`, `-ondevicePrecision fp32`, `-ondeviceParts decoder`.
+`OnDeviceSelfTest.ReconstructFromCommandLine` instead runs the app's whole path (loading, generation, CSV and OBJ in
+`%USERPROFILE%\AppData\LocalLow\DefaultCompany\OnDemandMeshVR`). In the editor, in Play mode: `PointCloudScene` →
+**On Device In Editor** generates the meshes on the PC with the package in `checkpoints`.
 
-### 9.3 Più oggetti insieme sull'Edge
+### 9.3 Several objects together on the Edge
 
-Un passaggio del decoder costa quasi lo stesso con uno o con sei oggetti (si leggono gli stessi 0,7 GB di pesi), quindi
-generare insieme gli oggetti in vista li rende pronti molto prima. `models/mesh_wrappers/meshpad_batch.py` lo fa con lo
-stesso algoritmo del visore: ogni oggetto ha il suo seme e il suo campionamento, e in fp32 riceve esattamente i token
-che avrebbe da solo (test). Sulla GPU in fp16 le somme cambiano ordine con il numero di oggetti e ogni tanto una scelta
-quasi in parità va dall'altra parte (la libreria al token 11): da lì è un altro campione dello stesso modello.
+One decoder pass that advances six objects costs much less than six separate passes (the same 0.7 GB of weights are
+read once), so generating the objects in view together gets the whole set ready much sooner, although each single
+object advances more slowly. `models/mesh_wrappers/meshpad_batch.py` does it with the same algorithm as the headset:
+each object has its own seed and sampling, and in fp32 it receives exactly the tokens it would get alone (tests). On
+the GPU in fp16 the order of the sums changes with the number of objects, and now and then a near-tie goes the other
+way (the bookcase at token 11): from there on it is another sample of the same model.
 
-- **Misura del solo decoder**: `python models/test_meshpad_batch.py` (i sei oggetti della scena uno alla volta, a gruppi
-  di 2, 3 e tutti insieme; `--groups`, `--device`, `--dtype`). Sulla GT 1030 la scena intera: 102 s uno alla volta, 44 s
-  tutti insieme. Risultati in `benchmarks/results/meshpad_batch_<data>/`.
-- **Server**: `python -m edge.server --backend model --model meshpad --batch 3` (EdgeControl: Server, Modello
-  generativo MeshPad, «insieme, fino a 3 oggetti»). Una richiesta che arriva mentre altre sono in generazione si unisce
-  a loro al passaggio successivo, fino a N; le altre aspettano un posto. Usa il pacchetto di `export_ondevice.py` (se
-  manca lo scrive all'avvio), l'encoder sulla CPU uno schizzo alla volta (intanto la GPU va avanti con gli altri) e il
-  decoder sulla GPU in fp16. `/health` dice `max_batch`; header `X-Batch-Mean` / `X-Batch-Max` e colonne `batch_mean` /
-  `batch_max` del log dicono con quanti altri oggetti è stato generato ognuno. Senza `--batch` il server resta quello di
-  prima (un oggetto alla volta). Con il mock, `--batch N` accetta N richieste insieme (per provare l'app senza modello).
-- **App**: chiede sempre e solo gli oggetti in vista, ma ne tiene aperte fino a `max_batch` richieste insieme (una sola
-  con un server senza `--batch` o con il modello sul visore). Pannello: «Reconstructing N together» con una riga per
-  oggetto; etichetta sopra l'oggetto: «with K others». Nel riassunto della sessione le colonne «Insieme» e «Attesa».
-- **Prova sul PC** (GT 1030, i sei schizzi mandati insieme al server, encoder compreso): tutti pronti dopo 104,7 s uno
-  alla volta, 66,4 s con `--batch 3`, 59,6 s con `--batch 6`, con le stesse mesh. L'encoder sulla CPU (2,2 s a schizzo)
-  fa entrare gli oggetti nel gruppo uno alla volta.
+- **Decoder-only measurement**: `python models/test_meshpad_batch.py` (the six scene objects one at a time, in groups
+  of 2, 3 and all together; `--groups`, `--device`, `--dtype`). On the GT 1030, the whole scene: 102 s one at a time,
+  44 s all together. Results in `benchmarks/results/meshpad_batch_<date>/`.
+- **Server**: `python -m edge.server --backend model --model meshpad --batch 3` (EdgeControl: Server, «Modello
+  generativo» MeshPad, «insieme, fino a 3 oggetti»). A request that arrives while others are being generated joins
+  them at the next pass, up to N; the others wait for a place. It uses the package of `export_ondevice.py` (if missing
+  it writes it at start), the encoder on the CPU one sketch at a time (meanwhile the GPU carries on with the others)
+  and the decoder on the GPU in fp16. `/health` says `max_batch`; the `X-Batch-Mean` / `X-Batch-Max` headers and the
+  `batch_mean` / `batch_max` log columns say how many objects each one was generated with (itself included). Without
+  `--batch` the server stays as before (one object at a time). With the mock, `--batch N` accepts N requests at once
+  (to try the app without a model).
+- **App**: it still asks only for the objects in view, but keeps up to `max_batch` requests open at once (just one with
+  a server without `--batch` or with the model on the headset). Panel: «Reconstructing N together» with one line per
+  object; label above the object: «with K others». In the session summary, the «Insieme» (together) and «Attesa»
+  (wait) columns.
+- **Test on the PC** (GT 1030, the six sketches sent to the server together, encoder included): all ready after
+  104.7 s one at a time, 66.4 s with `--batch 3`, 59.6 s with `--batch 6`, with the same meshes. The encoder on the CPU
+  (2.2 s per sketch) lets the objects enter the group one at a time.
 
-Per provarlo sul visore: Visore, «Installa e avvia» (APK nuovo); Server, MeshPad con «insieme, fino a 3 oggetti»,
-«Tutti», poi «Sessione di misura» (se il visore generava da solo, la sessione lo riporta al server). Per il confronto la
-stessa sessione con la casella **accesa e il numero a 1** (`--batch 1`), facendo lo stesso giro della stanza. Con la
-casella spenta il server usa la generazione originale di MeshPad, che ha un altro campionamento: le mesh hanno un numero
-di token diverso e i tempi per oggetto non si possono confrontare.
+To try it on the headset: Visore, «Installa e avvia» (new APK); Server, MeshPad with «insieme, fino a 3 oggetti»,
+«Tutti» (all), then «Sessione di misura» (if the headset was generating by itself, the session brings it back to the
+server). For the comparison, run the same session with the box **ticked and the number set to 1** (`--batch 1`), taking
+the same tour of the room. With the box unticked the server uses MeshPad's original generation, which samples
+differently: the meshes have a different number of tokens and the times per object cannot be compared.
 
-**Sul Quest 2** (26 novembre, Wi-Fi, server sulla GT 1030, tutti e sei gli oggetti):
+**On the Quest 2** (26 November, Wi-Fi, server on the GT 1030, all six objects):
 
 | | `--batch 3` | `--batch 1` |
 |---|---|---|
-| Ultima mesh, dalla prima richiesta | 64,5 s | 113,7 s |
-| Passaggi del decoder al secondo (somma sugli oggetti) | 23,5 | 14,6 |
-| fps del visore (mediana) | 72 | 72 |
+| Last mesh, from the first request | 64.5 s | 113.7 s |
+| Decoder passes per second (summed over the objects) | 23.5 | 14.6 |
+| Headset fps (median) | 72 | 72 |
 
-Quattro mesh su sei sono identiche; sedia (217 triangoli invece di 219, F 0,53 contro 0,54) e libreria (182 invece di
-188, F **0,27 contro 0,65**) con `--batch 3` hanno preso un altro ramo (fp16, vedi sopra). I tempi dall'ingresso in
-vista alla mesh dei due giri **non si confrontano**: con `--batch 3` tutti gli oggetti sono stati guardati entro 32 s,
-con `--batch 1` l'ultimo dopo 98 s, quindi con meno coda. Stima rifacendo il primo giro uno alla volta (stessi istanti
-di ingresso in vista, in ordine di arrivo, durate della sessione `--batch 1`): mediana circa 60 s invece di 28,5 s,
-ultima mesh circa 113 s invece di 64,5 s.
+Four meshes out of six are identical; with `--batch 3` the chair (217 triangles instead of 219, F 0.53 against 0.54)
+and the bookcase (182 instead of 188, F **0.27 against 0.65**) took another branch (most likely fp16, see above). The times from
+entering the view to the mesh of the two tours **cannot be compared**: with `--batch 3` all objects had been looked at
+within 32 s, with `--batch 1` the last one after 98 s, hence with less queueing. Estimate obtained by redoing the first
+tour one object at a time (same instants of entering the view, in order of arrival, durations of the `--batch 1`
+session): median about 60 s instead of 28.5 s, last mesh about 113 s instead of 64.5 s.
 
-## Note e limiti noti
+## Notes and known limits
 
-- **Windows e VRAM**: con la "CUDA Sysmem Fallback Policy" del driver (attiva di default) le allocazioni
-  oltre la VRAM finiscono nella RAM di sistema invece di dare OOM.
-  - Il run "funziona", ma molto più lentamente.
-  - Il report lo segnala con `vram_spilled_to_system_ram`.
-  - Per ottenere l'OOM classico: Pannello di controllo NVIDIA → Gestisci impostazioni 3D → CUDA Sysmem Fallback Policy → *Prefer No Sysmem Fallback*.
-- Con 8 GB di RAM chiudi le altre applicazioni prima dei run reali, in particolare per FastMesh (1.1 B parametri, 4.4 GB in fp32).
-  - I pesi vengono caricati in streaming, così il picco non raddoppia.
-  - TreeMeshGPT viene caricato in mmap.
-  - Il working set può comunque andare in paging.
-- I sorgenti upstream non vengono modificati: tutti gli adattamenti sono patch a runtime in `models/mesh_wrappers/`.
+- **Windows and VRAM**: with the driver's "CUDA Sysmem Fallback Policy" (on by default), allocations beyond the VRAM
+  end up in system RAM instead of raising OOM.
+  - The run "works", but much more slowly.
+  - The report flags it with `vram_spilled_to_system_ram`.
+  - To get the classic OOM: NVIDIA Control Panel → Manage 3D settings → CUDA Sysmem Fallback Policy → *Prefer No Sysmem Fallback*.
+- With 8 GB of RAM, close the other applications before real runs, in particular for FastMesh (1.1 B parameters, 4.4 GB in fp32).
+  - The weights are loaded in streaming, so the peak does not double.
+  - TreeMeshGPT is loaded with mmap.
+  - The working set may still be paged out.
+- The upstream sources are not modified: all adaptations are runtime patches in `models/mesh_wrappers/`.
