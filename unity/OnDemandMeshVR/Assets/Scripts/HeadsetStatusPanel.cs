@@ -7,7 +7,9 @@ using UnityEngine;
 /// </summary>
 public class HeadsetStatusPanel : MonoBehaviour
 {
+    const float Width = 0.62f, MinHeight = 0.23f, MaxHeight = 0.45f;  // text area, metres
     TextMeshPro _text;
+    Transform _background;
 
     /// <summary>Creates the panel as a child of the camera (head-locked).</summary>
     public static HeadsetStatusPanel Create(Transform head)
@@ -23,7 +25,8 @@ public class HeadsetStatusPanel : MonoBehaviour
         background.name = "Background";
         Destroy(background.GetComponent<Collider>());
         background.transform.SetParent(root.transform, false);
-        background.transform.localScale = new Vector3(0.66f, 0.25f, 1f);  // 5-6 lines
+        background.transform.localScale = new Vector3(Width + 0.04f, MinHeight + 0.02f, 1f);  // 5-6 lines, more: SetText
+        panel._background = background.transform;
         var material = Resources.Load<Material>("StatusPanelBackground");
         if (material == null)
         {
@@ -39,7 +42,7 @@ public class HeadsetStatusPanel : MonoBehaviour
         textGo.transform.SetParent(root.transform, false);
         textGo.transform.localPosition = new Vector3(0f, 0f, -0.005f);  // just in front of the background
         panel._text = textGo.AddComponent<TextMeshPro>();
-        panel._text.rectTransform.sizeDelta = new Vector2(0.62f, 0.23f);
+        panel._text.rectTransform.sizeDelta = new Vector2(Width, MinHeight);
         panel._text.fontSize = 0.2f;                                    // 3D TextMeshPro: 1 = 0.1 m em height
         panel._text.alignment = TextAlignmentOptions.TopLeft;
         panel._text.textWrappingMode = TextWrappingModes.Normal;
@@ -52,7 +55,17 @@ public class HeadsetStatusPanel : MonoBehaviour
 
     public void SetText(string text)
     {
-        if (_text != null)
-            _text.text = text;
+        if (_text == null)
+            return;
+        _text.text = text;
+        // taller when there are more lines (several objects being reconstructed at once), growing downwards
+        var height = Mathf.Clamp(_text.preferredHeight, MinHeight, MaxHeight);  // wrapped at the panel's width
+        if (Mathf.Abs(height - _text.rectTransform.sizeDelta.y) < 0.005f)
+            return;
+        var down = (height - MinHeight) / 2f;
+        _text.rectTransform.sizeDelta = new Vector2(Width, height);
+        _text.transform.localPosition = new Vector3(0f, -down, -0.005f);
+        _background.localScale = new Vector3(Width + 0.04f, height + 0.02f, 1f);
+        _background.localPosition = new Vector3(0f, -down, 0f);
     }
 }

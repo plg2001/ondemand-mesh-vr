@@ -1,0 +1,16 @@
+{
+  "link": "wifi",
+  "server_url": "http://192.168.1.5:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1795185197.52235,
+  "ended_pc": 1795185333.706049,
+  "clock_offset_s": {
+    "start": 9.37,
+    "end": 9.377
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshpad --time-budget-s 300",
+  "app_restarted": false,
+  "fps_rows": 166
+}

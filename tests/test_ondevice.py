@@ -1,6 +1,7 @@
 """On-device packages (models/mesh_wrappers/ondevice.py): file format, and the reference of what the app computes
 against MeshPad's own code. No weights needed: the decoder is checked on a tiny ShapeOPT with random weights (same
 classes, 24 layers so that the speculator reads the same hidden states), with transformers' own generate loop."""
+import time
 import types
 
 import numpy as np
@@ -329,3 +330,137 @@ def test_batched_sequences_leave_the_batch_when_they_finish(tmp_path):
     out = BatchedMeshPad(tmp_path).generate(conds, [0, 100], max_new_tokens=60, stats=stats)
     assert [o.tokens for o in out] == [a.tokens for a in alone]
     assert stats.passes == max(a.steps for a in alone) and stats.batch_sizes[-1] == 1  # one left the batch
+
+
+def test_sequences_joining_a_running_batch_get_their_own_tokens(tmp_path, monkeypatch):
+    """The server's --batch: sequences that join after others have run some passes, one that leaves while the others go
+    on (the last row moves into its place), the cache growing and dropping the slots nobody sees any more: each
+    sequence still gets the tokens it gets alone."""
+    import torch
+
+    from mesh_wrappers import meshpad_batch
+    from mesh_wrappers.meshpad_batch import Batch, BatchedMeshPad, complete
+
+    monkeypatch.setattr(meshpad_batch, "GROW", 4)  # the cache grows every 4 passes
+    drops = []
+    resize = Batch._resize
+
+    def spy(self, row_cap, slot_cap, drop_to=None):
+        drops.append(drop_to)
+        return resize(self, row_cap, slot_cap, drop_to)
+
+    monkeypatch.setattr(Batch, "_resize", spy)
+    cfg, model, spec = _tiny_shapeopt()
+    ref = _tiny_package(tmp_path, cfg, model, spec, 90)
+    torch.manual_seed(2)
+    conds = [torch.randn(cfg.cond_length, cfg.hidden_size) for _ in range(3)]
+    limits, seeds = [30, 90, 45], [0, 1, None]
+    alone = [ref.generate(c, seed=s, max_new_tokens=m) for c, s, m in zip(conds, seeds, limits)]
+    batch = Batch(BatchedMeshPad(tmp_path))
+    joins = {0: [0], 3: [1], 7: [2]}  # pass -> sequences joining before it
+    outs, k = {}, 0
+    while len(batch) or k <= max(joins):
+        for i in joins.get(k, []):
+            batch.add(i, conds[i], seeds[i], limits[i])
+        for f in batch.step():
+            outs[f.key] = complete(f)
+        k += 1
+    for i, a in enumerate(alone):
+        assert outs[i].tokens == a.tokens and outs[i].spec == a.spec and outs[i].steps == a.steps
+    assert any(d is not None for d in drops)  # slots dropped once the first sequence had left
+    assert batch.cache is None and batch.length == batch.gen.prefix  # empty: memory released
+
+
+def test_batch_worker_serves_requests_from_other_threads(tmp_path):
+    """BatchWorker (the server's thread): requests join the running batch, at most max_rows at a time, each gets its
+    own tokens; one past its time budget is taken out of the batch (BudgetExceeded, what was generated so far)."""
+    import torch
+
+    from mesh_wrappers.meshpad_batch import BatchedMeshPad, BatchWorker, BudgetExceeded, complete
+
+    cfg, model, spec = _tiny_shapeopt()
+    ref = _tiny_package(tmp_path, cfg, model, spec, 40)
+    torch.manual_seed(3)
+    conds = [torch.randn(cfg.cond_length, cfg.hidden_size) for _ in range(3)]
+    alone = [ref.generate(c, seed=s, max_new_tokens=40) for c, s in zip(conds, [0, 1, 2])]
+    worker = BatchWorker(BatchedMeshPad(tmp_path), max_rows=2)
+    try:
+        futures = [worker.submit(c, s) for c, s in zip(conds, [0, 1, 2])]
+        done = [f.result(timeout=120) for f in futures]
+        assert [complete(f).tokens for f in done] == [a.tokens for a in alone]
+        assert max(f.rows_max for f in done) == 2
+        first_end = min(f.key.t_join + f.out.seconds for f in done[:2])
+        assert done[2].key.t_join >= first_end - 1e-3  # the third waited for a free row
+        late = worker.submit(conds[0], 0, budget_s=1e-6)
+        with pytest.raises(BudgetExceeded) as e:
+            late.result(timeout=120)
+        assert e.value.finished.out.truncated
+    finally:
+        worker.close()
+    assert worker.running == 0
+
+
+def _sketch_png(side: int) -> bytes:
+    import io
+
+    from PIL import Image, ImageDraw
+
+    img = Image.new("L", (224, 224), 255)
+    ImageDraw.Draw(img).rectangle([112 - side, 112 - side, 112 + side, 112 + side], outline=0, width=3)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_server_generates_sketch_requests_together(tmp_path, monkeypatch):
+    """edge.server --batch: sketch requests are not serialised by the model lock, they are generated in the same batch
+    (X-Batch-Max, log batch_max), and /health tells the client how many requests it may keep open."""
+    import threading
+
+    import torch
+    from fastapi.testclient import TestClient
+
+    from edge.reconstruction import BatchedSketchBackend
+    from edge.server import create_app
+    from mesh_wrappers import meshpad_batch
+    from mesh_wrappers.meshpad_batch import Batch
+
+    cfg, model, spec = _tiny_shapeopt()
+    _tiny_package(tmp_path, cfg, model, spec, 60)
+    step = Batch.step
+
+    def slow_step(self):  # a few ms per pass: the three requests surely overlap
+        time.sleep(0.005)
+        return step(self)
+
+    monkeypatch.setattr(Batch, "step", slow_step)
+    tetra = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 0, 0], [0, 1, 0], [0, 0, 1]],
+                      [[0, 0, 0], [0, 0, 1], [1, 0, 0]], [[1, 0, 0], [0, 1, 0], [0, 0, 1]]], dtype=np.float32) - 0.3
+    monkeypatch.setattr(meshpad_batch, "detokenize", lambda toks: (tetra, False))  # random weights draw no mesh
+
+    def encode(strokes):  # the tiny package has no image encoder: one fixed embedding per sketch
+        g = torch.Generator().manual_seed(int(strokes.sum()))
+        return torch.randn(cfg.cond_length, cfg.hidden_size, generator=g)
+
+    backend = BatchedSketchBackend(3, device="cpu", folder=tmp_path, encode=encode, warm_up=False)
+    try:
+        with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
+            health = client.get("/health").json()
+            assert health["max_batch"] == 3 and health["generating"] == 0 and health["input"] == "sketch"
+            pngs = [_sketch_png(s) for s in (40, 60, 80)]
+            replies = [None] * 3
+
+            def send(i):
+                replies[i] = client.post(f"/reconstruct?format=sketch&object_id=o{i}&seed=0", content=pngs[i])
+
+            threads = [threading.Thread(target=send, args=(i,)) for i in range(3)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            assert [r.status_code for r in replies] == [200] * 3, [r.text for r in replies]
+            assert max(int(r.headers["X-Batch-Max"]) for r in replies) >= 2
+            rows = client.get("/requests").text.splitlines()
+            assert len(rows) == 4 and "batch_max" in rows[0]
+    finally:
+        backend.close()

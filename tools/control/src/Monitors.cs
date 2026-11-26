@@ -30,6 +30,7 @@ sealed class ServerStatus
     public double Uptime => Json.Num(Health, "uptime_s") ?? 0;
     public double TypicalS => Json.Num(Health, "typical_s") ?? 0;
     public double BudgetS => Json.Num(Health, "budget_s") ?? 0;
+    public int MaxBatch => (int)(Json.Num(Health, "max_batch") ?? 1);  // --batch N: N objects generated together
 
     /// <summary>What reconstructs the meshes, in words.</summary>
     public string Describe()

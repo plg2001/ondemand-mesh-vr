@@ -368,16 +368,28 @@ def accuracy_lines(server: list[dict]) -> list[str]:
     if not ok and not failed:
         return []
     lines = ["## Mesh generate e accuratezza (dal server)", ""]
+    together = [r for r in ok if _f(r, "batch_max") is not None]  # server --batch N: several generated at once
+    if together:
+        most = max(_f(r, "batch_max") for r in together)
+        typical = _median([_f(r, "batch_mean") for r in together]) or most
+        lines += [f"Il server genera più oggetti insieme (`--batch`): fino a {most:.0f} nello stesso passaggio del "
+                  f"decoder, in media {typical:.1f} per oggetto (mediana). «Insieme» = quanti oggetti erano in "
+                  "generazione al massimo con questo (lui compreso); «Attesa» = coda per l'encoder e per un posto nel "
+                  "gruppo.", ""]
     if ok:
+        extra = (" Insieme | Attesa [s] |", "---|---|") if together else ("", "")
         lines += ["Accuratezza rispetto alla mesh originale (nuvola densa di `build_scene.py`): F-score all'1% della "
                   "diagonale, precisione (la mesh non inventa), richiamo (non dimentica), Chamfer-L2.", "",
-                  "| Oggetto | Modello | Triangoli | Server [s] | F-score | Precisione | Richiamo | Chamfer-L2 |",
-                  "|---|---|---|---|---|---|---|---|"]
+                  "| Oggetto | Modello | Triangoli | Server [s] | F-score | Precisione | Richiamo | Chamfer-L2 |"
+                  + extra[0], "|---|---|---|---|---|---|---|---|" + extra[1]]
         for r in ok:
             cells = [r["object_id"], r.get("model", ""), r.get("triangles", ""),
                      f"{(_f(r, 'server_ms') or 0) / 1e3:.1f}"]
             cells += [f"{_f(r, k):.2f}" if _f(r, k) is not None else "–" for k in ("fscore", "precision", "recall")]
             cells.append(f"{_f(r, 'chamfer_l2'):.5f}" if _f(r, "chamfer_l2") is not None else "–")
+            if together:
+                cells += [f"{_f(r, 'batch_max'):.0f}" if _f(r, "batch_max") is not None else "–",
+                          f"{(_f(r, 'queue_ms') or 0) / 1e3:.1f}"]
             lines.append("| " + " | ".join(cells) + " |")
         quality_ms = [_f(r, "quality_ms") for r in ok if _f(r, "quality_ms") is not None]
         if quality_ms:

@@ -8,6 +8,8 @@ origin, longest side 1, +Y up, as the scene's point clouds (data/scenes/build_sc
   used to develop and test the headset <-> edge protocol on a weak PC. For a sketch it answers a unit box.
 * ``ModelBackend`` one of the generative models through ``models/mesh_wrappers``. The network is
   loaded once at start-up and kept in memory; each request only pays preprocessing + generation.
+* ``BatchedSketchBackend`` MeshPad with the sketches of several requests generated together (--batch N): the
+  objects in view are ready sooner, each with the mesh it would get alone.
 * ``ClassicalBackend`` a classical surface reconstruction (``mesh_wrappers.classical``: convex hull, alpha shape,
   Ball Pivoting, Poisson), milliseconds on the CPU, no weights: the baseline the generative models must beat.
 
@@ -121,12 +123,16 @@ class MockBackend:
 
     input_kind = "both"
 
-    def __init__(self, delay_s: float = 0.0):
+    def __init__(self, delay_s: float = 0.0, max_batch: Optional[int] = None):
+        """max_batch: as MeshPad's --batch, up to this many requests at once (each sleeps its delay in parallel), to
+        try a client that keeps several requests open without a model."""
         self.delay_s = float(delay_s)
+        self.max_batch = int(max_batch) if max_batch else 1
+        self.batching = max_batch is not None
 
     def describe(self) -> dict:
         return {"backend": "mock", "model": "convex-hull", "simulated_inference_s": self.delay_s,
-                "input": self.input_kind}
+                "input": self.input_kind, "max_batch": self.max_batch}
 
     def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0) -> Reconstruction:
         t0 = time.perf_counter()
@@ -347,4 +353,123 @@ class ModelBackend:
         info = {"normals_source": normals_source, "resample": rinfo["resample"], "truncated": bool(gen.truncated),
                 "decode_steps": steps.get("decode_steps"), "ms_per_token_p50": steps.get("ms_per_token_p50")}
         return Reconstruction(mesh, {"preprocess": (t1 - t0) * 1e3, "inference": (t2 - t1) * 1e3,
+                                     "postprocess": (t3 - t2) * 1e3}, info)
+
+
+class BatchedSketchBackend:
+    """MeshPad generating the sketches of several requests together (``--batch N``): a request that arrives while others
+    are generating joins them between two decoder passes (mesh_wrappers.meshpad_batch), up to N at a time, the others
+    wait for a free place. The on-device package's weights (models/export_ondevice.py, exported here the first time),
+    the image encoder on the CPU one sketch at a time (while the GPU goes on with the others), the decoder on the GPU in
+    fp16. Each object gets the tokens it would get alone with the same seed: the meshes are the same, only ready sooner
+    when several objects are in view."""
+
+    input_kind = "sketch"
+    batching = True
+    SKETCH_ATTEMPTS = ModelBackend.SKETCH_ATTEMPTS
+
+    def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
+                 max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print):
+        """encode: strokes (224, 224) bool -> condition embeddings (cond_length, hidden); default = the package's RADIO
+        encoder on the CPU (tests pass their own with a tiny package that has none)."""
+        import threading
+        from pathlib import Path
+
+        import torch
+
+        from mesh_wrappers import ondevice
+        from mesh_wrappers.meshpad_batch import BatchedMeshPad, BatchWorker
+
+        self._torch = torch
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        elif device.startswith("cuda") and not torch.cuda.is_available():
+            raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+        self.device, self.precision = device, ("fp16" if device.startswith("cuda") else "fp32")
+        self.max_batch, self.time_budget_s, self.max_new_tokens = int(max_batch), time_budget_s, max_new_tokens
+        folder = Path(folder) if folder is not None else ondevice.PACKAGES / "meshpad"
+        t0 = time.perf_counter()
+        if not (folder / ondevice.MANIFEST).exists():
+            log(f"[edge] MeshPad package not found: writing it once in {folder} (a few minutes)")
+            try:
+                ondevice.export_meshpad(folder, log=log)
+            except FileNotFoundError as e:
+                raise RuntimeError(f"{e}; run: python models/setup_models.py --models meshpad") from e
+        if encode is None:
+            from mesh_wrappers.sketch import sketch_tensor
+
+            reference = ondevice.MeshPadReference(folder, parts=("encoder",))
+            encode = lambda strokes: reference.encode(sketch_tensor(strokes)[0])  # noqa: E731
+        self._encode = encode
+        self._encoder_lock = threading.Lock()  # one sketch at a time: the encoder uses every CPU core
+        self.decoder = BatchedMeshPad(folder, device, self.precision)
+        self.worker = BatchWorker(self.decoder, self.max_batch)
+        if warm_up:  # encoder pages and CUDA kernels now, not in the first request
+            square = np.zeros((224, 224), bool)
+            square[[60, 164], 60:165] = square[60:165, [60, 164]] = True
+            try:
+                self.worker.submit(self._encode(square), 0, max_new_tokens=12).result()
+            except Exception:  # only a warm-up: whatever happens the server starts
+                pass
+        self.load_s = time.perf_counter() - t0
+
+    def describe(self) -> dict:
+        name = self._torch.cuda.get_device_name(self.device) if self.device.startswith("cuda") else "cpu"
+        return {"backend": "model", "model": "meshpad", "model_display": "MeshPad", "variant": None,
+                "device": self.device, "device_name": name, "precision": self.precision, "attn": "sdpa",
+                "load_s": round(self.load_s, 2), "time_budget_s": self.time_budget_s, "input": self.input_kind,
+                "encoder_device": "cpu", "max_batch": self.max_batch}
+
+    def state(self) -> dict:
+        """For /health: sequences being generated now and requests waiting for a place."""
+        return {"generating": self.worker.running, "waiting": self.worker.waiting()}
+
+    def close(self) -> None:
+        self.worker.close()
+
+    def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0) -> Reconstruction:
+        raise ReconstructionError("MeshPad generates from a sketch image: send format=sketch", 400)
+
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0) -> Reconstruction:
+        """Same answer as ModelBackend.reconstruct_sketch (attempts with the next seed, canonical frame, 504 past the
+        time budget); timings: inference = encoder + this object's generation, the waits are in info["queue_ms"]."""
+        from mesh_wrappers.mesh_io import canonical
+        from mesh_wrappers.meshpad_batch import BudgetExceeded, complete
+
+        torch = self._torch
+        t0 = time.perf_counter()
+        gen = fin = None
+        attempts, waited_s, used_s, passes = 0, 0.0, 0.0, 0
+        try:
+            with self._encoder_lock:
+                t_enc = time.perf_counter()
+                cond = self._encode(strokes)
+            encoder_s = time.perf_counter() - t_enc
+            for attempts in range(1, self.SKETCH_ATTEMPTS + 1):
+                left = self.time_budget_s - used_s if self.time_budget_s else None
+                if left is not None and left <= 0:
+                    raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded", 504)
+                fin = self.worker.submit(cond, seed + attempts - 1, left, self.max_new_tokens).result()
+                waited_s += fin.key.t_join - fin.key.t_submit
+                used_s += fin.out.seconds
+                passes += fin.passes
+                gen = complete(fin)
+                if gen.triangles is not None and not gen.detokenize_error:
+                    break
+        except BudgetExceeded as e:
+            raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded ({e})", 504) from e
+        except (torch.OutOfMemoryError, MemoryError) as e:
+            raise ReconstructionError(f"out of memory on {self.device}: {str(e).splitlines()[0][:200]}", 503) from e
+        t2 = time.perf_counter()
+        if gen is None or gen.triangles is None:
+            raise ReconstructionError(f"MeshPad produced no mesh from this sketch ({attempts} attempts)")
+        mesh = canonical(triangles_to_mesh(gen.triangles))
+        if len(mesh.faces) == 0:
+            raise ReconstructionError("the model produced an empty mesh")
+        t3 = time.perf_counter()
+        queue_s = (t_enc - t0) + waited_s
+        info = {"attempts": attempts, "truncated": bool(gen.truncated), "tokens": len(gen.tokens),
+                "detokenize_error": bool(gen.detokenize_error), "decode_steps": passes, "encoder_s": encoder_s,
+                "queue_ms": queue_s * 1e3, "batch_mean": fin.rows_mean, "batch_max": fin.rows_max}
+        return Reconstruction(mesh, {"preprocess": 0.0, "inference": (t2 - t0 - queue_s) * 1e3,
                                      "postprocess": (t3 - t2) * 1e3}, info)

@@ -6,6 +6,7 @@ Run from the repository root:
     python -m edge.server --backend model --model meshanything # real model (weights in checkpoints/)
     python -m edge.server --backend classical --method ball_pivoting   # classical reconstruction, milliseconds
     python -m edge.server --backend model --model meshpad      # MeshPad: sketch image in (format=sketch), mesh out
+    python -m edge.server --backend model --model meshpad --batch 3   # MeshPad, up to 3 requests generated together
     python -m edge.server --host 0.0.0.0                       # reachable from other devices on the LAN (Quest)
     python -m edge.server --save-meshes out/meshes             # also keep every mesh sent, as .glb
 
@@ -28,7 +29,14 @@ frame); the mesh is returned in the same frame and glTFast converts it to Unity'
 sketch is returned in the object's local frame of the scene (bounding box centred, longest side 1, +Y up), facing the
 way MeshPad generated it.
 
-Timing headers, in milliseconds: X-Queue-Ms (waiting for the model: one reconstruction at a time),
+Several objects at once (--batch N, MeshPad): requests are no longer served one at a time: one that arrives while
+others are generating joins them between two decoder passes, up to N together (reconstruction.BatchedSketchBackend);
+/health max_batch says how many requests a client may keep open (1 without --batch), generating / waiting how many
+are being generated now and how many wait for a place; X-Batch-Mean / X-Batch-Max (log batch_mean, batch_max) how many
+objects were generated together with this one, on average and at most.
+
+Timing headers, in milliseconds: X-Queue-Ms (waiting for the model: one reconstruction at a time; with --batch,
+waiting for the encoder and for a place in the batch),
 X-Preprocess-Ms, X-Inference-Ms, X-Postprocess-Ms, X-Export-Ms and X-Server-Ms (total, from the moment the
 request body has been received to the moment the response is ready). On the client,
 round-trip time - X-Server-Ms = network transfer + HTTP overhead.
@@ -47,6 +55,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import csv
 import datetime as dt
 import io
@@ -65,8 +74,8 @@ from fastapi.responses import PlainTextResponse, Response
 import numpy as np
 
 from edge import ROOT  # also puts models/ on sys.path for the mesh_wrappers imports below
-from edge.reconstruction import (ClassicalBackend, MockBackend, ModelBackend, Reconstruction, ReconstructionError, decode_points,
-                                 decode_sketch, encode_points, export_glb)
+from edge.reconstruction import (BatchedSketchBackend, ClassicalBackend, MockBackend, ModelBackend, Reconstruction,
+                                 ReconstructionError, decode_points, decode_sketch, encode_points, export_glb)
 from mesh_wrappers.mesh_io import quality_metrics
 from mesh_wrappers.pointcloud import load_pointcloud
 
@@ -76,7 +85,8 @@ SCENES = ROOT / "data" / "scenes"
 LOG_FIELDS = ["timestamp", "request_id", "source", "object_id", "status", "backend", "model", "points_in",
               "bytes_in", "bytes_out", "vertices", "triangles", "queue_ms", "preprocess_ms", "inference_ms",
               "postprocess_ms", "export_ms", "server_ms", "decode_steps", "detail", "client", "user_agent",
-              "quality_ms", "fscore", "precision", "recall", "chamfer_l2", "mesh_file", "t_epoch"]
+              "quality_ms", "fscore", "precision", "recall", "chamfer_l2", "mesh_file", "t_epoch", "batch_mean",
+              "batch_max"]
 MESH_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.glb$")
 KEEP_ROWS = 10000  # requests kept in memory for GET /requests
 
@@ -136,6 +146,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     app = FastAPI(title="ondemand-mesh-vr edge server", version="0.1.0",
                   description="Sparse point cloud in, reconstructed mesh (.glb) out.")
     model_lock = asyncio.Lock()  # one reconstruction at a time: the model owns the GPU
+    batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
     log = RequestLog(log_csv)
     state = {"served": 0, "started": time.time(), "durations": [], "rows": []}
     describe = backend.describe()
@@ -159,7 +170,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         if request is not None:
             row.update(client=request.client.host if request.client else "",
                        user_agent=request.headers.get("user-agent", ""))
-        async with model_lock:
+        async with (contextlib.nullcontext() if batching else model_lock):
             t_start = time.perf_counter()
             try:
                 if sketch is not None:
@@ -192,14 +203,18 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             mesh_file = f"{request_id}_{_safe_name(object_id or source)}.glb"
             (save_meshes / mesh_file).write_bytes(glb)
         server_ms = (time.perf_counter() - t_received) * 1e3
-        queue_ms = (t_start - t_received) * 1e3
+        queue_ms = rec.info.get("queue_ms", (t_start - t_received) * 1e3)
         tm = rec.timings_ms
+        together = {}  # --batch: with how many others it was generated
+        if "batch_max" in rec.info:
+            together = {"batch_mean": f"{rec.info['batch_mean']:.1f}", "batch_max": str(rec.info["batch_max"])}
         state["served"] += 1
         state["durations"] = (state["durations"] + [server_ms / 1e3])[-10:]
         row.update(status="ok", bytes_out=len(glb), vertices=len(rec.mesh.vertices), triangles=len(rec.mesh.faces),
                    queue_ms=_ms(queue_ms), preprocess_ms=_ms(tm["preprocess"]), inference_ms=_ms(tm["inference"]),
                    postprocess_ms=_ms(tm["postprocess"]), export_ms=_ms(export_ms), server_ms=_ms(server_ms),
-                   decode_steps=rec.info.get("decode_steps") or "", quality_ms=_ms(quality_ms), mesh_file=mesh_file)
+                   decode_steps=rec.info.get("decode_steps") or "", quality_ms=_ms(quality_ms), mesh_file=mesh_file,
+                   **together)
         if quality:
             row.update(fscore=f"{quality['fscore@0.01']:.4f}", precision=f"{quality['precision']:.4f}",
                        recall=f"{quality['recall']:.4f}", chamfer_l2=f"{quality['chamfer_l2']:.6f}")
@@ -208,9 +223,11 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             name = object_id or source
             accuracy = f", F-score {quality['fscore@0.01']:.2f}" if quality else ""
             what = "sketch" if sketch is not None else f"{points_in} points"
+            others = rec.info.get("batch_max", 1) - 1
+            with_others = f", generated with up to {others} other{'s' if others > 1 else ''}" if others > 0 else ""
             print(f"[edge] {request_id} {name}: {what} -> {len(rec.mesh.faces)} triangles "
                   f"({len(glb) / 1024:.1f} KB) | queue {queue_ms:.0f} ms, inference {tm['inference']:.0f} ms, "
-                  f"total {server_ms:.0f} ms{accuracy}", flush=True)
+                  f"total {server_ms:.0f} ms{accuracy}{with_others}", flush=True)
         headers = {
             "X-Request-Id": request_id, "X-Backend": describe["backend"], "X-Model": describe["model"],
             "X-Model-Label": label,
@@ -224,6 +241,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             headers["X-Decode-Steps"] = str(rec.info["decode_steps"])
         if rec.info.get("truncated"):
             headers["X-Truncated"] = "1"
+        if together:
+            headers.update({"X-Batch-Mean": together["batch_mean"], "X-Batch-Max": together["batch_max"]})
         if quality:
             headers.update({"X-FScore": f"{quality['fscore@0.01']:.4f}", "X-Precision": f"{quality['precision']:.4f}",
                             "X-Recall": f"{quality['recall']:.4f}", "X-Chamfer-L2": f"{quality['chamfer_l2']:.6f}",
@@ -254,8 +273,9 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     async def health() -> dict:
         durations = state["durations"]
         typical_s = statistics.median(durations) if durations else describe.get("simulated_inference_s", 0.0)
-        return {"status": "ok", **describe, "label": label, "requests_served": state["served"],
-                "uptime_s": round(time.time() - state["started"], 1),
+        busy = backend.state() if hasattr(backend, "state") else {}
+        return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label,
+                "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
                 "accuracy_objects": sorted(references) if references else []}
@@ -348,6 +368,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--time-budget-s", type=float, default=None,
                    help="abort a generation after S seconds (HTTP 504) instead of blocking the queue")
     p.add_argument("--max-new-tokens", type=int, default=None, help="truncate generation (partial meshes)")
+    p.add_argument("--batch", type=int, default=None, metavar="N",
+                   help="MeshPad: generate up to N requests together (a request arriving while others are generating "
+                        "joins them); without it one at a time, as before. With the mock: N requests at once")
     p.add_argument("--mock-delay-s", type=float, default=0.0, help="mock: simulated inference time per request")
     p.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this PC only; 0.0.0.0 = whole LAN")
     p.add_argument("--port", type=int, default=8000)
@@ -368,10 +391,21 @@ def main(argv=None) -> int:
 
     args = parse_args(argv)
     if args.backend == "mock":
-        backend = MockBackend(args.mock_delay_s)
+        backend = MockBackend(args.mock_delay_s, args.batch)
     elif args.backend == "classical":
         try:
             backend = ClassicalBackend(args.method, args.target_faces)
+        except RuntimeError as e:
+            print(f"[edge] cannot start: {e}", file=sys.stderr)
+            return 1
+    elif args.batch is not None:
+        if args.model.lower() != "meshpad" or args.batch < 1:
+            print("[edge] cannot start: --batch N (N >= 1) is for --model meshpad", file=sys.stderr)
+            return 1
+        print(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...", flush=True)
+        try:
+            backend = BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens,
+                                           log=lambda m: print(m, flush=True))
         except RuntimeError as e:
             print(f"[edge] cannot start: {e}", file=sys.stderr)
             return 1

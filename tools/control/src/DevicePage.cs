@@ -31,7 +31,7 @@ sealed class DevicePage : Page
     RadioButton rbAll, rbOnly;
     readonly List<CheckBox> objectChecks = new List<CheckBox>();
     NumericUpDown nBudget, nTokens;
-    FlatButton btnExport, btnPush, btnOff, btnClear, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
+    FlatButton btnExport, btnPush, btnClear, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
     Label lblSession;
     bool loading = true;
 
@@ -114,20 +114,18 @@ sealed class DevicePage : Page
         }
         btnExport = new FlatButton("Prepara sul PC");
         btnPush = new FlatButton("Copia e attiva", Look.Start);
-        btnOff = new FlatButton("Torna al server");
         btnClear = new FlatButton("Togli dal visore");
         btnExport.Click += (s, e) => Export();
         btnPush.Click += (s, e) => Push();
-        btnOff.Click += (s, e) => Quest("Il visore torna al server Edge", "off");
         btnClear.Click += (s, e) => Clear();
         tips.SetToolTip(btnExport, @"models\export_ondevice.py: scrive checkpoints\ondevice\<modello>\ dai pesi del modello (circa 1,9 GB, un minuto).");
         tips.SetToolTip(btnPush, "quest.py ondevice push: copia sul visore i file che mancano o sono cambiati e le impostazioni qui a sinistra; " +
-                                 "al prossimo avvio l'app genera le mesh da sola, senza server.");
-        tips.SetToolTip(btnOff, "quest.py ondevice off: l'app torna a chiedere le mesh al server Edge (i file del modello restano sul visore).");
+                                 "al prossimo avvio l'app genera le mesh da sola, finché non la si collega di nuovo a un server " +
+                                 "(pagine Server e Visore: lo fanno da sole).");
         tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella i file del modello dal visore (circa 1,9 GB).");
         var buttons = Make.Row(btnExport, btnPush);
         buttons.Margin = new Padding(0, Theme.S(10), 0, 0);
-        var state = Make.Section("Pacchetto", grid, buttons, Make.Row(btnOff, btnClear));
+        var state = Make.Section("Pacchetto", grid, buttons, Make.Row(btnClear));
 
         // the measured session
         btnSessionStart = new FlatButton("Sessione sul visore", Look.Start);
@@ -142,7 +140,8 @@ sealed class DevicePage : Page
             App.ShowPage(App.ResultsPage);
             App.ResultsPage.Reload(App.ServerPage.LastSessionDir);
         };
-        tips.SetToolTip(btnSessionStart, "quest.py session device: riavvia l'app, registra gli fps attraverso il cavo; con «Termina e salva» " +
+        tips.SetToolTip(btnSessionStart, "quest.py session device: copia sul visore quello che manca del modello, scrive le impostazioni " +
+                                         "qui a sinistra, riavvia l'app e registra gli fps attraverso il cavo; con «Termina e salva» " +
                                          @"copia tempi e mesh generate in benchmarks\results\quest\ e scrive summary.md con l'accuratezza.");
         lblSession = Make.Inline("", Theme.Muted);
         var actions = Make.Band(Make.Row(btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults, lblSession));
@@ -207,11 +206,14 @@ sealed class DevicePage : Page
         return (Json.Str(m, "id"), bytes / (1 << 30), File.GetLastWriteTime(manifest), scene);
     }
 
-    List<string> PushArgs()
+    /// <summary>How the model runs, as quest.py ondevice push and session device take it (the same options).</summary>
+    List<string> SettingsArgs(params string[] command)
     {
-        var a = new List<string> { @"tools\quest\quest.py", "ondevice", "push", "--model", Model, "--backend", Value(cbBackend),
-                                   "--precision", Value(cbPrecision), "--encoder", Value(cbEncoder),
-                                   "--max-new-tokens", Cmd.Num(nTokens.Value), "--time-budget-s", Cmd.Num(nBudget.Value), "--export" };
+        var a = new List<string> { @"tools\quest\quest.py" };
+        a.AddRange(command);
+        a.AddRange(new[] { "--model", Model, "--backend", Value(cbBackend), "--precision", Value(cbPrecision),
+                           "--encoder", Value(cbEncoder), "--max-new-tokens", Cmd.Num(nTokens.Value),
+                           "--time-budget-s", Cmd.Num(nBudget.Value), "--export" });
         if (!chkSpeculator.Checked) a.Add("--no-speculator");
         if (chkSync.Checked) a.Add("--sync-readback");
         if (rbOnly.Checked && SelectedObjects().Count > 0) a.AddRange(new[] { "--objects", string.Join(",", SelectedObjects()) });
@@ -238,7 +240,7 @@ sealed class DevicePage : Page
             return;
         }
         SaveSettings();
-        App.RunPython(ConsoleKind.Commands, "Copia del modello sul visore", PushArgs(), done => App.Monitors.KickHeadset());
+        App.RunPython(ConsoleKind.Commands, CopyTitle, SettingsArgs("ondevice", "push"), done => App.Monitors.KickHeadset());
     }
 
     void Clear()
@@ -259,13 +261,13 @@ sealed class DevicePage : Page
                             "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        if (string.IsNullOrEmpty(App.Headset.OnDevice))
+        if (rbOnly.Checked && SelectedObjects().Count == 0)
         {
-            MessageBox.Show(App, "Sul visore non c'è ancora un modello attivo: «Copia e attiva».", "EdgeControl",
-                            MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(App, "Scegli almeno un oggetto, oppure «Tutti».", "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return;
         }
-        App.ServerPage.StartDeviceSession(new List<string> { @"tools\quest\quest.py", "session", "device" });
+        SaveSettings();
+        App.ServerPage.StartDeviceSession(SettingsArgs("session", "device"));  // copies what is missing, with these settings
         StatusChanged();
     }
 
@@ -300,9 +302,8 @@ sealed class DevicePage : Page
         Set("App", appText, active != null ? Theme.Go : (Color?)null);
         btnExport.Enabled = commandsFree;
         btnPush.Enabled = device && commandsFree && !session;
-        btnOff.Enabled = device && commandsFree && active != null && !session;
         btnClear.Enabled = device && commandsFree && !session && !string.IsNullOrEmpty(h.OnDevicePackageId);
-        btnSessionStart.Enabled = !session && device && active != null;
+        btnSessionStart.Enabled = !session && device && !Copying;
         btnSessionEnd.Enabled = btnSessionDiscard.Enabled = session && App.ServerPage.DeviceSession && !App.ServerPage.SessionEnding;
         btnSessionResults.Visible = !session && App.ServerPage.LastSessionDir != null && Directory.Exists(App.ServerPage.LastSessionDir) &&
                                     App.ServerPage.LastSessionDir.EndsWith("_device", StringComparison.OrdinalIgnoreCase);
@@ -322,13 +323,17 @@ sealed class DevicePage : Page
         label.ForeColor = color ?? Theme.Ink;
     }
 
+    const string CopyTitle = "Copia del modello sul visore";
+
+    /// <summary>«Copia e attiva» is copying the model (a session would copy the same files).</summary>
+    bool Copying => App.TaskOf(ConsoleKind.Commands)?.Title == CopyTitle && App.IsRunning(ConsoleKind.Commands);
+
     /// <summary>The rail entry: lamp and lines of the model on the headset.</summary>
     public (Color Lamp, bool Blink, string[] Lines) Rail()
     {
         var h = App.Headset;
-        var commands = App.TaskOf(ConsoleKind.Commands);
-        if (commands != null && commands.Title == "Copia del modello sul visore" && App.IsRunning(ConsoleKind.Commands))
-            return (Theme.LampAmber, Theme.Blinks, new[] { $"copia in corso da {Format.Duration(commands.Elapsed)}", "" });
+        if (Copying)
+            return (Theme.LampAmber, Theme.Blinks, new[] { $"copia in corso da {Format.Duration(App.TaskOf(ConsoleKind.Commands).Elapsed)}", "" });
         if (h.State != "device") return (Color.Empty, false, new[] { "cavo non collegato", "" });
         var active = Json.Parse(h.OnDevice ?? "");
         if (active == null)

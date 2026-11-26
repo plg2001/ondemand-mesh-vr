@@ -472,7 +472,8 @@ e ne mostra l'output nella console in basso.
   *Quest via Wi-Fi* (`quest.py wifi --serve`: scrive l'indirizzo sul visore se è collegato col cavo e avvia il server
   raggiungibile dalla rete; si può scegliere l'IP se il PC ne ha più d'uno), *Quest via cavo USB* (`quest.py usb
   --serve`); (2) come ricostruisce: *finto* (involucro convesso, con l'attesa in secondi), *modello generativo*
-  (MeshAnything V2, FastMesh, TreeMeshGPT; «rinuncia dopo» = `--time-budget-s`, 300 s di default), *metodo classico*
+  (MeshPad, MeshAnything V2, FastMesh, TreeMeshGPT; «rinuncia dopo» = `--time-budget-s`, 300 s di default; per MeshPad
+  «insieme, fino a N oggetti» = `--batch N`, sezione 9.3), *metodo classico*
   (Ball Pivoting, Poisson, alpha shape, involucro convesso; riduzione a N triangoli); (3) quali oggetti: tutti, oppure
   solo quelli spuntati (`--objects`: gli altri restano punti). «Opzioni avanzate»: porta, dispositivo, precisione,
   variante, token massimi, misura dell'accuratezza, salvataggio delle mesh, altre opzioni. La riga «Comando» mostra il
@@ -486,8 +487,10 @@ e ne mostra l'output nella console in basso.
   Chiudere l'app durante una sessione chiede se terminarla e salvarla prima.
 - **Sul visore**: MeshPad fatto girare dal visore stesso, senza server (sezione 9.2): come (GPU o CPU, pesi fp16 o
   fp32, dove si codificano gli schizzi, speculatore, lettura sincrona, limiti, quali oggetti), il pacchetto su questo PC e sul visore,
-  «Prepara sul PC», «Copia e attiva», «Torna al server», «Togli dal visore» e la «Sessione sul visore» (stessi pulsanti
-  di fine sessione della pagina Server).
+  «Prepara sul PC», «Copia e attiva», «Togli dal visore» e la «Sessione sul visore» (copia quello che manca e usa le
+  impostazioni della pagina; stessi pulsanti di fine sessione della pagina Server). Dopo non c'è niente da rimettere a
+  posto: la «Sessione di misura», il server avviato per il Quest e i collegamenti della pagina Visore riportano da soli
+  l'app al server Edge.
 - **Visore**: stato (modello, Android, batteria, app installata e quando, indirizzo del server usato dall'app, tunnel
   USB, indirizzo Wi-Fi del visore), «Controllo completo», «Installa e avvia» (avvisa quando l'APK sul PC è più recente di
   quella installata), Avvia / Riavvia / Chiudi l'app, dove l'app cerca il server (Wi-Fi di questo PC, cavo USB, un
@@ -598,7 +601,10 @@ all'Edge. Per ora c'è solo MeshPad (gli altri modelli hanno architetture divers
    MeshPad in file safetensors, senza cambiarne i valori (fp16 come nel checkpoint), con le matrici già trasposte e le
    parti fisse di RADIO calcolate una volta (posizioni per 224×224, token iniziali).
 2. `quest.py ondevice push` lo copia sul visore (`<dati dell'app>/ondevice/meshpad/`, solo i file cambiati) e scrive
-   `ondevice.json` con le impostazioni scelte. All'avvio l'app lo legge: se c'è, non cerca il server.
+   `ondevice.json` con le impostazioni scelte; `quest.py session device` fa lo stesso con le sue opzioni prima di
+   misurare. All'avvio l'app lo legge: se c'è, non cerca il server. Ogni comando che collega l'app a un server (`usb`,
+   `wifi`, `session usb|wifi`) toglie `ondevice.json` (i file del modello restano) e, se l'app stava generando da sola,
+   la riavvia: dopo una prova sul visore non c'è niente da rimettere a posto a mano.
 3. L'app costruisce le reti in C# (`Assets/Scripts/OnDevice/`): encoder RADIO, decoder OPT-350M con la cache
    chiavi/valori scritta sul posto da un compute shader, speculatore, campionamento e decodifica dei token come
    MeshPad. I pesi vanno direttamente sulla GPU del visore, un tensore alla volta (mai due copie in memoria).
@@ -612,10 +618,11 @@ pacchetto dà gli stessi token di MeshPad originale (`export_ondevice.py --check
 del riferimento, sia in modo deterministico sia campionando con lo stesso seme (autotest, sotto). **Non ancora provato
 sul visore.**
 
-**Da EdgeControl**, pagina **Sul visore**: scegli come farlo girare, poi «Copia e attiva» (la prima volta un paio di
-minuti per 1,9 GB via cavo), poi «Sessione sul visore», guarda gli oggetti, «Termina e salva». «Torna al server» fa
-tornare l'app all'Edge (i file restano sul visore); «Togli dal visore» li cancella. Serve l'APK nuovo (sezione 9.1,
-punto 2).
+**Da EdgeControl**, pagina **Sul visore**: scegli come farlo girare, poi «Sessione sul visore» (copia quello che manca,
+la prima volta un paio di minuti per 1,9 GB via cavo, e scrive le impostazioni della pagina), guarda gli oggetti,
+«Termina e salva». «Copia e attiva» copia in anticipo e fa generare l'app da sola anche senza sessione. Per tornare
+all'Edge non serve niente: la «Sessione di misura» o il server avviato per il Quest (pagina Server) riportano l'app al
+server da soli (i file restano sul visore); «Togli dal visore» li cancella. Serve l'APK nuovo (sezione 9.1, punto 2).
 
 | Opzione | Scelte | Cosa cambia |
 |---|---|---|
@@ -631,8 +638,8 @@ punto 2).
 python models\export_ondevice.py                    # pacchetto (una volta, circa 30 s); --scene demo_room per «calcolati sul PC»
 python models\export_ondevice.py --check            # riferimento contro MeshPad originale (CPU, qualche minuto)
 python tools\quest\quest.py ondevice push --backend gpu --precision fp16 --encoder start --objects box_01
-python tools\quest\quest.py session device          # sessione di misura senza server
-python tools\quest\quest.py ondevice off            # di nuovo con il server Edge
+python tools\quest\quest.py session device --backend cpu --precision fp32   # copia, imposta e misura, senza server
+python tools\quest\quest.py ondevice off            # solo tornare all'Edge (usb, wifi e session usb|wifi lo fanno da sé)
 ```
 
 **Autotest del codice C#** (con l'editor di Unity chiuso; codice di uscita 0 = superato), contro i dati scritti da
@@ -648,10 +655,49 @@ Nell'editor, in Play: `PointCloudScene` → **On Device In Editor** genera le me
 
 ### 9.3 Più oggetti insieme sull'Edge
 
-`models/mesh_wrappers/meshpad_batch.py` fa avanzare più oggetti nello stesso passaggio del decoder (ognuno con i token
-che avrebbe da solo); `python models/test_meshpad_batch.py` confronta i sei oggetti della scena uno alla volta, a gruppi di
-2, 3 e tutti insieme (`--groups`, `--device`, `--dtype`). Sulla GT 1030: la scena intera in 44 s invece di 102.
-Risultati in `benchmarks/results/meshpad_batch_<data>/`. Non è ancora usato dal server.
+Un passaggio del decoder costa quasi lo stesso con uno o con sei oggetti (si leggono gli stessi 0,7 GB di pesi), quindi
+generare insieme gli oggetti in vista li rende pronti molto prima. `models/mesh_wrappers/meshpad_batch.py` lo fa con lo
+stesso algoritmo del visore: ogni oggetto ha il suo seme e il suo campionamento, e in fp32 riceve esattamente i token
+che avrebbe da solo (test). Sulla GPU in fp16 le somme cambiano ordine con il numero di oggetti e ogni tanto una scelta
+quasi in parità va dall'altra parte (la libreria al token 11): da lì è un altro campione dello stesso modello.
+
+- **Misura del solo decoder**: `python models/test_meshpad_batch.py` (i sei oggetti della scena uno alla volta, a gruppi
+  di 2, 3 e tutti insieme; `--groups`, `--device`, `--dtype`). Sulla GT 1030 la scena intera: 102 s uno alla volta, 44 s
+  tutti insieme. Risultati in `benchmarks/results/meshpad_batch_<data>/`.
+- **Server**: `python -m edge.server --backend model --model meshpad --batch 3` (EdgeControl: Server, Modello
+  generativo MeshPad, «insieme, fino a 3 oggetti»). Una richiesta che arriva mentre altre sono in generazione si unisce
+  a loro al passaggio successivo, fino a N; le altre aspettano un posto. Usa il pacchetto di `export_ondevice.py` (se
+  manca lo scrive all'avvio), l'encoder sulla CPU uno schizzo alla volta (intanto la GPU va avanti con gli altri) e il
+  decoder sulla GPU in fp16. `/health` dice `max_batch`; header `X-Batch-Mean` / `X-Batch-Max` e colonne `batch_mean` /
+  `batch_max` del log dicono con quanti altri oggetti è stato generato ognuno. Senza `--batch` il server resta quello di
+  prima (un oggetto alla volta). Con il mock, `--batch N` accetta N richieste insieme (per provare l'app senza modello).
+- **App**: chiede sempre e solo gli oggetti in vista, ma ne tiene aperte fino a `max_batch` richieste insieme (una sola
+  con un server senza `--batch` o con il modello sul visore). Pannello: «Reconstructing N together» con una riga per
+  oggetto; etichetta sopra l'oggetto: «with K others». Nel riassunto della sessione le colonne «Insieme» e «Attesa».
+- **Prova sul PC** (GT 1030, i sei schizzi mandati insieme al server, encoder compreso): tutti pronti dopo 104,7 s uno
+  alla volta, 66,4 s con `--batch 3`, 59,6 s con `--batch 6`, con le stesse mesh. L'encoder sulla CPU (2,2 s a schizzo)
+  fa entrare gli oggetti nel gruppo uno alla volta.
+
+Per provarlo sul visore: Visore, «Installa e avvia» (APK nuovo); Server, MeshPad con «insieme, fino a 3 oggetti»,
+«Tutti», poi «Sessione di misura» (se il visore generava da solo, la sessione lo riporta al server). Per il confronto la
+stessa sessione con la casella **accesa e il numero a 1** (`--batch 1`), facendo lo stesso giro della stanza. Con la
+casella spenta il server usa la generazione originale di MeshPad, che ha un altro campionamento: le mesh hanno un numero
+di token diverso e i tempi per oggetto non si possono confrontare.
+
+**Sul Quest 2** (26 novembre, Wi-Fi, server sulla GT 1030, tutti e sei gli oggetti):
+
+| | `--batch 3` | `--batch 1` |
+|---|---|---|
+| Ultima mesh, dalla prima richiesta | 64,5 s | 113,7 s |
+| Passaggi del decoder al secondo (somma sugli oggetti) | 23,5 | 14,6 |
+| fps del visore (mediana) | 72 | 72 |
+
+Quattro mesh su sei sono identiche; sedia (217 triangoli invece di 219, F 0,53 contro 0,54) e libreria (182 invece di
+188, F **0,27 contro 0,65**) con `--batch 3` hanno preso un altro ramo (fp16, vedi sopra). I tempi dall'ingresso in
+vista alla mesh dei due giri **non si confrontano**: con `--batch 3` tutti gli oggetti sono stati guardati entro 32 s,
+con `--batch 1` l'ultimo dopo 98 s, quindi con meno coda. Stima rifacendo il primo giro uno alla volta (stessi istanti
+di ingresso in vista, in ordine di arrivo, durate della sessione `--batch 1`): mediana circa 60 s invece di 28,5 s,
+ultima mesh circa 113 s invece di 64,5 s.
 
 ## Note e limiti noti
 

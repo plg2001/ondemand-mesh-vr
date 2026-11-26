@@ -1,0 +1,2 @@
+timestamp,request_id,source,object_id,status,backend,model,points_in,bytes_in,bytes_out,vertices,triangles,queue_ms,preprocess_ms,inference_ms,postprocess_ms,export_ms,server_ms,decode_steps,detail,client,user_agent,quality_ms,fscore,precision,recall,chamfer_l2,mesh_file,t_epoch
+2026-11-20T15:43:31.366,39c0cdba,client,chair_01,ok,model,meshpad,0,1398,4332,101,197,0.1,0.0,25213.9,42.2,1.2,25342.0,323,,192.168.1.10,"UnityPlayer/6000.3.26f1 (UnityWebRequest/1.0, libcurl/8.20.0-DEV)",82.1,0.6726,0.7077,0.6409,0.000957,39c0cdba_chair_01.glb,1795185811.367

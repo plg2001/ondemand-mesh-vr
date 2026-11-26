@@ -32,8 +32,8 @@ sealed class ServerPage : Page
     readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000, InitialDelay = 400 };
     RadioButton rbSim, rbWifi, rbUsb, rbMock, rbModel, rbClassic, rbAll, rbOnly;
     ComboBox cbIp, cbModel, cbMethod, cbDevice, cbPrecision, cbVariant;
-    NumericUpDown nDelay, nBudget, nFaces, nTokens, nPort;
-    CheckBox chkFaces, chkQuality, chkSave, chkRemote;
+    NumericUpDown nDelay, nBudget, nBatch, nFaces, nTokens, nPort;
+    CheckBox chkFaces, chkBatch, chkQuality, chkSave, chkRemote;
     TextBox tbExtra, tbCommand, tbRemote;
     FlatButton btnStart, btnStop, btnDocs, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
     Label lblSession;
@@ -95,8 +95,10 @@ sealed class ServerPage : Page
         var who = Make.Section("Chi usa il server", rbSim, rbWifi, Indent(Make.Inline("IP del PC", Theme.Muted), cbIp), rbUsb);
         tips.SetToolTip(rbSim, "python -m edge.server: il server ascolta solo su 127.0.0.1 (l'editor Unity con l'XR Device Simulator).");
         tips.SetToolTip(rbWifi, "quest.py wifi --serve: scrive l'indirizzo di questo PC sul visore (se è collegato col cavo; poi il cavo si può " +
-                                "staccare) e avvia il server raggiungibile dalla rete. Serve anche il simulatore.");
-        tips.SetToolTip(rbUsb, "quest.py usb --serve: il visore raggiunge il server attraverso il cavo (adb reverse). Il cavo resta collegato.");
+                                "staccare) e avvia il server raggiungibile dalla rete. Serve anche il simulatore. " +
+                                "Se l'app generava le mesh da sola (pagina Sul visore), torna al server.");
+        tips.SetToolTip(rbUsb, "quest.py usb --serve: il visore raggiunge il server attraverso il cavo (adb reverse). Il cavo resta collegato. " +
+                               "Se l'app generava le mesh da sola (pagina Sul visore), torna al server.");
 
         // 2. how it reconstructs
         rbMock = Make.Radio("Finto (involucro convesso)");
@@ -104,6 +106,9 @@ sealed class ServerPage : Page
         rbModel = Make.Radio("Modello generativo");
         cbModel = Make.Combo(136, Models.Cast<object>().ToArray());
         nBudget = Make.Number(10, 7200, 300, 60);
+        chkBatch = Make.Check("insieme, fino a");
+        chkBatch.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
+        nBatch = Make.Number(1, 8, 3, 46);
         rbClassic = Make.Radio("Metodo classico");
         cbMethod = Make.Combo(136, Methods.Cast<object>().ToArray());
         chkFaces = Make.Check("riduci a");
@@ -113,11 +118,15 @@ sealed class ServerPage : Page
             Make.Row(rbMock, nDelay, Make.Inline("s", Theme.Muted)),
             Make.Row(rbModel, cbModel),
             Indent(Make.Inline("rinuncia dopo", Theme.Muted), nBudget, Make.Inline("s", Theme.Muted)),
+            Indent(chkBatch, nBatch, Make.Inline("oggetti", Theme.Muted)),
             Make.Row(rbClassic, cbMethod),
             Indent(chkFaces, nFaces, Make.Inline("triangoli", Theme.Muted)));
         tips.SetToolTip(rbMock, "Il backend mock: l'involucro convesso dei punti, dopo l'attesa scelta (simula un modello occupato).");
         tips.SetToolTip(rbModel, "MeshAnything V2, FastMesh o TreeMeshGPT (pesi in checkpoints\\). Il caricamento dura da 20 s a un minuto; " +
                                  "un oggetto che supera il limite riceve 504 e resta punti.");
+        tips.SetToolTip(chkBatch, "MeshPad, --batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per " +
+                                  "tutti; uno che entra in vista mentre gli altri sono in corso si aggiunge al gruppo. L'app tiene " +
+                                  "aperte fino a N richieste. Spento: un oggetto alla volta.");
         tips.SetToolTip(rbClassic, "Ricostruzione classica con Open3D, decimi di secondo per oggetto: Ball Pivoting, Poisson, alpha shape, " +
                                    "involucro convesso.");
 
@@ -232,9 +241,9 @@ sealed class ServerPage : Page
             radio.CheckedChanged += (s, e) => UpdateForm();
         foreach (var combo in new[] { cbIp, cbModel, cbMethod, cbDevice, cbPrecision, cbVariant })
             combo.SelectedIndexChanged += (s, e) => UpdateForm();
-        foreach (var number in new[] { nDelay, nBudget, nFaces, nTokens, nPort })
+        foreach (var number in new[] { nDelay, nBudget, nBatch, nFaces, nTokens, nPort })
             number.ValueChanged += (s, e) => UpdateForm();
-        foreach (var check in new[] { chkFaces, chkQuality, chkSave, chkRemote })
+        foreach (var check in new[] { chkFaces, chkBatch, chkQuality, chkSave, chkRemote })
             check.CheckedChanged += (s, e) => UpdateForm();
         foreach (var check in objectChecks)
             check.CheckedChanged += (s, e) =>
@@ -249,6 +258,8 @@ sealed class ServerPage : Page
         nDelay.Enter += (s, e) => rbMock.Checked = true;
         cbModel.Enter += (s, e) => rbModel.Checked = true;
         nBudget.Enter += (s, e) => rbModel.Checked = true;
+        chkBatch.Enter += (s, e) => rbModel.Checked = true;
+        nBatch.Enter += (s, e) => rbModel.Checked = true;
         cbMethod.Enter += (s, e) => rbClassic.Checked = true;
         chkFaces.Enter += (s, e) => rbClassic.Checked = true;
         nFaces.Enter += (s, e) => rbClassic.Checked = true;
@@ -320,6 +331,7 @@ sealed class ServerPage : Page
             if (Value(cbDevice) != "auto") a.AddRange(new[] { "--device", Value(cbDevice) });
             if (Value(cbPrecision) != "auto") a.AddRange(new[] { "--precision", Value(cbPrecision) });
             if (nTokens.Value > 0) a.AddRange(new[] { "--max-new-tokens", Cmd.Num(nTokens.Value) });
+            if (Batching) a.AddRange(new[] { "--batch", Cmd.Num(nBatch.Value) });
         }
         else if (rbClassic.Checked)
         {
@@ -334,6 +346,9 @@ sealed class ServerPage : Page
         a.AddRange(Cmd.Split(tbExtra.Text));
         return a;
     }
+
+    /// <summary>MeshPad generates the objects in view together (--batch N).</summary>
+    bool Batching => rbModel.Checked && Value(cbModel) == "meshpad" && chkBatch.Checked;
 
     static string ServerArgsOption(List<string> args) => "--server-args=" + string.Join(" ", args.Select(Cmd.PosixQuote));
 
@@ -369,6 +384,8 @@ sealed class ServerPage : Page
         cbIp.Enabled = rbWifi.Checked;
         nDelay.Enabled = rbMock.Checked;
         cbModel.Enabled = nBudget.Enabled = rbModel.Checked;
+        chkBatch.Enabled = rbModel.Checked && Value(cbModel) == "meshpad";
+        nBatch.Enabled = Batching;
         cbMethod.Enabled = chkFaces.Enabled = rbClassic.Checked;
         nFaces.Enabled = rbClassic.Checked && chkFaces.Checked;
         cbDevice.Enabled = cbPrecision.Enabled = cbVariant.Enabled = nTokens.Enabled = rbModel.Checked;
@@ -377,7 +394,8 @@ sealed class ServerPage : Page
             App.Monitors.BaseUrl = $"http://127.0.0.1:{Port}";
         var (args, _) = ServerCommand();
         tbCommand.Text = Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(args));
-        tips.SetToolTip(btnSessionStart, "Collegamento, server con un log suo, riavvio dell'app, fps del visore; con «Termina e salva» " +
+        tips.SetToolTip(btnSessionStart, "Collegamento (anche se l'app generava le mesh da sola), server con un log suo, riavvio dell'app, " +
+                                         "fps del visore; con «Termina e salva» " +
                                          "copia tutto in benchmarks\\results\\quest\\ e scrive summary.md. Esegue:\n" +
                                          Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(SessionCommand())));
         StatusChanged();
@@ -694,6 +712,8 @@ sealed class ServerPage : Page
         FillVariants();
         SelectValue(cbVariant, s.Get("variant", ""));
         nBudget.Value = Clamp(nBudget, s.GetDecimal("budget", 300));
+        chkBatch.Checked = s.GetBool("batch_on", false);
+        nBatch.Value = Clamp(nBatch, s.GetDecimal("batch", 3));
         SelectValue(cbMethod, s.Get("method", "ball_pivoting"));
         chkFaces.Checked = s.GetBool("faces_on", false);
         nFaces.Value = Clamp(nFaces, s.GetDecimal("faces", 1000));
@@ -726,6 +746,8 @@ sealed class ServerPage : Page
         s.Set("model", Value(cbModel));
         s.Set("variant", Value(cbVariant));
         s.Set("budget", nBudget.Value);
+        s.Set("batch_on", chkBatch.Checked);
+        s.Set("batch", nBatch.Value);
         s.Set("method", Value(cbMethod));
         s.Set("faces_on", chkFaces.Checked);
         s.Set("faces", nFaces.Value);

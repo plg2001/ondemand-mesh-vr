@@ -95,9 +95,12 @@ sealed class HeadsetPage : Page
         btnLinkWifi.Click += (s, e) => LinkWifi(null);
         btnLinkUsb.Click += (s, e) => Quest("Collegamento via cavo USB", "usb");
         btnLinkOther.Click += (s, e) => LinkOther();
-        tips.SetToolTip(btnLinkWifi, "quest.py wifi: scrive sul visore l'indirizzo di questo PC (edge_server.txt) e toglie il tunnel USB.");
-        tips.SetToolTip(btnLinkUsb, "quest.py usb: tunnel attraverso il cavo (adb reverse); l'app torna all'indirizzo predefinito 127.0.0.1.");
-        tips.SetToolTip(btnLinkOther, "Scrive sul visore l'indirizzo di un server su un altro PC (per esempio quello del laboratorio).");
+        tips.SetToolTip(btnLinkWifi, "quest.py wifi: scrive sul visore l'indirizzo di questo PC (edge_server.txt) e toglie il tunnel USB. " +
+                                     "Se l'app generava le mesh da sola, torna al server.");
+        tips.SetToolTip(btnLinkUsb, "quest.py usb: tunnel attraverso il cavo (adb reverse); l'app torna all'indirizzo predefinito 127.0.0.1. " +
+                                    "Se generava le mesh da sola, torna al server.");
+        tips.SetToolTip(btnLinkOther, "Scrive sul visore l'indirizzo di un server su un altro PC (per esempio quello del laboratorio). " +
+                                      "Se l'app generava le mesh da sola, torna al server.");
         var linkCard = Make.Section("Dove l'app cerca il server",
             Make.Row(btnLinkWifi, btnLinkUsb), Make.Row(Make.Inline("Altro PC"), tbOther, btnLinkOther));
         linkCard.Margin = new Padding(0, Theme.S(8), Theme.S(28), Theme.S(12));

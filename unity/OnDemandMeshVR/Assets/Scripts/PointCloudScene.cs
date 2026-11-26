@@ -152,8 +152,7 @@ public class PointCloudScene : MonoBehaviour
     readonly Plane[] _planes = new Plane[6];
     SceneManifest _manifest;
     EdgeClient _client;
-    SceneObject _inFlight;       // the object whose mesh is being fetched (one at a time)
-    double _inFlightSince;       // when its request started (Time.realtimeSinceStartupAsDouble)
+    readonly List<InFlightRequest> _inFlight = new List<InFlightRequest>();  // meshes being fetched or generated
     EdgeClient.Health _health;   // last /health answer: model, typical time, time budget
     OnDeviceReconstructor _onDevice;  // not null: the headset generates the meshes itself, no server
     bool _busy;                  // ReconstructAll running
@@ -184,6 +183,17 @@ public class PointCloudScene : MonoBehaviour
 
     /// <summary>Meshes can be asked for: the server answers /health, or the model on the headset is loaded.</summary>
     bool CanServe => _onDevice != null ? _onDevice.State == OnDeviceReconstructor.Status.Ready : _serverOk;
+
+    /// <summary>Requests kept open at once: as many as the server generates together (/health max_batch, its
+    /// --batch N), so that the objects in view get their meshes together; one with the model on the headset, or a
+    /// server that serves one at a time.</summary>
+    int MaxInFlight => _onDevice != null ? 1 : Math.Max(1, _health?.max_batch ?? 1);
+
+    sealed class InFlightRequest
+    {
+        public SceneObject Object;
+        public double Since;  // Time.realtimeSinceStartupAsDouble when its request started
+    }
 
     void Awake()
     {
@@ -459,7 +469,7 @@ public class PointCloudScene : MonoBehaviour
         // Poll /health all the time, not only when the server is down: otherwise a server that disappears is noticed
         // only by the next request, which may never come (nothing in view needs a mesh). Not while a request is
         // running: its failure would tell us anyway, and a busy server could answer /health late.
-        if (_onDevice == null && Time.unscaledTime >= _nextServerCheck && _inFlight == null && !_busy)
+        if (_onDevice == null && Time.unscaledTime >= _nextServerCheck && _inFlight.Count == 0 && !_busy)
             _ = CheckServer();
         if (_panel != null && Time.unscaledTime >= _nextPanelUpdate)
         {
@@ -516,11 +526,13 @@ public class PointCloudScene : MonoBehaviour
                 if (o != null && o.inView && o.state == SceneObject.State.PointsOnly && o.HasCachedMesh)
                     _ = ServeFromCache(o);  // sets the state synchronously, so it is not picked up twice
 
-        if (_inFlight == null && !_busy && CanServe)
+        // Only objects in view are asked for; with a server that generates several together, up to that many at once.
+        while (_inFlight.Count < MaxInFlight && !_busy && CanServe)
         {
             var next = PickNext(cam.transform, now);
-            if (next != null)
-                _ = Serve(next);
+            if (next == null)
+                break;
+            _ = Serve(next);  // adds it to _inFlight and marks it Requesting before returning
         }
     }
 
@@ -548,7 +560,7 @@ public class PointCloudScene : MonoBehaviour
         var bestScore = float.MaxValue;
         foreach (var o in _objects)
         {
-            if (o == null || !o.inView)
+            if (o == null || !o.inView || _inFlight.Any(r => r.Object == o))
                 continue;
             var needsMesh = o.state == SceneObject.State.PointsOnly ||
                             (o.state == SceneObject.State.Failed && o.WillRetry && now - o.FailedAt > RetryPause(o));
@@ -573,11 +585,12 @@ public class PointCloudScene : MonoBehaviour
 
     void OnDestroy() => _onDevice?.Dispose();  // frees the model's memory (GPU buffers) at once
 
-    /// <summary>Asks the edge for the object's mesh. One at a time: the others wait for their turn.</summary>
+    /// <summary>Asks the edge for the object's mesh (or generates it on the headset). Up to MaxInFlight at once: the
+    /// others wait for their turn.</summary>
     async Task Serve(SceneObject o)
     {
-        _inFlight = o;
-        _inFlightSince = Time.realtimeSinceStartupAsDouble;
+        var request = new InFlightRequest { Object = o, Since = Time.realtimeSinceStartupAsDouble };
+        _inFlight.Add(request);
         var durationKey = DurationKey(o);  // fixed now: the server's model cannot change during the request
         try
         {
@@ -612,7 +625,7 @@ public class PointCloudScene : MonoBehaviour
         }
         finally
         {
-            _inFlight = null;
+            _inFlight.Remove(request);
         }
     }
 
@@ -723,8 +736,7 @@ public class PointCloudScene : MonoBehaviour
             if (givenUp > 0)
                 sb.Append($" | not served {givenUp}");
             sb.Append('\n');
-            if (_inFlight != null)
-                sb.Append(InFlightText()).Append('\n');
+            AppendInFlight(sb);
         }
         if (_lastEvent.Length > 0)
             sb.Append($"Last: {_lastEvent}");
@@ -732,17 +744,35 @@ public class PointCloudScene : MonoBehaviour
     }
 
     /// <summary>
-    /// The panel line of the request in flight: which object, with which model, for how long, and an estimate of the
+    /// The panel lines of the requests in flight: which objects, with which model, for how long, and an estimate of the
     /// time left. The estimate is how long the same object took the last time with the same model (remembered across
     /// runs) or, if never asked, the server's typical time (the median of its last meshes, or the mock's delay).
+    /// Several at once (server --batch): a title line, then one short line per object.
     /// </summary>
-    string InFlightText()
+    void AppendInFlight(StringBuilder sb)
     {
-        var o = _inFlight;
-        var elapsed = Time.realtimeSinceStartupAsDouble - _inFlightSince;
+        if (_inFlight.Count == 0)
+            return;
         var model = _onDevice != null ? _onDevice.Settings.Label + " on the headset"
             : _health != null && _health.label.Length > 0 ? _health.label : "edge";
-        var sb = new StringBuilder($"<color=#ffd760>Reconstructing <b>{o.objectId}</b></color> ({model}): {elapsed:F0} s");
+        var budget = _onDevice != null ? _onDevice.Settings.time_budget_s : _health?.budget_s ?? 0;
+        var giveUp = budget > 0 ? $", gives up at {budget:F0} s" : "";
+        if (_inFlight.Count == 1)
+        {
+            sb.Append($"<color=#ffd760>Reconstructing <b>{_inFlight[0].Object.objectId}</b></color> ({model}): ")
+              .Append(Progress(_inFlight[0])).Append(giveUp).Append('\n');
+            return;
+        }
+        sb.Append($"<color=#ffd760>Reconstructing {_inFlight.Count} together</color> ({model}{giveUp})\n");
+        foreach (var request in _inFlight)
+            sb.Append($"   <b>{request.Object.objectId}</b> ").Append(Progress(request)).Append('\n');
+    }
+
+    string Progress(InFlightRequest request)
+    {
+        var o = request.Object;
+        var elapsed = Time.realtimeSinceStartupAsDouble - request.Since;
+        var sb = new StringBuilder($"{elapsed:F0} s");
         var g = _onDevice?.Current;
         if (g != null)
             sb.Append($", {g.Tokens.Count} tokens, {g.TokensPerSecond:F1}/s");
@@ -753,9 +783,6 @@ public class PointCloudScene : MonoBehaviour
             sb.Append($", about {Math.Ceiling(estimate - elapsed):F0} s left ({source} {estimate:F0} s)");
         else
             sb.Append($", longer than {source} ({estimate:F0} s)");
-        var budget = _onDevice != null ? _onDevice.Settings.time_budget_s : _health?.budget_s ?? 0;
-        if (budget > 0)
-            sb.Append($", gives up at {budget:F0} s");
         return sb.ToString();
     }
 
@@ -833,7 +860,7 @@ public class PointCloudScene : MonoBehaviour
     /// <summary>Requests every object without a mesh, nearest to the camera first, one at a time.</summary>
     public async Task ReconstructAll()
     {
-        if (_busy || _inFlight != null)
+        if (_busy || _inFlight.Count > 0)
         {
             Debug.LogWarning("[PointCloudScene] a reconstruction is already running");
             return;

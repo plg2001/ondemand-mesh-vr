@@ -594,6 +594,7 @@ sealed class MainForm : Form
         {
             var where = Server.Lan == true ? "rete e questo PC" : Server.Lan == false ? "solo questo PC" : "";
             var notes = new List<string>();
+            if (Server.MaxBatch > 1) notes.Add($"insieme fino a {Server.MaxBatch}");
             if (Server.Backend != "mock" && Server.Served > 0) notes.Add($"tipico {Format.Seconds(Server.TypicalS)}");
             if (owner == "outside") notes.Add("avviato fuori dall'app");
             if (owner == "session") notes.Add("sessione di misura");

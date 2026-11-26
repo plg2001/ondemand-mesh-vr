@@ -156,3 +156,112 @@ def test_session_device_and_ondevice_commands_parse():
     assert args.link == "device"
     for action in ("push", "off", "status", "clear", "export"):
         assert quest.build_parser().parse_args(["ondevice", action]).action == action
+
+
+class _Headset:
+    """A fake adb with the app's data folder (remote path -> text): what quest.py reads, writes and runs there."""
+
+    def __init__(self, files=None, running=True, sizes=None):
+        self.path = "adb"
+        self.files = dict(files or {})
+        self.sizes = dict(sizes or {})
+        self.running = running
+        self.calls = []
+
+    def run(self, *args, timeout=60):
+        import subprocess
+        self.calls.append(args)
+        out, code = "", 0
+        if args[:2] == ("shell", "cat"):
+            code, out = (0, self.files[args[2]]) if args[2] in self.files else (1, "")
+        elif args[:2] == ("shell", "rm"):
+            for path in args[2:]:
+                self.files.pop(path, None)
+        elif args[:2] == ("shell", "pidof"):
+            out = "4242\n" if self.running else ""
+        elif args[:2] == ("shell", "stat"):
+            out = str(self.sizes.get(args[-1], ""))
+        elif args[:2] == ("shell", "pm"):
+            out = f"package:{args[-1]}\n"
+        elif args[0] == "push":
+            self.files[args[2]] = Path(args[1]).read_text(encoding="utf-8")
+        return subprocess.CompletedProcess(args, code, out, "")
+
+    def shell(self, *args):
+        return self.run("shell", *args).stdout.strip()
+
+    def device(self):
+        return "device", "1WMHH000000000"
+
+
+PACKAGE = quest.project_android_settings()[0]
+ONDEVICE_JSON = f"{quest.app_files_dir(PACKAGE)}/{quest.ONDEVICE_FILE}"
+
+
+def _restarts(headset):
+    return [c for c in headset.calls if c[1:3] == ("am", "force-stop")]
+
+
+def test_pointing_the_app_at_a_server_turns_the_model_on_the_headset_off():
+    headset = _Headset({ONDEVICE_JSON: '{"model": "meshpad"}\n'})
+    assert quest.use_edge_server(headset, PACKAGE)
+    assert ONDEVICE_JSON not in headset.files
+    assert len(_restarts(headset)) == 1  # it was running with the model: restarted, so that it asks the server
+    assert not quest.use_edge_server(headset, PACKAGE)  # already on the server: nothing removed or restarted
+    assert len(_restarts(headset)) == 1
+
+
+def test_every_server_link_brings_the_app_back_to_the_edge_server(monkeypatch):
+    monkeypatch.setattr(quest, "lan_ipv4_addresses", lambda: ["192.168.1.5"])
+    for argv in (["usb"], ["wifi"], ["--port", "8001", "wifi", "--ip", "192.168.1.50"]):  # the last: another PC
+        headset = _Headset({ONDEVICE_JSON: '{"model": "meshpad"}'}, running=False)
+        args = quest.build_parser().parse_args(argv)
+        assert {"usb": quest.cmd_usb, "wifi": quest.cmd_wifi}[args.command](headset, args) == 0, argv
+        assert ONDEVICE_JSON not in headset.files, argv
+        assert not _restarts(headset), argv  # the app was not running: nothing to restart
+
+
+def test_sessions_set_where_the_meshes_are_generated(monkeypatch):
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_mode(adb, package, restart=True):
+        calls.append(("server", restart))
+        raise Reached  # far enough: the rest of the session needs a real headset
+
+    calls = []
+    monkeypatch.setattr(quest, "use_edge_server", server_mode)
+    monkeypatch.setattr(quest, "push_package",
+                        lambda adb, args, package: calls.append(("device", args.backend, args.objects)))  # None: failed
+    with pytest.raises(Reached):
+        quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb"]))
+    assert calls == [("server", False)]  # the session restarts the app itself
+    calls.clear()
+    args = quest.build_parser().parse_args(["session", "device", "--backend", "cpu", "--objects", "box_01"])
+    assert quest.cmd_session(_Headset(), args) == 1  # the model could not be set up: nothing else is done
+    assert calls == [("device", "cpu", "box_01")]
+
+
+def test_device_session_copies_only_what_is_missing_and_writes_its_own_settings(tmp_path, monkeypatch):
+    import json
+    folder = tmp_path / "meshpad"
+    folder.mkdir()
+    (folder / "encoder.safetensors").write_bytes(b"enc")
+    (folder / "decoder.safetensors").write_bytes(b"deco")
+    manifest = {"id": "abc", "display": "MeshPad",
+                "files": {"encoder": {"name": "encoder.safetensors"}, "decoder": {"name": "decoder.safetensors"}}}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path)
+    copied = []
+    monkeypatch.setattr(quest.subprocess, "call", lambda cmd, **kw: copied.append(Path(cmd[2]).name) or 0)
+    remote = f"{quest.app_files_dir(PACKAGE)}/{quest.ONDEVICE_DIR}/meshpad"
+    headset = _Headset({f"{remote}/manifest.json": json.dumps(manifest)}, sizes={f"{remote}/encoder.safetensors": 3})
+    args = quest.build_parser().parse_args(["session", "device", "--backend", "cpu", "--precision", "fp32",
+                                            "--objects", "box_01,lamp_01", "--no-speculator"])
+    settings = quest.push_package(headset, args, PACKAGE)
+    assert copied == ["decoder.safetensors"]  # the encoder is already there, same package and size
+    assert json.loads(headset.files[ONDEVICE_JSON]) == settings == quest.ondevice_settings(args)
+    assert (settings["backend"], settings["precision"], settings["speculator"], settings["objects"]) == \
+        ("cpu", "fp32", False, ["box_01", "lamp_01"])

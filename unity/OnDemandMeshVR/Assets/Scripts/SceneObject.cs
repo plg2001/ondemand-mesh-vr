@@ -41,6 +41,7 @@ public class SceneObject : MonoBehaviour
         public string Model;
         public int Triangles;
         public double Seconds;                                // from the request to the mesh shown
+        public int Together;                                  // generated with up to Together - 1 other objects
         public double FScore, Precision, Recall, ChamferL2;   // vs the original mesh; NaN = not measured
     }
 
@@ -237,8 +238,8 @@ public class SceneObject : MonoBehaviour
         Info = new MeshInfo
         {
             Model = response.ModelLabel, Triangles = _loader.LastTriangles, Seconds = total.Elapsed.TotalSeconds,
-            FScore = response.FScore, Precision = response.Precision, Recall = response.Recall,
-            ChamferL2 = response.ChamferL2
+            Together = response.BatchMax, FScore = response.FScore, Precision = response.Precision,
+            Recall = response.Recall, ChamferL2 = response.ChamferL2
         };
         ShowMesh(false);
         if (keepGlb)
@@ -322,7 +323,8 @@ public class SceneObject : MonoBehaviour
     string LabelText(bool fromCache)
     {
         var i = Info;
-        var text = $"<b>{objectId}</b>  {i.Model}\n{i.Triangles} triangles, {i.Seconds:F1} s{(fromCache ? " (cache)" : "")}\n";
+        var with = i.Together > 1 ? $", with {i.Together - 1} other{(i.Together > 2 ? "s" : "")}" : "";
+        var text = $"<b>{objectId}</b>  {i.Model}\n{i.Triangles} triangles, {i.Seconds:F1} s{with}{(fromCache ? " (cache)" : "")}\n";
         return double.IsNaN(i.FScore)
             ? text + "<color=#a0a0a0>accuracy not measured</color>"
             : text + $"F-score <b>{i.FScore:F2}</b>  Chamfer {i.ChamferL2:F4}\n" +

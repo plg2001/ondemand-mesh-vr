@@ -126,6 +126,19 @@ def test_summary_lists_accuracy_and_failures(tmp_path):
     assert "82 ms" in text and "obj1 (error 504, dopo 121.7 s)" in text
 
 
+def test_summary_tells_which_objects_were_generated_together(tmp_path):
+    """Server --batch N: the log's batch_max / batch_mean / queue_ms become two more columns and a line."""
+    app, server = _rows(2)
+    for r, (mx, mean, queue) in zip(server, [("3", "2.4", "1800.0"), ("2", "1.6", "250.0")]):
+        r.update(status="ok", model="meshpad", triangles="120", server_ms="20000", fscore="0.7", precision="0.6",
+                 recall="0.8", chamfer_l2="0.001", batch_max=mx, batch_mean=mean, queue_ms=queue)
+    _write(tmp_path / "edge_timings.csv", app)
+    _write(tmp_path / "edge_requests.csv", server, list(server[0].keys()))
+    text = summarize(tmp_path)
+    assert "fino a 3 nello stesso passaggio del decoder, in media 2.0 per oggetto" in text
+    assert "| obj0 | meshpad | 120 | 20.0 | 0.70 | 0.60 | 0.80 | 0.00100 | 3 | 1.8 |" in text
+
+
 def test_clocks_line_up_a_server_on_another_pc_in_another_time_zone(tmp_path):
     from benchmarks.quest_report import Clocks
 

@@ -64,6 +64,7 @@ public class EdgeClient
         public double RoundTripMs;
         public double ServerMs = double.NaN, QueueMs = double.NaN, InferenceMs = double.NaN;
         public string Backend = "", Model = "", ModelLabel = "";
+        public int BatchMax = 1;       // objects generated together with this one, at most (server --batch; 1 = alone)
 
         // accuracy of the mesh against the original one, measured by the server (NaN: object without a reference)
         public double FScore = double.NaN, Precision = double.NaN, Recall = double.NaN, ChamferL2 = double.NaN;
@@ -84,6 +85,7 @@ public class EdgeClient
         public float typical_s;    // median server time of the last meshes (mock: its delay); 0 = no idea yet
         public float budget_s;     // the server gives up on a mesh after this many seconds; 0 = never
         public string input = "";  // what the backend takes: "points", "sketch" (MeshPad) or "both" (mock); "" = older server: points
+        public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
     }
 
     /// <summary>GET /health with a short timeout. Returns (reachable, "backend/model" or the error, the answer).</summary>
@@ -106,7 +108,7 @@ public class EdgeClient
         try
         {
             var h = JsonUtility.FromJson<Health>(request.downloadHandler.text);
-            return (true, $"{h.backend}/{h.model}", h);
+            return (true, $"{h.backend}/{h.model}" + (h.max_batch > 1 ? $", up to {h.max_batch} together" : ""), h);
         }
         catch (ArgumentException)
         {
@@ -191,6 +193,8 @@ public class EdgeClient
             r.Recall = Number(headers, "X-Recall");
             r.ChamferL2 = Number(headers, "X-Chamfer-L2");
             r.QualityMs = Number(headers, "X-Quality-Ms");
+            var together = Number(headers, "X-Batch-Max");
+            r.BatchMax = double.IsNaN(together) ? 1 : (int)together;
             r.Ok = true;
             return r;
         }
