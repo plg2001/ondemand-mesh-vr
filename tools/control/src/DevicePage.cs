@@ -281,6 +281,7 @@ sealed class DevicePage : Page
     public override void StatusChanged()
     {
         if (loading) return;
+        Make.FadeUnselected(rbAll, rbOnly, objectChecks);
         var h = App.Headset;
         bool device = h.State == "device", commandsFree = !App.IsRunning(ConsoleKind.Commands), session = App.IsRunning(ConsoleKind.Session);
         var local = LocalPackage();

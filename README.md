@@ -282,9 +282,8 @@ Il profiler legge l'energia della GPU via NVML (se la scheda la fornisce); quell
 2. **Visore collegato a questo portatile, server sul PC del laboratorio**: sul laboratorio, in EdgeControl, pagina
    Server: «Quest via Wi-Fi» (il server risponde alla rete), il modello e, nelle opzioni avanzate, «salva le mesh»,
    poi «Avvia server»; alla prima volta Windows chiede il permesso del firewall: va consentito sulle reti private.
-   Sul portatile, in EdgeControl, pagina Server: «Quest via Wi-Fi», spunta
-   «server su un altro PC» con `http://<indirizzo del laboratorio>:8000` e «Sessione di misura» (da terminale:
-   `python tools\quest\quest.py session wifi --server http://<indirizzo del laboratorio>:8000`). La sessione non avvia nessun
+   Sul portatile la sessione si avvia da terminale (EdgeControl non ha questa scelta):
+   `python tools\quest\quest.py session wifi --server http://<indirizzo del laboratorio>:8000`. La sessione non avvia nessun
    server, misura la differenza tra gli orologi di visore, portatile e server, e alla fine scarica dal server le righe
    del suo log e le mesh di questa sessione (`GET /requests`, `GET /meshes/...`). Le reti universitarie spesso
    isolano i dispositivi: se il visore non raggiunge il server, serve un router proprio (o il modo 1).
@@ -479,8 +478,8 @@ e ne mostra l'output nella console in basso.
   variante, token massimi, misura dell'accuratezza, salvataggio delle mesh, altre opzioni. La riga «Comando» mostra il
   comando esatto (si può copiare). Se c'è già un server acceso fuori dall'app, l'app lo dice e può fermarlo.
 - **Sessione di misura** (stessa pagina, con le stesse scelte; Quest via Wi-Fi o via cavo): riavvia sempre l'app
-  sul visore (la avvia se è chiusa, la chiude e la riapre se è aperta, così parte senza mesh in memoria); «server su un
-  altro PC» (`--server`, solo Wi-Fi). Mostra da quanto è in corso, gli fps
+  sul visore (la avvia se è chiusa, la chiude e la riapre se è aperta, così parte senza mesh in memoria); l'indirizzo
+  di questo PC è scelto da solo. Mostra da quanto è in corso, gli fps
   dell'app e le richieste; «Termina e salva» manda l'Invio, poi «Riassunto» apre il `summary.md` della sessione;
   «Termina senza salvare» (o «Interrompi» nella scheda Sessione), dopo una conferma, ferma sessione e server e cancella la
   cartella della sessione.

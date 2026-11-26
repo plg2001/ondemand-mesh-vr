@@ -31,10 +31,10 @@ sealed class ServerPage : Page
     readonly List<CheckBox> objectChecks = new List<CheckBox>();
     readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000, InitialDelay = 400 };
     RadioButton rbSim, rbWifi, rbUsb, rbMock, rbModel, rbClassic, rbAll, rbOnly;
-    ComboBox cbIp, cbModel, cbMethod, cbDevice, cbPrecision, cbVariant;
+    ComboBox cbModel, cbMethod, cbDevice, cbPrecision, cbVariant;
     NumericUpDown nDelay, nBudget, nBatch, nFaces, nTokens, nPort;
-    CheckBox chkFaces, chkBatch, chkQuality, chkSave, chkRemote;
-    TextBox tbExtra, tbCommand, tbRemote;
+    CheckBox chkFaces, chkBatch, chkQuality, chkSave;
+    TextBox tbExtra, tbCommand;
     FlatButton btnStart, btnStop, btnDocs, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
     Label lblSession;
     Section advanced;
@@ -91,8 +91,7 @@ sealed class ServerPage : Page
         rbSim = Make.Radio("Simulatore Unity su questo PC");
         rbWifi = Make.Radio("Quest via Wi-Fi");
         rbUsb = Make.Radio("Quest via cavo USB");
-        cbIp = Make.Combo(190);
-        var who = Make.Section("Chi usa il server", rbSim, rbWifi, Indent(Make.Inline("IP del PC", Theme.Muted), cbIp), rbUsb);
+        var who = Make.Section("Chi usa il server", rbSim, rbWifi, rbUsb);
         tips.SetToolTip(rbSim, "python -m edge.server: il server ascolta solo su 127.0.0.1 (l'editor Unity con l'XR Device Simulator).");
         tips.SetToolTip(rbWifi, "quest.py wifi --serve: scrive l'indirizzo di questo PC sul visore (se è collegato col cavo; poi il cavo si può " +
                                 "staccare) e avvia il server raggiungibile dalla rete. Serve anche il simulatore. " +
@@ -170,15 +169,9 @@ sealed class ServerPage : Page
             App.ShowPage(App.ResultsPage);
             App.ResultsPage.Reload(lastSessionDir);
         };
-        chkRemote = Make.Check("server su un altro PC:");
-        chkRemote.Margin = new Padding(0, Theme.S(4), Theme.S(4), Theme.S(2));
-        tbRemote = Make.Text(180, "", "http://192.168.1.50:8000");
-        tips.SetToolTip(chkRemote, "Il server è già acceso su un altro PC (per esempio quello del laboratorio, avviato con --host 0.0.0.0): " +
-                                   "la sessione non ne avvia uno qui e alla fine scarica da lì le righe del log e le mesh.");
         lblSession = Make.Inline("", Theme.Muted);  // only while a session runs: elapsed time, fps, requests
         var serverHalf = Make.Row(btnStart, btnStop, btnDocs);
-        var sessionHalf = Make.Stack(Make.Row(btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults, lblSession),
-                                     Make.Row(chkRemote, tbRemote));
+        var sessionHalf = Make.Row(btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults, lblSession);
         var divider = new Panel { Size = new Size(1, Theme.S(28)), BackColor = Theme.Rule, Margin = new Padding(Theme.S(8), 0, Theme.S(20), 0) };
         var actionsTable = Make.Columns((serverHalf, 0), (divider, 0), (sessionHalf, 100));
         actionsTable.Dock = DockStyle.None;
@@ -239,11 +232,11 @@ sealed class ServerPage : Page
                 };
         foreach (var radio in new[] { rbSim, rbWifi, rbUsb, rbMock, rbModel, rbClassic, rbAll, rbOnly })
             radio.CheckedChanged += (s, e) => UpdateForm();
-        foreach (var combo in new[] { cbIp, cbModel, cbMethod, cbDevice, cbPrecision, cbVariant })
+        foreach (var combo in new[] { cbModel, cbMethod, cbDevice, cbPrecision, cbVariant })
             combo.SelectedIndexChanged += (s, e) => UpdateForm();
         foreach (var number in new[] { nDelay, nBudget, nBatch, nFaces, nTokens, nPort })
             number.ValueChanged += (s, e) => UpdateForm();
-        foreach (var check in new[] { chkFaces, chkBatch, chkQuality, chkSave, chkRemote })
+        foreach (var check in new[] { chkFaces, chkBatch, chkQuality, chkSave })
             check.CheckedChanged += (s, e) => UpdateForm();
         foreach (var check in objectChecks)
             check.CheckedChanged += (s, e) =>
@@ -252,7 +245,6 @@ sealed class ServerPage : Page
                 UpdateForm();
             };
         tbExtra.TextChanged += (s, e) => UpdateForm();
-        tbRemote.TextChanged += (s, e) => UpdateForm();
         cbModel.SelectedIndexChanged += (s, e) => FillVariants();
         // a click on a control of an option selects that option
         nDelay.Enter += (s, e) => rbMock.Checked = true;
@@ -263,7 +255,6 @@ sealed class ServerPage : Page
         cbMethod.Enter += (s, e) => rbClassic.Checked = true;
         chkFaces.Enter += (s, e) => rbClassic.Checked = true;
         nFaces.Enter += (s, e) => rbClassic.Checked = true;
-        cbIp.Enter += (s, e) => rbWifi.Checked = true;
     }
 
     public void ToggleAdvanced(bool show)
@@ -286,19 +277,6 @@ sealed class ServerPage : Page
         if (model == "fastmesh") cbVariant.Items.AddRange(new object[] { new Choice("V1K", "V1K"), new Choice("V4K", "V4K") });
         if (model == "treemeshgpt") cbVariant.Items.AddRange(new object[] { new Choice("7bit", "7bit"), new Choice("9bit", "9bit") });
         SelectValue(cbVariant, current);
-    }
-
-    void FillAddresses()
-    {
-        var current = Value(cbIp);
-        var addresses = App.Pc.Addresses;
-        var wanted = new List<Choice> { new Choice("", "automatico" + (addresses.Count > 0 ? $" ({addresses[0]})" : "")) };
-        wanted.AddRange(addresses.Select(a => new Choice(a, a)));
-        if (current.Length > 0 && !addresses.Contains(current)) wanted.Add(new Choice(current, current + " (non trovato)"));
-        if (cbIp.Items.Count == wanted.Count && wanted.Select((c, i) => c.Text == cbIp.Items[i].ToString()).All(x => x)) return;
-        cbIp.Items.Clear();
-        cbIp.Items.AddRange(wanted.Cast<object>().ToArray());
-        SelectValue(cbIp, current);
     }
 
     static string Value(ComboBox combo) => combo.SelectedItem is Choice c ? c.Value : combo.SelectedItem?.ToString() ?? "";
@@ -359,7 +337,6 @@ sealed class ServerPage : Page
             return (new List<string> { "-m", "edge.server", "--port", port }.Concat(ServerArgs(false)).ToList(),
                     "Server per il simulatore");
         var a = new List<string> { @"tools\quest\quest.py", "--port", port, rbWifi.Checked ? "wifi" : "usb", "--serve" };
-        if (rbWifi.Checked && Value(cbIp).Length > 0) a.AddRange(new[] { "--ip", Value(cbIp) });
         a.Add(ServerArgsOption(ServerArgs(false)));
         return (a, rbWifi.Checked ? "Server per il Quest via Wi-Fi" : "Server per il Quest via cavo USB");
     }
@@ -368,20 +345,17 @@ sealed class ServerPage : Page
     {
         var a = new List<string> { @"tools\quest\quest.py", "--port", Port.ToString(CultureInfo.InvariantCulture), "session",
                                    rbUsb.Checked ? "usb" : "wifi" };
-        if (rbWifi.Checked && Value(cbIp).Length > 0) a.AddRange(new[] { "--ip", Value(cbIp) });
-        if (chkRemote.Checked) a.AddRange(new[] { "--server", tbRemote.Text.Trim() });
-        else a.Add(ServerArgsOption(ServerArgs(true)));
+        a.Add(ServerArgsOption(ServerArgs(true)));
         return a;
     }
 
-    /// <summary>The ip / port of the headset's link and the options for the Visore page.</summary>
-    public string ChosenIp => Value(cbIp);
+    /// <summary>The port, for the headset's links on the Visore page.</summary>
     public int ChosenPort => Port;
 
     void UpdateForm()
     {
         if (loading) return;
-        cbIp.Enabled = rbWifi.Checked;
+        Make.FadeUnselected(rbAll, rbOnly, objectChecks);
         nDelay.Enabled = rbMock.Checked;
         cbModel.Enabled = nBudget.Enabled = rbModel.Checked;
         chkBatch.Enabled = rbModel.Checked && Value(cbModel) == "meshpad";
@@ -389,7 +363,6 @@ sealed class ServerPage : Page
         cbMethod.Enabled = chkFaces.Enabled = rbClassic.Checked;
         nFaces.Enabled = rbClassic.Checked && chkFaces.Checked;
         cbDevice.Enabled = cbPrecision.Enabled = cbVariant.Enabled = nTokens.Enabled = rbModel.Checked;
-        tbRemote.Enabled = chkRemote.Checked;
         if (!App.IsRunning(ConsoleKind.Server) && !App.IsRunning(ConsoleKind.Session))
             App.Monitors.BaseUrl = $"http://127.0.0.1:{Port}";
         var (args, _) = ServerCommand();
@@ -402,12 +375,9 @@ sealed class ServerPage : Page
     }
 
     // ------------------------------------------------------------------ status
-    public override void Showing() => FillAddresses();
-
     public override void StatusChanged()
     {
         if (loading) return;
-        FillAddresses();
         bool server = App.IsRunning(ConsoleKind.Server), session = App.IsRunning(ConsoleKind.Session);
         var owner = App.ServerOwner;
         btnStart.Enabled = !server && !session;
@@ -537,17 +507,6 @@ sealed class ServerPage : Page
             Info("La sessione di misura si fa con il visore: in «Chi usa il server» scegli «Quest via Wi-Fi» o «Quest via cavo USB».");
             return;
         }
-        bool remote = chkRemote.Checked;
-        if (remote && !rbWifi.Checked)
-        {
-            Info("Un server su un altro PC si raggiunge solo via Wi-Fi: in «Chi usa il server» scegli «Quest via Wi-Fi».");
-            return;
-        }
-        if (remote && !Regex.IsMatch(tbRemote.Text.Trim(), @"^https?://[^/\s]+"))
-        {
-            Info("Scrivi l'indirizzo del server sull'altro PC, per esempio http://192.168.1.50:8000");
-            return;
-        }
         if (App.Headset.State != "device")
         {
             Info("Collega il visore con il cavo USB e autorizzalo: la sessione registra gli fps attraverso il cavo, " +
@@ -559,46 +518,43 @@ sealed class ServerPage : Page
             Info("L'app non è installata sul visore: installala dalla pagina Visore.");
             return;
         }
-        if (!remote && rbOnly.Checked && SelectedObjects().Count == 0)
+        if (rbOnly.Checked && SelectedObjects().Count == 0)
         {
             Info("Scegli almeno un oggetto, oppure «Tutti».");
             return;
         }
-        if (!remote)
+        if (App.IsRunning(ConsoleKind.Server))
         {
-            if (App.IsRunning(ConsoleKind.Server))
+            if (MessageBox.Show(App, "Il server avviato da questa pagina verrà fermato: la sessione ne avvia uno suo, con le " +
+                                     "stesse impostazioni, che salva log e mesh nella cartella della sessione.",
+                                "EdgeControl", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                return;
+            App.Stop(ConsoleKind.Server);
+            if (!await WaitPortFree(Port, 10000))
             {
-                if (MessageBox.Show(App, "Il server avviato da questa pagina verrà fermato: la sessione ne avvia uno suo, con le " +
-                                         "stesse impostazioni, che salva log e mesh nella cartella della sessione.",
-                                    "EdgeControl", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
-                    return;
-                App.Stop(ConsoleKind.Server);
-                if (!await WaitPortFree(Port, 10000))
-                {
-                    Info("Il server non si è ancora fermato: riprova tra qualche secondo.");
-                    return;
-                }
-            }
-            else if (App.Server.Up || Native.ListeningPid(Port) != 0)
-            {
-                var answer = MessageBox.Show(App,
-                    "È acceso un server avviato fuori da questa app.\n\n" +
-                    "Sì = fermalo: la sessione ne avvia uno suo, con le impostazioni di questa pagina\n" +
-                    "No = usalo così com'è (le sue mesh non finiscono nella cartella della sessione)\n" +
-                    "Annulla = non iniziare", "EdgeControl", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-                if (answer == DialogResult.Cancel) return;
-                if (answer == DialogResult.Yes && !await StopOutsideServer("", false)) return;
+                Info("Il server non si è ancora fermato: riprova tra qualche secondo.");
+                return;
             }
         }
+        else if (App.Server.Up || Native.ListeningPid(Port) != 0)
+        {
+            var answer = MessageBox.Show(App,
+                "È acceso un server avviato fuori da questa app.\n\n" +
+                "Sì = fermalo: la sessione ne avvia uno suo, con le impostazioni di questa pagina\n" +
+                "No = usalo così com'è (le sue mesh non finiscono nella cartella della sessione)\n" +
+                "Annulla = non iniziare", "EdgeControl", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (answer == DialogResult.Cancel) return;
+            if (answer == DialogResult.Yes && !await StopOutsideServer("", false)) return;
+        }
         SaveSettings();
-        LoadsModel = !remote && rbModel.Checked;
+        LoadsModel = rbModel.Checked;
         DeviceSession = false;
         sessionStarted = DateTime.Now;
         sessionFps = "";
         sessionEnding = false;
         lastSessionDir = sessionDir = null;
         sessionDiscarding = false;
-        App.Monitors.BaseUrl = remote ? tbRemote.Text.Trim() : $"http://127.0.0.1:{Port}";
+        App.Monitors.BaseUrl = $"http://127.0.0.1:{Port}";
         var task = App.RunPython(ConsoleKind.Session, "Sessione di misura", SessionCommand(), SessionFinished);
         if (task == null) App.Monitors.BaseUrl = $"http://127.0.0.1:{Port}";
         StatusChanged();
@@ -728,10 +684,6 @@ sealed class ServerPage : Page
         chkQuality.Checked = s.GetBool("quality", true);
         chkSave.Checked = s.GetBool("save_meshes", false);
         tbExtra.Text = s.Get("extra", "");
-        FillAddresses();
-        SelectValue(cbIp, s.Get("ip", ""));
-        chkRemote.Checked = s.GetBool("remote", false);
-        tbRemote.Text = s.Get("remote_url", "");
         ToggleAdvanced(s.GetBool("advanced", false));
     }
 
@@ -760,9 +712,6 @@ sealed class ServerPage : Page
         s.Set("quality", chkQuality.Checked);
         s.Set("save_meshes", chkSave.Checked);
         s.Set("extra", tbExtra.Text);
-        s.Set("ip", Value(cbIp));
-        s.Set("remote", chkRemote.Checked);
-        s.Set("remote_url", tbRemote.Text);
         s.Set("advanced", advanced.Visible);
         s.Save();
     }

@@ -591,6 +591,15 @@ static class Make
         Margin = new Padding(0, Theme.S(2), Theme.S(8), Theme.S(1)), UseMnemonic = false, Cursor = Cursors.Hand,
     };
 
+    /// <summary>«Tutti» or «Solo questi»: the choice that is not selected fades, with its checkboxes. They stay
+    /// enabled, so that ticking one of them still selects «Solo questi».</summary>
+    public static void FadeUnselected(RadioButton all, RadioButton only, IEnumerable<CheckBox> checks)
+    {
+        all.ForeColor = only.Checked ? Theme.Faint : Theme.Ink;
+        only.ForeColor = only.Checked ? Theme.Ink : Theme.Faint;
+        foreach (var check in checks) check.ForeColor = only.ForeColor;
+    }
+
     public static CheckBox Check(string text, bool value = false) => new CheckBox
     {
         Text = text, AutoSize = true, Checked = value, Font = Theme.Ui, ForeColor = Theme.Ink,

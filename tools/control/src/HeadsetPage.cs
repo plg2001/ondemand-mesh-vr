@@ -92,7 +92,7 @@ sealed class HeadsetPage : Page
         btnLinkUsb = new FlatButton("Cavo USB");
         btnLinkOther = new FlatButton("Imposta");
         tbOther = Make.Text(190, App.Settings.Get("other_server", ""), "http://192.168.1.50:8000");
-        btnLinkWifi.Click += (s, e) => LinkWifi(null);
+        btnLinkWifi.Click += (s, e) => LinkWifi();
         btnLinkUsb.Click += (s, e) => Quest("Collegamento via cavo USB", "usb");
         btnLinkOther.Click += (s, e) => LinkOther();
         tips.SetToolTip(btnLinkWifi, "quest.py wifi: scrive sul visore l'indirizzo di questo PC (edge_server.txt) e toglie il tunnel USB. " +
@@ -146,11 +146,7 @@ sealed class HeadsetPage : Page
         StatusChanged();
     }
 
-    void LinkWifi(string ip)
-    {
-        ip ??= App.ServerPage.ChosenIp;
-        Quest("Collegamento via Wi-Fi", "wifi", ip.Length > 0 ? new[] { "--ip", ip } : new string[0]);
-    }
+    void LinkWifi() => Quest("Collegamento via Wi-Fi", "wifi");
 
     void LinkOther()
     {
