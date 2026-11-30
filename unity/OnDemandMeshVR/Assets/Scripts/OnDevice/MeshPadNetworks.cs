@@ -60,6 +60,9 @@ namespace OnDevice
     ///  - Step: 1 or 3 new tokens attending to the cached keys/values (one softmax over cache and new tokens) ->
     ///    next logits and the new tokens' keys/values, which KvCache then writes into the cache in place;
     ///  - Speculator: the y and z tokens of a vertex from its x token and four hidden states.
+    /// Prefill and Step are also MeshAnything V2's decoder (the same ShapeOPT; its encoder is MeshAnythingNetworks): the
+    /// decoder file's metadata says what differs, no condition ids (cond_ids empty), OPT's position offset (pos_offset
+    /// 2: embed_positions row = index in the sequence + 2) and no speculator (spec_hidden empty: no "state" output).
     /// </summary>
     public static class MeshPadNetworks
     {
@@ -156,8 +159,8 @@ namespace OnDevice
             return new LayerOut { H = h, K = k, V = vn };
         }
 
-        /// <summary>The 24 layers; outputs logits (1, vocab), the speculator state (1, 4 hidden) of the last new token,
-        /// and k.i / v.i (heads, T, hd) for KvCache.</summary>
+        /// <summary>The 24 layers; outputs logits (1, vocab), the speculator state (1, 4 hidden) of the last new token
+        /// (only with a speculator), and k.i / v.i (heads, T, hd) for KvCache.</summary>
         static void Layers(FunctionalGraph g, GraphWeights w, SafetensorsFile f, FunctionalTensor h, FunctionalTensor last,
                            FunctionalTensor cacheMask, FunctionalTensor newMask, bool withCache)
         {
@@ -183,7 +186,8 @@ namespace OnDevice
                     spec.Add(h.IndexSelect(0, last));
             }
             g.AddOutput(Functional.MatMul(h.IndexSelect(0, last), w["lm_head.weight"]), "logits");
-            g.AddOutput(Functional.Concat(spec.ToArray(), 1), "state");
+            if (spec.Count > 0)
+                g.AddOutput(Functional.Concat(spec.ToArray(), 1), "state");
             for (var i = 0; i < kv.Count; i++)
             {
                 g.AddOutput(kv[i].Item1, $"k.{i}");
@@ -191,8 +195,9 @@ namespace OnDevice
             }
         }
 
-        /// <summary>The prefix: condition ids [bos, eos] (face ids 0, 1) and the 199 embeddings, positions from the
-        /// condition-sequence and the token tables, condition flag 0. Input "cond" (199, hidden).</summary>
+        /// <summary>The prefix: MeshPad's condition ids [bos, eos] (face ids 0, 1; positions from the condition-sequence
+        /// table) and its 199 embeddings, or MeshAnything V2's 257 embeddings alone; condition flag 0. The first
+        /// embedding's embed_positions row is the number of ids + pos_offset (2 in both). Input "cond" (cond_length, hidden).</summary>
         public static Built Prefill(SafetensorsFile f, bool asFloat)
         {
             var g = new FunctionalGraph();
@@ -200,17 +205,24 @@ namespace OnDevice
             int hidden = f.MetaInt("hidden"), condLength = f.MetaInt("cond_length");
             var ids = f.MetaInts("cond_ids");
             var cond = g.AddInput(DataType.Float, new TensorShape(condLength, hidden), "cond");
-            var idT = Functional.Constant(ids);
-            var head = w["embed_tokens"].IndexSelect(0, idT) + w["embed_faces"].IndexSelect(0, idT);
-            var x = Functional.Concat(new[] { head, cond }, 0) + w["cond_embed"].Narrow(0, 0, 1);
-            var condPos = new int[ids.Length];
-            for (var i = 0; i < ids.Length; i++)
-                condPos[i] = ids[i] + 2;  // OPTLearnedPositionalEmbedding: position + 2
-            var pos = Functional.Concat(new[]
+            var embPos = w["embed_positions"].Narrow(0, ids.Length + f.MetaInt("pos_offset", 0), condLength);
+            FunctionalTensor x, pos;
+            if (ids.Length > 0)
             {
-                w["embed_cond_positions"].IndexSelect(0, Functional.Constant(condPos)),
-                w["embed_positions"].Narrow(0, 2, condLength)
-            }, 0);
+                var idT = Functional.Constant(ids);
+                var head = w["embed_tokens"].IndexSelect(0, idT) + w["embed_faces"].IndexSelect(0, idT);
+                x = Functional.Concat(new[] { head, cond }, 0);
+                var condPos = new int[ids.Length];
+                for (var i = 0; i < ids.Length; i++)
+                    condPos[i] = ids[i] + 2;  // OPTLearnedPositionalEmbedding: position + 2
+                pos = Functional.Concat(new[] { w["embed_cond_positions"].IndexSelect(0, Functional.Constant(condPos)), embPos }, 0);
+            }
+            else
+            {
+                x = cond;
+                pos = embPos;
+            }
+            x = x + w["cond_embed"].Narrow(0, 0, 1);
             var n = ids.Length + condLength;
             var mask = new float[n * n];
             for (var r = 0; r < n; r++)

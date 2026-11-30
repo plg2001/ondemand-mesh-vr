@@ -81,7 +81,8 @@ sealed class Adb
                 "echo @updated", $"dumpsys package {package} | grep -m1 lastUpdateTime",
                 "echo @override", $"cat /sdcard/Android/data/{package}/files/edge_server.txt 2>/dev/null",
                 "echo @ondevice", $"cat /sdcard/Android/data/{package}/files/ondevice.json 2>/dev/null", "echo",  // the file may not end with a newline
-                "echo @odpackage", $"cat /sdcard/Android/data/{package}/files/ondevice/*/manifest.json 2>/dev/null | grep -m1 '\"id\"'", "echo",
+                // one line per model package: <path>/ondevice/<model>/manifest.json:  "id": "<id>",
+                "echo @odpackage", $"grep -H -m1 '\"id\"' /sdcard/Android/data/{package}/files/ondevice/*/manifest.json 2>/dev/null", "echo",
             });
         script.Add("echo @end");
         var (code, output, _) = Run($"-s {serial} shell {Cmd.Quote(string.Join("; ", script))}", 10000);
@@ -123,8 +124,8 @@ sealed class Adb
             st.Override = address.StartsWith("http") ? address : "";
             var ondevice = Section("ondevice").Trim();
             st.OnDevice = ondevice.StartsWith("{") ? ondevice : "";
-            var id = Regex.Match(Section("odpackage"), @"""id""\s*:\s*""([^""]+)""");
-            st.OnDevicePackageId = id.Success ? id.Groups[1].Value : "";
+            foreach (Match m in Regex.Matches(Section("odpackage"), @"/ondevice/([^/\s]+)/manifest\.json:\s*""id""\s*:\s*""([^""]+)"""))
+                st.OnDevicePackages[m.Groups[1].Value] = m.Groups[2].Value;
         }
         var reverse = Run($"-s {serial} reverse --list", 5000);
         st.Reverse = reverse.Code == 0

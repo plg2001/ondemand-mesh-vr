@@ -10,10 +10,15 @@ using UnityEditor;
 using UnityEngine;
 
 /// <summary>
-/// Checks the on-device MeshPad (Assets/Scripts/OnDevice) on this PC against what the Python reference computed
-/// (models/export_ondevice.py --fixtures, the reference itself checked against MeshPad with --check): the sketch's
-/// pixels, the encoder's output, the greedy tokens with the decoder's logits at every step, the speculator's guesses,
-/// the triangles, and the tokens sampled with seed 0 (SplitMix64 is the same in both).
+/// Checks a model on the headset (Assets/Scripts/OnDevice) on this PC against what the Python reference computed
+/// (models/export_ondevice.py --fixtures, the reference itself checked against the model with --check):
+///  - MeshPad: the sketch's pixels, the encoder's output, the greedy tokens with the decoder's logits at every step, the
+///    speculator's guesses, the triangles, and the tokens sampled with seed 0 (SplitMix64 is the same in both);
+///  - MeshAnything V2 (the package's manifest says input "points"): the cloud read as the app reads it, the normals, the
+///    server's 8192 rows, the normalised input and its features (PointInput), the encoder's output, the greedy tokens
+///    with the decoder's logits at every step, the triangles in the model's and in the object's frame. Its package with
+///    random weights (export_ondevice.py --model meshanything --random-weights --fixtures) checks all of it without the
+///    real weights.
 /// Menu Tools > On-device, or in batch mode (Unity closed; exit code 0 = passed):
 ///   Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod OnDeviceSelfTest.RunFromCommandLine
 ///     -logFile selftest.log [-ondevicePackage DIR] [-ondeviceBackend gpu|cpu] [-ondevicePrecision fp16|fp32]
@@ -24,13 +29,25 @@ public static class OnDeviceSelfTest
     static Task<bool> _running;
     static string _resultPath;
 
-    static string DefaultPackage => Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "checkpoints", "ondevice", "meshpad"));
+    static string PackageOf(string folder) =>
+        Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..", "checkpoints", "ondevice", folder));
+
+    static string DefaultPackage => PackageOf("meshpad");
 
     [MenuItem("Tools/On-device/Self-test MeshPad (GPU)")]
     static void MenuGpu() => Start(DefaultPackage, BackendType.GPUCompute, false, "encoder,decoder", null);
 
     [MenuItem("Tools/On-device/Self-test MeshPad (CPU)")]
     static void MenuCpu() => Start(DefaultPackage, BackendType.CPU, false, "encoder,decoder", null);
+
+    [MenuItem("Tools/On-device/Self-test MeshAnything V2 (GPU)")]
+    static void MenuMav2Gpu() => Start(PackageOf("meshanything"), BackendType.GPUCompute, false, "encoder,decoder", null);
+
+    [MenuItem("Tools/On-device/Self-test MeshAnything V2, random weights (GPU)")]
+    static void MenuMav2RandomGpu() => Start(PackageOf("meshanything_random"), BackendType.GPUCompute, false, "encoder,decoder", null);
+
+    [MenuItem("Tools/On-device/Self-test MeshAnything V2, random weights (CPU)")]
+    static void MenuMav2RandomCpu() => Start(PackageOf("meshanything_random"), BackendType.CPU, false, "encoder,decoder", null);
 
     public static void RunFromCommandLine()
     {
@@ -90,10 +107,12 @@ public static class OnDeviceSelfTest
     /// <summary>
     /// The app's whole path without Play mode: OnDeviceReconstructor loads the package as on the headset (here
     /// encoder at start, then freed), generates the given objects of the Unity scene from their StreamingAssets
-    /// sketches with the app's sampling and attempts, and writes ondevice_timings.csv, ondevice_load.csv and the OBJ
-    /// meshes in Application.persistentDataPath (printed), for benchmarks/quest_report.py's accuracy.
-    ///   -executeMethod OnDeviceSelfTest.ReconstructFromCommandLine [-ondeviceObjects box_01,lamp_01]
-    ///   [-ondeviceBackend gpu|cpu] [-ondevicePrecision fp16|fp32] [-ondeviceEncoder start|demand|pc]
+    /// sketches (MeshPad) or clouds (MeshAnything V2) with the app's decoding and attempts, and writes
+    /// ondevice_timings.csv, ondevice_load.csv and the OBJ meshes in Application.persistentDataPath (printed), for
+    /// benchmarks/quest_report.py's accuracy.
+    ///   -executeMethod OnDeviceSelfTest.ReconstructFromCommandLine [-ondeviceModel meshpad|meshanything]
+    ///   [-ondevicePackage DIR] [-ondeviceObjects box_01,lamp_01] [-ondeviceBackend gpu|cpu]
+    ///   [-ondevicePrecision fp16|fp32] [-ondeviceEncoder start|demand|pc] [-ondeviceMaxTokens 4000] [-ondeviceBudget 300]
     ///   [-ondeviceOnly box_01] (ondevice.json's objects: the others must come back "not served")
     /// </summary>
     public static void ReconstructFromCommandLine()
@@ -108,27 +127,31 @@ public static class OnDeviceSelfTest
         var ok = false;
         try
         {
+            var model = Arg("-ondeviceModel", "meshpad");
             var settings = new OnDeviceSettings
             {
-                package = Arg("-ondevicePackage", DefaultPackage), backend = Arg("-ondeviceBackend", "gpu"),
+                model = model, package = Arg("-ondevicePackage", PackageOf(model)), backend = Arg("-ondeviceBackend", "gpu"),
                 precision = Arg("-ondevicePrecision", "fp16"), encoder = Arg("-ondeviceEncoder", "start"),
-                conditions = "cond_demo_room.safetensors", sync_readback = true,
+                conditions = "cond_demo_room.safetensors", sync_readback = true, speculator = model == "meshpad",
                 max_new_tokens = int.Parse(Arg("-ondeviceMaxTokens", "4000"), CultureInfo.InvariantCulture),
                 time_budget_s = float.Parse(Arg("-ondeviceBudget", "300"), CultureInfo.InvariantCulture),
                 objects = Arg("-ondeviceOnly", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
             };
             var scene = Path.Combine(Application.streamingAssetsPath, "Scenes", "demo_room");
             var ids = Arg("-ondeviceObjects", "box_01,lamp_01").Split(',');
-            var sketches = ids.Select(id => (id, File.ReadAllBytes(Path.Combine(scene, id + "_sketch.png")))).ToList();
+            var inputs = ids.Select(id => new ObjectInput(
+                id, settings.InputKind == "sketch" ? File.ReadAllBytes(Path.Combine(scene, id + "_sketch.png")) : null,
+                PointCloudIO.ParseXyz(File.ReadAllText(Path.Combine(scene, id + ".xyz"))))).ToList();
             using var generator = new OnDeviceReconstructor(settings);
-            var load = generator.LoadAsync(sketches);
+            var load = generator.LoadAsync(inputs);
             if (!load.IsCompleted)
                 throw new InvalidOperationException("loading did not run synchronously");
             Debug.Log($"[OnDeviceSelfTest] {settings.Label}: {generator.State}, {generator.Info}");
             ok = generator.State == OnDeviceReconstructor.Status.Ready;
-            foreach (var (id, png) in sketches)
+            foreach (var input in inputs)
             {
-                var task = generator.ReconstructAsync(id, png, null);
+                var id = input.Id;
+                var task = generator.ReconstructAsync(input, null);
                 if (!task.IsCompleted)
                     throw new InvalidOperationException("generation did not run synchronously");
                 var r = task.Result;
@@ -144,7 +167,7 @@ public static class OnDeviceSelfTest
                           $"{(r.Triangles?.Length ?? 0) / 9} triangles, {r.TotalMs / 1000:F1} s");
                 if (r.Ok)
                 {
-                    var mesh = OnDeviceReconstructor.BuildMesh(r.Triangles);
+                    var mesh = OnDeviceReconstructor.BuildMesh(r.Triangles, r.ObjectFrame);
                     Debug.Log($"[OnDeviceSelfTest] {id}: Unity mesh {mesh.vertexCount} vertices, bounds {mesh.bounds.size}");
                     UnityEngine.Object.DestroyImmediate(mesh);
                 }
@@ -189,6 +212,9 @@ public static class OnDeviceSelfTest
         var runtime = new MeshPadRuntime(package, backend, fp32);
         try
         {
+            if (runtime.Input == "points")
+                return await RunPoints(package, parts, expected, runtime);
+
             // ---- sketch pixels
             var strokes = SketchImage.Strokes(File.ReadAllBytes(Path.Combine(package, "selftest", "sketch.png")));
             var image = expected.ReadFloats("image");
@@ -303,6 +329,133 @@ public static class OnDeviceSelfTest
             runtime.Dispose();
             if (_resultPath != null)
                 File.WriteAllText(_resultPath, Report.ToString());
+        }
+        return ok;
+    }
+
+    static double MaxDiff(float[] a, float[] b)
+    {
+        if (a.Length != b.Length)
+            return double.PositiveInfinity;
+        double m = 0;
+        for (var i = 0; i < a.Length; i++)
+            m = Math.Max(m, Math.Abs(a[i] - b[i]));
+        return m;
+    }
+
+    /// <summary>MeshAnything V2: the input prepared as the headset prepares it, then the encoder and the greedy decoder.</summary>
+    static async Task<bool> RunPoints(string package, string parts, SafetensorsFile expected, MeshPadRuntime runtime)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var ok = true;
+        // ---- the cloud, as the app reads it from StreamingAssets (PointCloudIO.ParseXyz), and its input
+        var xyz = PointCloudIO.ParseXyz(File.ReadAllText(Path.Combine(package, "selftest", "cloud.xyz")));
+        var parseDiff = MaxDiff(xyz, expected.ReadFloats("xyz"));
+        Line($"cloud: {xyz.Length / 3} points read as the app reads them, max |diff| from numpy's {parseDiff.ToString("E2", inv)}");
+        ok &= parseDiff == 0;
+        var seed = (ulong)expected.MetaInt("seed");
+        PointInput.Prepare(xyz, seed);  // first run: JIT
+        var p = PointInput.Prepare(xyz, seed);
+        var nRef = expected.ReadFloats("normals");
+        int flipped = 0, n = xyz.Length / 3;
+        for (var i = 0; i < n; i++)
+            if (p.Normals[i * 3] * nRef[i * 3] + p.Normals[i * 3 + 1] * nRef[i * 3 + 1] + p.Normals[i * 3 + 2] * nRef[i * 3 + 2] < 0)
+                flipped++;
+        var normalsDiff = MaxDiff(p.Normals, nRef);
+        Line($"normals: {p.NormalsMs:F0} ms, max |diff| {normalsDiff.ToString("E2", inv)}, {flipped} of {n} oriented the other way");
+        ok &= normalsDiff < 1e-5 && flipped == 0;
+        var rows = expected.ReadInts("index");
+        var sameRows = rows.Length == p.Index.Length && rows.Zip(p.Index, (a, b) => a == b).All(x => x);
+        Line($"rows: {p.Rows} ({(sameRows ? "the server's, as numpy's generator picks them" : "DIFFERENT from Python")}), " +
+             $"input prepared in {p.TotalMs:F0} ms");
+        ok &= sameRows;
+        var center = expected.Metadata["center"].Split(',').Select(s => float.Parse(s, inv)).ToArray();
+        var scale = double.Parse(expected.Metadata["scale"], inv);
+        var frameDiff = Math.Max(MaxDiff(p.Center, center), Math.Abs(p.Scale - scale) / scale);
+        var pcDiff = MaxDiff(p.Pc, expected.ReadFloats("pc"));
+        var t0 = DateTime.Now;
+        var features = PointInput.Features(p.Pc, p.Rows);
+        var featMs = (DateTime.Now - t0).TotalMilliseconds;
+        var featDiff = MaxDiff(features, expected.ReadFloats("features"));
+        Line($"normalised input max |diff| {pcDiff.ToString("E2", inv)}, normalisation {frameDiff.ToString("E2", inv)}, " +
+             $"features ({featMs:F0} ms) max |diff| {featDiff.ToString("E2", inv)}");
+        ok &= pcDiff < 1e-6 && frameDiff < 1e-6 && featDiff < 1e-5;
+
+        var cond = expected.ReadFloats("cond");
+        if (parts.Contains("encoder"))
+        {
+            t0 = DateTime.Now;
+            await runtime.LoadEncoderAsync();
+            var loadS = (DateTime.Now - t0).TotalSeconds;
+            var refFeatures = expected.ReadFloats("features");  // the encoder alone, on exactly the reference's input
+            await runtime.EncodePointsAsync(refFeatures, p.Rows, true);  // first run: shaders, allocations
+            t0 = DateTime.Now;
+            var mine = await runtime.EncodePointsAsync(refFeatures, p.Rows, true);
+            var encS = (DateTime.Now - t0).TotalSeconds;
+            double maxDiff = 0, maxRef = 0;
+            for (var i = 0; i < cond.Length; i++)
+            {
+                maxDiff = Math.Max(maxDiff, Math.Abs(mine[i] - cond[i]));
+                maxRef = Math.Max(maxRef, Math.Abs(cond[i]));
+            }
+            Line($"encoder: loaded in {loadS:F1} s ({runtime.EncoderBytes / 1048576.0:F0} MB), {p.Rows} rows encoded in " +
+                 $"{encS:F2} s, max |diff| {maxDiff.ToString("E2", inv)} (relative {(maxDiff / maxRef).ToString("E2", inv)})");
+            ok &= mine.Length == cond.Length && maxDiff / maxRef < 2e-3;
+            runtime.UnloadEncoder();
+        }
+
+        if (parts.Contains("decoder"))
+        {
+            var maxNew = expected.MetaInt("max_new_tokens");
+            t0 = DateTime.Now;
+            await runtime.LoadDecoderAsync();
+            Line($"decoder: loaded in {(DateTime.Now - t0).TotalSeconds:F1} s ({runtime.DecoderBytes / 1048576.0:F0} MB), " +
+                 $"speculator {(runtime.HasSpeculator ? "PRESENT" : "none")}, position offset {runtime.PosOffset}");
+            ok &= !runtime.HasSpeculator && runtime.PosOffset == 2;
+            var o = new GenerateOptions { Greedy = true, MaxNewTokens = maxNew, SyncReadback = true, KeepLogits = true };
+            var g = await runtime.GenerateAsync(cond, o);
+            var tokens = expected.ReadInts("greedy_tokens");
+            var logits = expected.ReadFloats("greedy_logits");
+            var firstDiff = -1;
+            for (var i = 0; i < Math.Min(tokens.Length, g.Tokens.Count) && firstDiff < 0; i++)
+                if (tokens[i] != g.Tokens[i])
+                    firstDiff = i;
+            var sameTokens = firstDiff < 0 && tokens.Length == g.Tokens.Count;
+            int vocab = MeshPadSampling.Vocab, steps = Math.Min(g.Logits.Count, logits.Length / vocab);
+            double maxLogit = 0;
+            for (var s = 0; s < steps; s++)
+                for (var v = 0; v < vocab; v++)
+                    maxLogit = Math.Max(maxLogit, Math.Abs(g.Logits[s][v] - logits[s * vocab + v]));
+            var tri = MeshPadSampling.Detokenize(MeshPadSampling.MeshTokens(g.Tokens, maxNew), out _);
+            var sameTri = MaxDiff(tri, expected.ReadFloats("greedy_triangles")) < 1e-6;
+            var objDiff = MaxDiff(PointInput.ToObject(tri, center, scale), expected.ReadFloats("object_triangles"));
+            Line($"greedy: {g.Tokens.Count} tokens ({tokens.Length} expected, " +
+                 (sameTokens ? "identical" : $"first difference at {firstDiff}") + $"), {g.Steps} steps, " +
+                 $"logits max |diff| {maxLogit.ToString("E2", inv)} over {steps} steps, {tri.Length / 9} triangles" +
+                 $"{(sameTri ? " (identical)" : "")}, in the object's frame max |diff| {objDiff.ToString("E2", inv)}");
+            Line($"greedy timing: prefill {g.PrefillMs:F0} ms, decode {g.DecodeMs:F0} ms, {g.TokensPerSecond:F1} tokens/s, " +
+                 $"step p50 {g.StepPercentile(0.5):F1} ms, p90 {g.StepPercentile(0.9):F1} ms, cache {runtime.CacheBytes / 1048576.0:F0} MB");
+            ok &= sameTokens && maxLogit < 5e-2 && sameTri && objDiff < 1e-5;
+
+            var chunk = KvCache.Chunk;  // the cache growing in place, as for MeshPad
+            KvCache.Chunk = 32;
+            try
+            {
+                var grows0 = runtime.CacheGrows;
+                var small = await runtime.GenerateAsync(cond, o);
+                var sameSmall = small.Tokens.SequenceEqual(g.Tokens);
+                double maxSmall = 0;
+                for (var s = 0; s < Math.Min(small.Logits.Count, g.Logits.Count); s++)
+                    for (var v = 0; v < vocab; v++)
+                        maxSmall = Math.Max(maxSmall, Math.Abs(small.Logits[s][v] - g.Logits[s][v]));
+                Line($"cache in chunks of 32: grown {runtime.CacheGrows - grows0} times, tokens " +
+                     (sameSmall ? "identical" : "DIFFERENT") + $", logits max |diff| {maxSmall.ToString("E2", inv)} from the first run");
+                ok &= sameSmall && maxSmall < 1e-3 && runtime.CacheGrows - grows0 >= 3;
+            }
+            finally
+            {
+                KvCache.Chunk = chunk;
+            }
         }
         return ok;
     }

@@ -54,20 +54,24 @@ namespace OnDevice
     }
 
     /// <summary>
-    /// MeshPad on the headset with Sentis: the package of models/export_ondevice.py (manifest.json + safetensors),
-    /// networks from MeshPadNetworks, cache from KvCache, sampling from MeshPadSampling. Encoder and decoder are
-    /// loaded separately, so the encoder (1.3 GB in fp16) can be freed before the decoder is loaded.
+    /// A model on the headset with Sentis: the package of models/export_ondevice.py (manifest.json + safetensors),
+    /// networks from MeshPadNetworks, cache from KvCache, sampling from MeshPadSampling. MeshPad (manifest input
+    /// "sketch": RADIO on the sketch, decoder with the speculator) or MeshAnything V2 (input "points": the point encoder
+    /// of MeshAnythingNetworks on PointInput's features, the same decoder without speculator). Encoder and decoder are
+    /// loaded separately, so the encoder (MeshPad: 1.3 GB in fp16) can be freed before the decoder is loaded.
     /// </summary>
     public sealed class MeshPadRuntime : IDisposable
     {
         public readonly string Folder;
         public readonly BackendType Backend;
         public readonly bool Fp32;  // weights converted to float at load (2x memory, no cast at every use)
+        public readonly string Input;  // what the encoder takes: "sketch" (MeshPad) or "points" (MeshAnything V2)
 
         /// <summary>Give frames back to the player loop while loading and generating (Task.Yield). Off for the
         /// editor's batch-mode self-test, where nothing resumes a yielded task: everything then runs synchronously.</summary>
         public static bool YieldToFrames = true;
 
+        readonly Newtonsoft.Json.Linq.JObject _manifest;
         SafetensorsFile _encFile, _decFile, _specFile;
         WeightSet _encW, _decW, _specW;
         Worker _encoder, _prefill, _step, _speculator;
@@ -81,6 +85,8 @@ namespace OnDevice
         public int CondLength { get; private set; }
         public int Hidden { get; private set; }
         public int PrefixLength { get; private set; }
+        public int PosOffset { get; private set; }     // embed_positions row = index in the sequence + this
+        public bool HasSpeculator => _speculator != null;
         public bool EncoderLoaded => _encoder != null;
         public bool DecoderLoaded => _step != null;
         public long EncoderBytes => _encW?.Bytes ?? 0;
@@ -93,13 +99,17 @@ namespace OnDevice
             Folder = folder;
             Backend = backend;
             Fp32 = fp32;
+            _manifest = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(Folder, "manifest.json")));
+            Input = (string)_manifest["input"] ?? "sketch";
         }
 
-        string FileOf(string part)
-        {
-            var manifest = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(Folder, "manifest.json")));
-            return Path.Combine(Folder, (string)manifest["files"][part]["name"]);
-        }
+        /// <summary>The package's decoding settings (manifest "generation"): MeshPad samples (top-k 10, top-p 0.8,
+        /// temperature 0.5, attempts 3), MeshAnything V2 is greedy (one attempt).</summary>
+        public Newtonsoft.Json.Linq.JToken Generation => _manifest["generation"];
+
+        bool HasFile(string part) => _manifest["files"]?[part] != null;
+
+        string FileOf(string part) => Path.Combine(Folder, (string)_manifest["files"][part]["name"]);
 
         /// <summary>Sets every weight of a graph on its worker, loading it if needed; yields to the player loop now
         /// and then, so the app keeps drawing frames while hundreds of MB are read.</summary>
@@ -124,11 +134,15 @@ namespace OnDevice
             if (_encoder != null)
                 return;
             _encFile = new SafetensorsFile(FileOf("encoder"));
-            var net = MeshPadNetworks.Encoder(_encFile, false);  // fp16: in fp32 RADIO alone would take 2.5 GB
+            // fp16 weights: in fp32 MeshPad's RADIO alone would take 2.5 GB (MeshAnything V2's encoder 0.7 GB)
+            var net = Input == "points" ? MeshAnythingNetworks.Encoder(_encFile, false) : MeshPadNetworks.Encoder(_encFile, false);
             _encW = new WeightSet(_encFile, false, Backend);
             _encoder = new Worker(net.Model, Backend);
-            _image = new Tensor<float>(new TensorShape(1, 3, 224, 224));
-            _encoder.SetInput("image", _image);
+            if (Input != "points")
+            {
+                _image = new Tensor<float>(new TensorShape(1, 3, 224, 224));
+                _encoder.SetInput("image", _image);
+            }
             await BindAsync(_encoder, net, _encW, ct);
             _encFile.Dispose();  // closes the file: everything is on the backend now
         }
@@ -146,9 +160,20 @@ namespace OnDevice
         /// <summary>strokes (224 * 224, row-major from the top, true = black) -> condition embeddings (199 * hidden).</summary>
         public async Task<float[]> EncodeAsync(bool[] strokes, bool syncReadback)
         {
-            if (_encoder == null)
-                throw new InvalidOperationException("encoder not loaded");
+            if (_encoder == null || _image == null)
+                throw new InvalidOperationException("sketch encoder not loaded");
             _image.Upload(SketchImage.ToImage(strokes));
+            _encoder.Schedule();
+            return await ReadFloats(_encoder.PeekOutput("cond"), syncReadback);
+        }
+
+        /// <summary>MeshAnything V2: features (rows * 54, PointInput.Features) -> condition embeddings (257 * hidden).</summary>
+        public async Task<float[]> EncodePointsAsync(float[] features, int rows, bool syncReadback)
+        {
+            if (_encoder == null || Input != "points")
+                throw new InvalidOperationException("point encoder not loaded");
+            using var input = new Tensor<float>(new TensorShape(rows, PointInput.FeatureCount), features);
+            _encoder.SetInput("features", input);
             _encoder.Schedule();
             return await ReadFloats(_encoder.PeekOutput("cond"), syncReadback);
         }
@@ -159,30 +184,34 @@ namespace OnDevice
             if (_step != null)
                 return;
             _decFile = new SafetensorsFile(FileOf("decoder"));
-            _specFile = new SafetensorsFile(FileOf("speculator"));
             CondLength = _decFile.MetaInt("cond_length");
             Hidden = _decFile.MetaInt("hidden");
             PrefixLength = CondLength + _decFile.MetaInts("cond_ids").Length;
+            PosOffset = _decFile.MetaInt("pos_offset", 0);
             _decW = new WeightSet(_decFile, Fp32, Backend);
-            _specW = new WeightSet(_specFile, Fp32, Backend);
 
             var prefillNet = MeshPadNetworks.Prefill(_decFile, Fp32);
             _stepNet = MeshPadNetworks.Step(_decFile, Fp32);
-            var specNet = MeshPadNetworks.Speculator(_specFile, Fp32);
             _prefill = new Worker(prefillNet.Model, Backend);
             _step = new Worker(_stepNet.Model, Backend);
-            _speculator = new Worker(specNet.Model, Backend);
             _cond = new Tensor<float>(new TensorShape(CondLength, Hidden));
             _prefill.SetInput("cond", _cond);
-            _specToken = new Tensor<int>(new TensorShape(1));
-            _speculator.SetInput("token", _specToken);
             await BindAsync(_prefill, prefillNet, _decW, ct);
             await BindAsync(_step, _stepNet, _decW, ct);  // the same tensors: loaded once
-            await BindAsync(_speculator, specNet, _specW, ct);
+            if (HasFile("speculator") && _decFile.MetaInts("spec_hidden").Length > 0)  // MeshPad's; MeshAnything V2 has none
+            {
+                _specFile = new SafetensorsFile(FileOf("speculator"));
+                _specW = new WeightSet(_specFile, Fp32, Backend);
+                var specNet = MeshPadNetworks.Speculator(_specFile, Fp32);
+                _speculator = new Worker(specNet.Model, Backend);
+                _specToken = new Tensor<int>(new TensorShape(1));
+                _speculator.SetInput("token", _specToken);
+                await BindAsync(_speculator, specNet, _specW, ct);
+                _specFile.Dispose();
+            }
             int heads = _decFile.MetaInt("heads");
             _cache = new KvCache(_decFile.MetaInt("layers"), heads, Hidden / heads, Backend);
             _decFile.Dispose();
-            _specFile.Dispose();
         }
 
         public void UnloadDecoder()
@@ -253,7 +282,8 @@ namespace OnDevice
                 BindCache();
             _cache.Append(i => _prefill.PeekOutput($"k.{i}"), i => _prefill.PeekOutput($"v.{i}"), PrefixLength);
             var logits = await ReadFloats(_prefill.PeekOutput("logits"), o.SyncReadback);
-            var state = _prefill.PeekOutput("state");
+            var speculate = o.Speculator && HasSpeculator;
+            var state = speculate ? _prefill.PeekOutput("state") : null;
             g.PrefillMs = clock.Elapsed.TotalMilliseconds;
 
             var faces = new MeshPadSampling.FaceIds();
@@ -268,7 +298,7 @@ namespace OnDevice
                 var x = MeshPadSampling.SampleToken(logits, rng, o.TopK, o.TopP, o.Temperature);
                 fresh.Clear();
                 fresh.Add(x);
-                if (o.Speculator && !MeshPadSampling.IsSpecial(x))
+                if (speculate && !MeshPadSampling.IsSpecial(x))
                 {
                     var t0 = step.Elapsed.TotalMilliseconds;
                     _specToken.Upload(new[] { x });
@@ -303,7 +333,7 @@ namespace OnDevice
                 for (var j = 0; j < count; j++)
                 {
                     faceIds[j] = faces.Next(ids[j]);
-                    positions[j] = first + j;  // embed_positions row = absolute index in the sequence
+                    positions[j] = first + j + PosOffset;  // embed_positions row: index in the sequence (+ 2, MeshAnything V2)
                 }
                 inputs.tokens.Upload(ids);
                 inputs.faces.Upload(faceIds);
@@ -319,7 +349,8 @@ namespace OnDevice
                 _step.Schedule();
                 _cache.Append(i => _step.PeekOutput($"k.{i}"), i => _step.PeekOutput($"v.{i}"), count);
                 logits = await ReadFloats(_step.PeekOutput("logits"), o.SyncReadback);
-                state = _step.PeekOutput("state");
+                if (speculate)
+                    state = _step.PeekOutput("state");
                 g.Steps++;
                 g.StepMs.Add(step.Elapsed.TotalMilliseconds);
                 g.DecodeMs = decode.Elapsed.TotalMilliseconds;

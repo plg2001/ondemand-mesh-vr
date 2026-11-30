@@ -24,8 +24,14 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
     needs_normals = True
     downsample = "random"
     output_scale = 0.9995 / 0.5  # pc max-abs -> 0.9995 (main.py) while the mesh lives in [-0.5, 0.5]
+    weights_file: Optional[str] = None  # another checkpoint with the same keys (export_ondevice.py --random-weights)
 
     def weights_available(self):
+        if self.weights_file:
+            from pathlib import Path
+
+            ok = Path(self.weights_file).is_file()
+            return ok, (self.weights_file if ok else f"{self.weights_file} not found")
         p = hf_file(HF_REPO, "model.safetensors", local_only=True)
         ok = p is not None
         return ok, (p if ok else f"{HF_REPO} not in HF cache (run models/setup_models.py)")
@@ -80,7 +86,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
         cls = self._cls()
         with pushd(self.repo_dir), self._no_device_move(), init_empty_weights(include_buffers=False):
             model = cls()  # reads MeshAnything/miche/shapevae-256.yaml (relative path)
-        path = hf_file(HF_REPO, "model.safetensors")
+        path = self.weights_file or hf_file(HF_REPO, "model.safetensors")
         # tied embeddings: the HF checkpoint stores only lm_head.weight
         info = stream_load_safetensors(model, path, self.device, self.weight_dtype(), aliases={
             "transformer.model.decoder.embed_tokens.weight": "transformer.lm_head.weight"})

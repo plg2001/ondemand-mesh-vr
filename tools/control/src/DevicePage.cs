@@ -1,6 +1,8 @@
 // The page of the models that run on the headset itself (no server): which model and how (Sentis backend, weights in
-// memory, where the sketches are encoded, speculator, limits), the package on this PC and on the headset, and the
-// measured session of such a run. It runs models\export_ondevice.py and tools\quest\quest.py ondevice / session device.
+// memory, where the sketches or the points are encoded, speculator, limits), the package on this PC and on the headset,
+// and the measured session of such a run. It runs models\export_ondevice.py and tools\quest\quest.py ondevice / session
+// device. MeshPad generates from the objects' sketches, MeshAnything V2 from their points (normals and the server's
+// 8192 rows computed on the headset, or everything computed here with "calcolati sul PC").
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -15,7 +17,7 @@ sealed class DevicePage : Page
 {
     public override string NavText => "Sul visore";
 
-    static readonly Choice[] Models = { new Choice("meshpad", "MeshPad") };  // the only model packaged for the headset so far
+    static readonly Choice[] Models = { new Choice("meshpad", "MeshPad"), new Choice("meshanything", "MeshAnything V2") };
     static readonly Choice[] Backends = { new Choice("gpu", "GPU"), new Choice("cpu", "CPU") };
     static readonly Choice[] Precisions = { new Choice("fp16", "fp16"), new Choice("fp32", "fp32") };
     static readonly Choice[] Encoders =
@@ -28,6 +30,7 @@ sealed class DevicePage : Page
     readonly Dictionary<string, Label> values = new Dictionary<string, Label>();
     ComboBox cbModel, cbBackend, cbPrecision, cbEncoder;
     CheckBox chkSpeculator, chkSync;
+    Label lblInput;
     RadioButton rbAll, rbOnly;
     readonly List<CheckBox> objectChecks = new List<CheckBox>();
     NumericUpDown nBudget, nTokens;
@@ -60,21 +63,17 @@ sealed class DevicePage : Page
             l.AutoSize = false;
             return l;
         }
+        lblInput = Name("Schizzi");
         var how = Make.Section("Modello",
             Make.Row(Name("Modello"), cbModel),
             Make.Row(Name("Calcolo"), cbBackend, Make.Inline("pesi", Theme.Muted), cbPrecision),
-            Make.Row(Name("Schizzi"), cbEncoder),
+            Make.Row(lblInput, cbEncoder),
             Make.Row(Name(""), chkSpeculator, chkSync),
             Make.Row(Name("Limiti"), nBudget, Make.Inline("s", Theme.Muted), nTokens, Make.Inline("token", Theme.Muted)));
         tips.SetToolTip(cbBackend, "Dove Sentis esegue le reti sul visore: GPU (compute shader, condivisa con il disegno della scena) o CPU.");
-        tips.SetToolTip(cbPrecision, "Pesi del decoder in memoria: fp16 (0,6 GB, convertiti a ogni uso) o fp32 (1,3 GB, più veloci). " +
-                                     "L'encoder resta in fp16 (in fp32 sarebbe 2,5 GB).");
-        tips.SetToolTip(cbEncoder, "All'avvio: l'encoder RADIO (1,3 GB) codifica gli schizzi di tutti gli oggetti, poi viene liberato. " +
-                                   "A ogni richiesta: resta in memoria con il decoder e il tempo per oggetto lo comprende. " +
-                                   "Sul PC: i token degli schizzi della scena calcolati qui e copiati sul visore, nessun encoder sul visore.");
         tips.SetToolTip(chkSpeculator, "Lo speculatore di MeshPad indovina y e z di ogni vertice insieme alla x: circa 2,7 token per passo invece di 1.");
         tips.SetToolTip(nBudget, "Rinuncia a una mesh dopo questi secondi (anche tra un tentativo e l'altro).");
-        tips.SetToolTip(nTokens, "Token al massimo per una mesh (MeshPad ne ammette 10083; la cache cresce di 0,19 MB a token).");
+        tips.SetToolTip(nTokens, "Token al massimo per una mesh (i due modelli ne ammettono 10083; la cache cresce di 0,19 MB a token).");
         tips.SetToolTip(chkSync, "Attende la GPU nel thread principale invece che al frame successivo: generazione più veloce, " +
                                  "ma l'app trattiene i frame fino a circa 50 ms (fps più bassi).");
 
@@ -118,11 +117,10 @@ sealed class DevicePage : Page
         btnExport.Click += (s, e) => Export();
         btnPush.Click += (s, e) => Push();
         btnClear.Click += (s, e) => Clear();
-        tips.SetToolTip(btnExport, @"models\export_ondevice.py: scrive checkpoints\ondevice\<modello>\ dai pesi del modello (circa 1,9 GB, un minuto).");
         tips.SetToolTip(btnPush, "quest.py ondevice push: copia sul visore i file che mancano o sono cambiati e le impostazioni qui a sinistra; " +
                                  "al prossimo avvio l'app genera le mesh da sola, finché non la si collega di nuovo a un server " +
                                  "(pagine Server e Visore: lo fanno da sole).");
-        tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella i file del modello dal visore (circa 1,9 GB).");
+        tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella dal visore i file di tutti i modelli copiati (MeshPad 1,9 GB, MeshAnything V2 1 GB).");
         var buttons = Make.Row(btnExport, btnPush);
         buttons.Margin = new Padding(0, Theme.S(10), 0, 0);
         var state = Make.Section("Pacchetto", grid, buttons, Make.Row(btnClear));
@@ -152,6 +150,7 @@ sealed class DevicePage : Page
             (new Panel { BackColor = Color.Transparent }, 100));
         Install(root, 940, 330);
 
+        cbModel.SelectedIndexChanged += (s, e) => ApplyModel();
         foreach (var combo in new[] { cbModel, cbBackend, cbPrecision, cbEncoder })
             combo.SelectedIndexChanged += (s, e) => Changed();
         foreach (var check in new[] { chkSpeculator, chkSync })
@@ -189,7 +188,29 @@ sealed class DevicePage : Page
     }
 
     string Model => Value(cbModel);
+    bool IsMeshPad => Model == "meshpad";
     string PackageDir => App.Repo.At("checkpoints", "ondevice", Model);
+
+    static string ModelName(string model) => Models.FirstOrDefault(m => m.Value == model)?.ToString() ?? model;
+
+    /// <summary>What depends on the model: the name of the input row, the speculator (MeshPad only), the tooltips.</summary>
+    void ApplyModel()
+    {
+        var meshpad = IsMeshPad;
+        lblInput.Text = meshpad ? "Schizzi" : "Nuvole";
+        chkSpeculator.Visible = meshpad;
+        tips.SetToolTip(cbPrecision, "Pesi del decoder in memoria: fp16 (0,6 GB, convertiti a ogni uso) o fp32 (1,3 GB, più veloci). " +
+                                     (meshpad ? "L'encoder resta in fp16 (in fp32 sarebbe 2,5 GB)." : "L'encoder resta in fp16 (0,35 GB)."));
+        tips.SetToolTip(cbEncoder, meshpad
+            ? "All'avvio: l'encoder RADIO (1,3 GB) codifica gli schizzi di tutti gli oggetti, poi viene liberato. " +
+              "A ogni richiesta: resta in memoria con il decoder e il tempo per oggetto lo comprende. " +
+              "Sul PC: i token degli schizzi della scena calcolati qui e copiati sul visore, nessun encoder sul visore."
+            : "All'avvio: il visore stima le normali dei punti di ogni oggetto, ne prende 8192 come il server e l'encoder (0,35 GB) " +
+              "li codifica, poi viene liberato. A ogni richiesta: lo stesso quando l'oggetto è chiesto, con l'encoder in memoria. " +
+              "Sul PC: i token calcolati qui dall'ingresso che prepara il server (normali di Open3D), nessun encoder sul visore.");
+        tips.SetToolTip(btnExport, $@"models\export_ondevice.py: scrive checkpoints\ondevice\{Model}\ dai pesi del modello " +
+                                   (meshpad ? "(circa 1,9 GB, un minuto)." : "(circa 1 GB, un minuto)."));
+    }
 
     /// <summary>The package written by export_ondevice.py on this PC: (id, GB, written at), or null.</summary>
     (string Id, double Gb, DateTime When, bool HasScene)? LocalPackage()
@@ -214,7 +235,7 @@ sealed class DevicePage : Page
         a.AddRange(new[] { "--model", Model, "--backend", Value(cbBackend), "--precision", Value(cbPrecision),
                            "--encoder", Value(cbEncoder), "--max-new-tokens", Cmd.Num(nTokens.Value),
                            "--time-budget-s", Cmd.Num(nBudget.Value), "--export" });
-        if (!chkSpeculator.Checked) a.Add("--no-speculator");
+        if (IsMeshPad && !chkSpeculator.Checked) a.Add("--no-speculator");
         if (chkSync.Checked) a.Add("--sync-readback");
         if (rbOnly.Checked && SelectedObjects().Count > 0) a.AddRange(new[] { "--objects", string.Join(",", SelectedObjects()) });
         return a;
@@ -245,8 +266,8 @@ sealed class DevicePage : Page
 
     void Clear()
     {
-        if (MessageBox.Show(App, "Cancellare dal visore i file del modello (circa 1,9 GB)?\n\nL'app torna al server Edge; per usare di " +
-                                 "nuovo il modello sul visore vanno ricopiati.", "EdgeControl", MessageBoxButtons.YesNo,
+        if (MessageBox.Show(App, "Cancellare dal visore i file dei modelli copiati (MeshPad 1,9 GB, MeshAnything V2 1 GB)?\n\nL'app torna " +
+                                 "al server Edge; per usare di nuovo un modello sul visore vanno ricopiati.", "EdgeControl", MessageBoxButtons.YesNo,
                             MessageBoxIcon.Question) != DialogResult.Yes)
             return;
         Quest("Modello tolto dal visore", "clear");
@@ -292,18 +313,20 @@ sealed class DevicePage : Page
         if (!device) onHeadset = appText = "–";
         else
         {
-            onHeadset = string.IsNullOrEmpty(h.OnDevicePackageId) ? "nessun modello copiato"
-                : local != null && h.OnDevicePackageId != local.Value.Id ? "copiato, diverso da quello di questo PC" : "copiato";
+            var copied = h.PackageId(Model);
+            onHeadset = string.IsNullOrEmpty(copied) ? (h.OnDevicePackages.Count == 0 ? "nessun modello copiato" : "non copiato")
+                : local != null && copied != local.Value.Id ? "copiato, diverso da quello di questo PC" : "copiato";
+            var activeModel = Json.Str(active, "model");
             appText = active == null ? "chiede le mesh al server Edge"
-                : $"genera da sola: {Json.Str(active, "model")}, {Json.Str(active, "backend")?.ToUpperInvariant()} " +
+                : $"genera da sola: {ModelName(activeModel)}, {Json.Str(active, "backend")?.ToUpperInvariant()} " +
                   $"{Json.Str(active, "precision")}, encoder {Json.Str(active, "encoder")}" +
-                  (Json.Str(active, "speculator") == "False" ? ", senza speculatore" : "") + OnlyText(active);
+                  (activeModel == "meshpad" && Json.Str(active, "speculator") == "False" ? ", senza speculatore" : "") + OnlyText(active);
         }
         Set("Sul visore", onHeadset, onHeadset.StartsWith("copiato, diverso") ? Theme.AmberInk : (Color?)null);
         Set("App", appText, active != null ? Theme.Go : (Color?)null);
         btnExport.Enabled = commandsFree;
         btnPush.Enabled = device && commandsFree && !session;
-        btnClear.Enabled = device && commandsFree && !session && !string.IsNullOrEmpty(h.OnDevicePackageId);
+        btnClear.Enabled = device && commandsFree && !session && h.OnDevicePackages.Count > 0;
         btnSessionStart.Enabled = !session && device && !Copying;
         btnSessionEnd.Enabled = btnSessionDiscard.Enabled = session && App.ServerPage.DeviceSession && !App.ServerPage.SessionEnding;
         btnSessionResults.Visible = !session && App.ServerPage.LastSessionDir != null && Directory.Exists(App.ServerPage.LastSessionDir) &&
@@ -338,7 +361,7 @@ sealed class DevicePage : Page
         if (h.State != "device") return (Color.Empty, false, new[] { "cavo non collegato", "" });
         var active = Json.Parse(h.OnDevice ?? "");
         if (active == null)
-            return (Color.Empty, false, new[] { "app sul server Edge", string.IsNullOrEmpty(h.OnDevicePackageId) ? "nessun modello copiato" : "modello copiato" });
+            return (Color.Empty, false, new[] { "app sul server Edge", h.OnDevicePackages.Count == 0 ? "nessun modello copiato" : "modello copiato" });
         var line = $"{Json.Str(active, "model")}, {Json.Str(active, "backend")?.ToUpperInvariant()} {Json.Str(active, "precision")}";
         return (Theme.LampGo, false, new[] { line, App.IsRunning(ConsoleKind.Session) && App.ServerPage.DeviceSession ? "sessione di misura" : "l'app genera da sola" });
     }
@@ -358,6 +381,7 @@ sealed class DevicePage : Page
         foreach (var check in objectChecks) check.Checked = chosen.Contains(((SceneObject)check.Tag).Id);
         (s.Get("od_objects_mode", "all") == "only" && chosen.Count > 0 ? rbOnly : rbAll).Checked = true;
         if (objectChecks.Count == 0) rbOnly.Enabled = false;
+        ApplyModel();
     }
 
     public void SaveSettings()

@@ -53,7 +53,8 @@ public class SceneObject : MonoBehaviour
     bool _useSketch;              // placeholder shown and representation sent: the sketch (if any) or the points
     ObjectLabel _label;           // null when labels are off
     byte[] _cachedGlb;            // last mesh received, kept only if the scene caches meshes
-    float[] _cachedTriangles;     // or the last one generated on the headset (MeshPad's frame), likewise
+    float[] _cachedTriangles;     // or the last one generated on the headset (MeshPad's frame or the object's), likewise
+    bool _cachedObjectFrame;      // those triangles are in the object's frame (MeshAnything V2), not MeshPad's
     string _cachedModel = "";
 
     public MeshInfo Info { get; private set; }
@@ -63,6 +64,10 @@ public class SceneObject : MonoBehaviour
     public bool UsesSketch => _useSketch && HasSketch;
     public int SketchBytes => _sketchPng?.Length ?? 0;
     public byte[] SketchPng => _sketchPng;
+
+    /// <summary>What the model on the headset may take of this object: its sketch (MeshPad) and its cloud
+    /// (MeshAnything V2), in the frame the server receives them.</summary>
+    public OnDevice.ObjectInput DeviceInput => new OnDevice.ObjectInput(objectId, _sketchPng, _pointsGltf);
 
     /// <summary>The cloud in Unity's frame, local to this object.</summary>
     public Vector3[] LocalPoints { get; private set; }
@@ -154,11 +159,12 @@ public class SceneObject : MonoBehaviour
         _cachedTriangles = null;
     }
 
-    /// <summary>Generates the mesh on the headset itself (OnDevice: MeshPad from the sketch) and shows it.</summary>
+    /// <summary>Generates the mesh on the headset itself (OnDevice: MeshPad from the sketch, MeshAnything V2 from the
+    /// points) and shows it.</summary>
     public async Task<OnDevice.DeviceResult> ReconstructOnDeviceAsync(OnDevice.OnDeviceReconstructor generator, bool keep)
     {
         state = State.Requesting;
-        var result = await generator.ReconstructAsync(objectId, _sketchPng, null);
+        var result = await generator.ReconstructAsync(DeviceInput, null);
         if (this == null)
             return null;
         if (!result.Ok)
@@ -169,7 +175,8 @@ public class SceneObject : MonoBehaviour
                           ? Failure.Refused : Failure.Transient, result.Error);
             NotServedByChoice = result.NotServed;
             if (NotServedByChoice)
-                Debug.Log($"[SceneObject] {objectId}: not generated on the headset (ondevice.json objects), stays a sketch");
+                Debug.Log($"[SceneObject] {objectId}: not generated on the headset (ondevice.json objects), stays " +
+                          (UsesSketch ? "a sketch" : "points"));
             else
                 Debug.LogWarning($"[SceneObject] {objectId}: {result.Error} ({LastFailure}{(WillRetry ? "" : ", not retried")})");
             return result;
@@ -179,18 +186,19 @@ public class SceneObject : MonoBehaviour
         FailedAttempts = 0;
         NotServedByChoice = false;
         var model = generator.Settings.Label + " on the headset";
-        ShowDeviceMesh(result.Triangles, model, result.TotalMs / 1000.0, false);
+        ShowDeviceMesh(result.Triangles, result.ObjectFrame, model, result.TotalMs / 1000.0, false);
         if (keep)
         {
             _cachedTriangles = result.Triangles;
+            _cachedObjectFrame = result.ObjectFrame;
             _cachedModel = model;
         }
         return result;
     }
 
-    void ShowDeviceMesh(float[] triangles, string model, double seconds, bool fromCache)
+    void ShowDeviceMesh(float[] triangles, bool objectFrame, string model, double seconds, bool fromCache)
     {
-        _loader.ShowMesh(OnDevice.OnDeviceReconstructor.BuildMesh(triangles), objectId);
+        _loader.ShowMesh(OnDevice.OnDeviceReconstructor.BuildMesh(triangles, objectFrame), objectId);
         if (!fromCache)
             Info = new MeshInfo
             {
@@ -254,7 +262,7 @@ public class SceneObject : MonoBehaviour
     {
         if (_cachedTriangles != null)
         {
-            ShowDeviceMesh(_cachedTriangles, _cachedModel, Info.Seconds, true);
+            ShowDeviceMesh(_cachedTriangles, _cachedObjectFrame, _cachedModel, Info.Seconds, true);
             return true;
         }
         if (_cachedGlb == null)

@@ -5,12 +5,26 @@
     python models/export_ondevice.py --check              # the package's reference vs MeshPad itself (CPU, minutes)
     python models/export_ondevice.py --fixtures           # data for the app's self-test (Unity: Tools > On-device)
 
-What a package holds and how the app uses it: models/mesh_wrappers/ondevice.py. tools/quest/quest.py ondevice push
-copies it to the headset (EdgeControl: page Sul visore). Only MeshPad has an on-device version so far.
+    python models/export_ondevice.py --model meshanything [--scene demo_room] [--check] [--fixtures]
+                                                          # MeshAnything V2 -> checkpoints/ondevice/meshanything/ (~1 GB)
+    python models/export_ondevice.py --model meshanything --random-weights --check --fixtures
+                                                          # the same steps without the real weights (see below)
 
---check runs MeshPad as the edge server does (upstream code, CPU, fp32) and the package's reference implementation on
-the same sketch, then compares the encoder's output, the decoder's logits at every step and the greedy token sequence.
-RAM: MeshPad on the CPU (~2.6 GB) first, then the reference (~2 GB); the two are never loaded together.
+What a package holds and how the app uses it: models/mesh_wrappers/ondevice.py (MeshPad) and ondevice_meshanything.py
+(MeshAnything V2). tools/quest/quest.py ondevice push copies it to the headset (EdgeControl: page Sul visore).
+
+--check runs the model as the edge server does (upstream code) and the package's reference implementation on the same
+input, then compares the encoder's output, the decoder's logits at every step and the greedy token sequence. MeshPad:
+CPU, fp32 (RAM: MeshPad ~2.6 GB first, then the reference ~2 GB; never loaded together). MeshAnything V2: the box's
+cloud prepared exactly as the server prepares it (Open3D's normals), the model on the GPU in fp16 as the server runs it
+when there is one (--check-device cpu: fp32, ~2.5 GB of RAM), then the reference on the CPU.
+
+--random-weights (MeshAnything V2 only): its weights are not on this PC (external disk). This writes
+checkpoints/random/meshanythingv2_random.safetensors, a checkpoint with exactly the keys and shapes of Hugging Face's
+model.safetensors and random values (2 GB), and exports it to checkpoints/ondevice/meshanything_random/ (marked
+random_weights: quest.py never copies it to the headset). --check then loads it into MeshAnything V2 through the
+wrapper's own loader, and --fixtures gives the app's self-test the same data as the real weights would: every step is
+checked except the meshes themselves, which only the trained weights decide.
 """
 from __future__ import annotations
 
@@ -30,7 +44,9 @@ import numpy as np  # noqa: E402
 from mesh_wrappers import ondevice  # noqa: E402
 
 SCENES = ROOT / "data" / "scenes"
-DEFAULT_SKETCH = ROOT / "unity" / "OnDemandMeshVR" / "Assets" / "StreamingAssets" / "Scenes" / "demo_room" / "box_01_sketch.png"
+APP_SCENE = ROOT / "unity" / "OnDemandMeshVR" / "Assets" / "StreamingAssets" / "Scenes" / "demo_room"
+DEFAULT_SKETCH = APP_SCENE / "box_01_sketch.png"
+DEFAULT_CLOUD = APP_SCENE / "box_01.xyz"
 
 
 def upstream_greedy(sketch: Path, max_new_tokens: int, log=print) -> dict:
@@ -132,18 +148,164 @@ def fixtures(folder: Path, sketch: Path, max_new_tokens: int, log=print) -> Path
     return out
 
 
+# ----------------------------------------------------------------------------- MeshAnything V2
+def check_meshanything(folder: Path, checkpoint, cloud: Path, max_new_tokens: int, device: str = "auto",
+                       log=print) -> bool:
+    """The package's reference against MeshAnything V2 itself, loaded by the wrapper as the edge server loads it (from
+    the real weights, or from --random-weights' checkpoint), on the input the server prepares from the cloud."""
+    import torch
+
+    from mesh_wrappers import flash_shim, point_input
+    from mesh_wrappers import ondevice_meshanything as mav2
+    from mesh_wrappers.meshanything_v2 import MeshAnythingV2Wrapper
+    from mesh_wrappers.pointcloud import estimate_normals, load_pointcloud
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    precision = "fp16-full" if device.startswith("cuda") else "fp32"  # as the edge server's ModelBackend (auto)
+    xyz, _ = load_pointcloud(cloud)
+    prepared = point_input.prepare(xyz, seed=mav2.SEED, normals=estimate_normals(xyz))  # exactly the server's input
+    w = MeshAnythingV2Wrapper(device=device, precision=precision)
+    if checkpoint:
+        w.weights_file = str(checkpoint)
+    w.attn_backend = flash_shim.setup_attention("auto", device)
+    t0 = time.perf_counter()
+    w.load()
+    log(f"MeshAnything V2 loaded on {device} ({precision}, {w.attn_backend}) in {time.perf_counter() - t0:.0f} s"
+        + (" from the RANDOM checkpoint" if checkpoint else ""))
+    dtype = w.weight_dtype() or (torch.float16 if device.startswith("cuda") and precision != "fp32" else torch.float32)
+    up = mav2.upstream_greedy(w.model, prepared.pc, max_new_tokens, device, dtype, w.autocast())
+    log(f"upstream: encoder {up['encoder_s']:.1f} s, {len(up['tokens'])} tokens in {up['decoder_s']:.1f} s, "
+        f"{len(up['triangles'])} triangles")
+    del w
+    gc.collect()
+    if device.startswith("cuda"):
+        torch.cuda.empty_cache()
+    ref = mav2.MeshAnythingReference(folder)
+    t0 = time.perf_counter()
+    cond = ref.encode(point_input.features(prepared.pc))
+    d = (cond - up["cond"]).abs()
+    enc_rel = float(d.max() / up["cond"].abs().max())
+    log(f"encoder: reference {time.perf_counter() - t0:.1f} s, max |diff| {float(d.max()):.2e} (relative "
+        f"{enc_rel:.2e}), mean {float(d.mean()):.2e}")
+    gen = ref.generate(up["cond"], seed=None, max_new_tokens=max_new_tokens, keep_logits=True)
+    log(f"decoder: reference {len(gen.tokens)} tokens in {gen.seconds:.1f} s")
+    first = next((i for i, (a, b) in enumerate(zip(gen.tokens, up["tokens"])) if a != b), None)
+    same = first is None and len(gen.tokens) == len(up["tokens"])
+    n = min(len(gen.logits), len(up["logits"]), first + 1 if first is not None else len(gen.logits))
+    diffs = [float(np.abs(gen.logits[i] - up["logits"][i]).max()) for i in range(n)]
+    log(f"tokens: reference {len(gen.tokens)}, upstream {len(up['tokens'])}, "
+        + ("identical" if same else f"first difference at {first}"))
+    log(f"logits: {n} steps compared, max |diff| {max(diffs):.2e}, median {float(np.median(diffs)):.2e}")
+    fp32 = precision == "fp32"
+    near_tie = False
+    if first is not None and first < len(up["logits"]):
+        top = np.sort(up["logits"][first])[::-1]
+        near_tie = (top[0] - top[1]) < 4 * max(diffs)  # fp16 on the GPU: a choice within the rounding of the logits
+        log(f"at the first difference the upstream's two best logits differ by {top[0] - top[1]:.3f}"
+            + (" (a near-tie within fp16's rounding)" if near_tie else ""))
+    tri, _ = ondevice.detokenize(ondevice.mesh_tokens(gen.tokens, max_new_tokens))
+    tri_ok = same and tri.shape == up["triangles"].shape and np.allclose(tri, up["triangles"])
+    log(f"triangles: reference {len(tri)}, upstream {len(up['triangles'])}{', identical' if tri_ok else ''}")
+    if fp32:
+        ok = enc_rel < 1e-3 and same and max(diffs) < 1e-2 and tri_ok
+    else:  # the upstream in fp16 (as the server on the GPU), the reference in fp32
+        ok = enc_rel < 5e-2 and max(diffs) < 1.0 and ((same and tri_ok) or near_tie)
+    log("CHECK " + ("PASSED" if ok else "FAILED") + ("" if fp32 else " (upstream in fp16 on the GPU, reference in fp32)"))
+    return ok
+
+
+def fixtures_meshanything(folder: Path, cloud: Path, max_new_tokens: int, log=print) -> Path:
+    """selftest/ in the package: an object's cloud and what the reference computes from it as the headset does
+    (normals, rows, normalisation, features, encoder, greedy tokens and logits, triangles in the object's frame)."""
+    from mesh_wrappers import point_input
+    from mesh_wrappers import ondevice_meshanything as mav2
+    from mesh_wrappers.pointcloud import load_pointcloud
+
+    ref = mav2.MeshAnythingReference(folder)
+    xyz, _ = load_pointcloud(cloud)
+    t0 = time.perf_counter()
+    pc = ref.prepare(xyz, seed=mav2.SEED)
+    log(f"input: {len(xyz)} points -> {len(pc.pc)} rows, normals in {time.perf_counter() - t0:.1f} s")
+    feats = point_input.features(pc.pc)
+    t0 = time.perf_counter()
+    cond = ref.encode(feats)
+    log(f"encoder: {time.perf_counter() - t0:.1f} s")
+    greedy = ref.generate(cond, seed=None, max_new_tokens=max_new_tokens, keep_logits=True)
+    log(f"greedy: {len(greedy.tokens)} tokens, {greedy.steps} steps, {greedy.seconds:.1f} s")
+    tri, error = ondevice.detokenize(ondevice.mesh_tokens(greedy.tokens, max_new_tokens))
+    out = folder / "selftest"
+    out.mkdir(exist_ok=True)
+    (out / "cloud.xyz").write_bytes(Path(cloud).read_bytes())
+    arrays = {"xyz": xyz.astype(np.float32), "normals": pc.normals.astype(np.float32),
+              "index": pc.index.astype(np.int32), "pc": pc.pc.astype(np.float32), "features": feats,
+              "cond": cond.numpy().astype(np.float32), "greedy_tokens": np.array(greedy.tokens, np.int32),
+              "greedy_logits": np.stack(greedy.logits).astype(np.float32),
+              "greedy_triangles": tri.reshape(-1, 9).astype(np.float32),
+              "object_triangles": pc.to_object(tri.reshape(-1, 3)).reshape(-1, 9).astype(np.float32)}
+    specs = [ondevice.TensorSpec(k, ondevice._NAMES[np.dtype(a.dtype)], a.shape, lambda a=a: a) for k, a in arrays.items()]
+    ondevice.write_safetensors(out / "expected.safetensors", specs,
+                               {"max_new_tokens": max_new_tokens, "cloud": Path(cloud).name, "seed": mav2.SEED,
+                                "greedy_steps": greedy.steps, "greedy_error": int(error),
+                                "center": ",".join(repr(float(c)) for c in pc.center), "scale": repr(float(pc.scale))})
+    log(f"fixtures written to {out}")
+    return out
+
+
+def main_meshanything(args) -> int:
+    from mesh_wrappers import ondevice_meshanything as mav2
+
+    checkpoint = None
+    if args.random_weights:
+        folder = Path(args.out) if args.out else mav2.RANDOM_PACKAGE
+        checkpoint = mav2.RANDOM_CHECKPOINT
+        if args.force or not checkpoint.exists():
+            mav2.random_checkpoint(checkpoint)
+    else:
+        folder = Path(args.out) if args.out else mav2.PACKAGE
+    if args.force or not (folder / ondevice.MANIFEST).exists():
+        try:
+            mav2.export_meshanything(folder, checkpoint=checkpoint, random_weights=args.random_weights)
+        except FileNotFoundError as e:  # the weights are not on this PC (external disk)
+            print(f"{e}\nPut them back first: python tools/setup_pc.py --checkpoints-from <folder of the checkpoints> "
+                  "--skip-weights (EdgeControl: page Strumenti, 'Pesi da').")
+            return 2
+    else:
+        m = ondevice.read_manifest(folder)
+        print(f"package already in {folder} (id {m['id']}, {m['created']}): --force writes it again")
+    for scene in args.scene:
+        print(f"condition tokens for {scene} (from the input the edge server prepares):")
+        info = mav2.export_cloud_conditions(folder, SCENES / scene)
+        print(f"  {info['name']}: {info['tensors']} objects, {info['bytes'] / 1024:.0f} KB")
+    ok = True
+    if args.check:
+        ok = check_meshanything(folder, checkpoint, Path(args.cloud), args.max_new_tokens, args.check_device)
+    if args.fixtures:
+        fixtures_meshanything(folder, Path(args.cloud), args.max_new_tokens)
+    return 0 if ok else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", default="meshpad", choices=["meshpad"], help="model to package (only MeshPad so far)")
+    ap.add_argument("--model", default="meshpad", choices=["meshpad", "meshanything"], help="model to package")
     ap.add_argument("--out", default=None, help="package folder (default checkpoints/ondevice/<model>)")
     ap.add_argument("--force", action="store_true", help="write the package again even if it exists")
     ap.add_argument("--scene", action="append", default=[],
-                    help="also store the encoder's output for the sketches of data/scenes/<scene> (repeatable)")
-    ap.add_argument("--check", action="store_true", help="compare the package's reference with MeshPad itself")
+                    help="also store the encoder's output for the objects of data/scenes/<scene> (repeatable)")
+    ap.add_argument("--check", action="store_true", help="compare the package's reference with the model itself")
     ap.add_argument("--fixtures", action="store_true", help="write selftest/ for the app's self-test")
-    ap.add_argument("--sketch", default=str(DEFAULT_SKETCH), help="sketch for --check / --fixtures (default: the box)")
+    ap.add_argument("--sketch", default=str(DEFAULT_SKETCH), help="MeshPad: sketch for --check / --fixtures (the box)")
+    ap.add_argument("--cloud", default=str(DEFAULT_CLOUD), help="MeshAnything V2: cloud for --check / --fixtures (the box)")
     ap.add_argument("--max-new-tokens", type=int, default=600, help="limit for --check / --fixtures (default 600)")
+    ap.add_argument("--random-weights", action="store_true",
+                    help="MeshAnything V2 without its weights: a random checkpoint with the same architecture")
+    ap.add_argument("--check-device", default="auto", choices=["auto", "cpu", "cuda"],
+                    help="MeshAnything V2 --check: where the model runs (auto: the GPU in fp16, as the server)")
     args = ap.parse_args(argv)
+    if args.model == "meshanything":
+        return main_meshanything(args)
+    if args.random_weights:
+        ap.error("--random-weights is for --model meshanything")
 
     folder = Path(args.out) if args.out else ondevice.PACKAGES / args.model
     if args.force or not (folder / ondevice.MANIFEST).exists():

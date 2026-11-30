@@ -26,7 +26,8 @@ using Debug = UnityEngine.Debug;
 /// Works in the Editor and on Quest (Android). On the headset a status panel below the line of sight shows the
 /// server state and the frame rate; the server address can be changed without a rebuild (tools/quest/quest.py).
 /// With ondevice.json in persistentDataPath (quest.py ondevice push; EdgeControl: Sul visore) there is no server:
-/// the headset generates the meshes itself with Sentis (Scripts/OnDevice), one at a time, from the sketches.
+/// the headset generates the meshes itself with Sentis (Scripts/OnDevice), one at a time, still only for the objects
+/// in view: MeshPad from the sketches, MeshAnything V2 from the points (the objects then show their points).
 /// Context menu (three dots of the component, during Play): Reconstruct all objects / Remove all meshes /
 /// Retry failed objects / Print memory report.
 /// </summary>
@@ -142,7 +143,10 @@ public class PointCloudScene : MonoBehaviour
              "the edge server. On the headset ondevice.json decides (quest.py ondevice push, EdgeControl: Sul visore).")]
     public bool onDeviceInEditor;
 
-    [Tooltip("Package for On Device In Editor; empty = checkpoints/ondevice/meshpad of the repository")]
+    [Tooltip("On Device In Editor: meshpad (from the sketches) or meshanything (MeshAnything V2, from the points)")]
+    public string onDeviceModelInEditor = "meshpad";
+
+    [Tooltip("Package for On Device In Editor; empty = checkpoints/ondevice/<model> of the repository")]
     public string onDevicePackageInEditor = "";
 
     [Tooltip("On Device In Editor: Sentis backend (gpu, cpu) and decoder weights (fp16, fp32)")]
@@ -176,10 +180,11 @@ public class PointCloudScene : MonoBehaviour
     public IReadOnlyList<SceneObject> Objects => _objects;
     public string EffectiveServerUrl => _client?.BaseUrl ?? serverUrl;
 
-    /// <summary>Objects show and send their sketch rather than their points (Input; Auto follows the server; the
-    /// model on the headset, MeshPad, takes sketches).</summary>
-    bool UseSketches => input == InputMode.Sketch || _onDevice != null ||
-                        (input == InputMode.Auto && _health != null && (_health.input == "sketch" || _health.input == "both"));
+    /// <summary>Objects show and send their sketch rather than their points (Input; Auto follows the server; a model on
+    /// the headset decides by itself: MeshPad takes sketches, MeshAnything V2 points).</summary>
+    bool UseSketches => _onDevice != null ? _onDevice.Settings.InputKind == "sketch"
+        : input == InputMode.Sketch ||
+          (input == InputMode.Auto && _health != null && (_health.input == "sketch" || _health.input == "both"));
 
     /// <summary>Meshes can be asked for: the server answers /health, or the model on the headset is loaded.</summary>
     bool CanServe => _onDevice != null ? _onDevice.State == OnDeviceReconstructor.Status.Ready : _serverOk;
@@ -219,8 +224,9 @@ public class PointCloudScene : MonoBehaviour
         if (Application.isEditor && onDeviceInEditor)
         {
             onDevice ??= new OnDeviceSettings();
+            onDevice.model = onDeviceModelInEditor == "meshanything" ? "meshanything" : "meshpad";
             onDevice.package = onDevicePackageInEditor.Length > 0 ? onDevicePackageInEditor
-                : System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..", "..", "checkpoints", "ondevice", "meshpad"));
+                : System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..", "..", "checkpoints", "ondevice", onDevice.model));
             onDevice.backend = onDeviceBackendInEditor;
             onDevice.precision = onDevicePrecisionInEditor;
         }
@@ -240,7 +246,7 @@ public class PointCloudScene : MonoBehaviour
         Debug.Log($"[PointCloudScene] mode: {mode}, queue order: {queueOrder}, " +
                   (_onDevice != null ? $"meshes generated on the headset: {_onDevice.Settings.Label}" : $"edge server: {_client.BaseUrl}"));
         if (_onDevice != null)  // the encoder (if any) and the decoder: tens of seconds, the scene is already visible
-            _ = _onDevice.LoadAsync(_objects.Where(o => o != null && o.HasSketch).Select(o => (o.objectId, o.SketchPng)).ToList());
+            _ = _onDevice.LoadAsync(_objects.Where(o => o != null).Select(o => o.DeviceInput).ToList());
         if (warmUpMeshLoading)
             await WarmUpMeshLoadingAsync();  // the first request takes seconds anyway: no need to hold it back
         if (this != null && mode == Mode.ReconstructAllOnStart)
@@ -632,7 +638,7 @@ public class PointCloudScene : MonoBehaviour
     /// <summary>Generates the object's mesh on the headset (no server), as Serve does with the edge.</summary>
     async Task ServeOnDevice(SceneObject o, string durationKey, double waitedMs)
     {
-        // an object without a sketch fails at once ("no sketch encoded"): Refused, not asked again
+        // an object without the model's input (MeshPad: no sketch) fails at once ("no sketch encoded"): Refused, not asked again
         var r = await o.ReconstructOnDeviceAsync(_onDevice, cacheMeshes);
         if (this == null || o == null || r == null)
             return;
@@ -880,7 +886,8 @@ public class PointCloudScene : MonoBehaviour
                     return;
                 if (_onDevice != null)
                 {
-                    if (obj.HasSketch && (await obj.ReconstructOnDeviceAsync(_onDevice, cacheMeshes))?.Ok == true)
+                    if ((obj.HasSketch || _onDevice.Settings.InputKind == "points") &&
+                        (await obj.ReconstructOnDeviceAsync(_onDevice, cacheMeshes))?.Ok == true)
                         done++;
                     continue;
                 }

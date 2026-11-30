@@ -9,7 +9,8 @@ Windows: EdgeControl.exe in the repository root runs all of these from one windo
     python tools/quest/quest.py logs           # live Unity logs of the app (Ctrl+C to stop)
     python tools/quest/quest.py pull           # copy the CSV timings from the headset to benchmarks/results/quest/
     python tools/quest/quest.py session usb    # one measured session (usb | wifi): server, fps, results, summary
-    python tools/quest/quest.py ondevice push  # MeshPad on the headset itself (no server): package + settings
+    python tools/quest/quest.py ondevice push  # a model on the headset itself (no server): package + settings
+                                               #   (--model meshpad, the default, or meshanything)
     python tools/quest/quest.py session device # measured session of the model running on the headset (copies it too)
     python tools/quest/quest.py ondevice status  # what is on the headset (ondevice clear: remove the model files)
 
@@ -28,10 +29,11 @@ machine, started there with --host 0.0.0.0): it is not started here, and at the 
 of this session are fetched over HTTP (GET /requests, /meshes). The clocks of headset, this PC and that server are
 all measured, so the summary lines them up even if the three differ or sit in different time zones.
 
-`ondevice push` copies a model packaged by models/export_ondevice.py (checkpoints/ondevice/<model>/, ~1.9 GB for
-MeshPad; only the files that changed) to <app data>/ondevice/<model>/ and writes ondevice.json with how to run it
-(backend, precision, encoder, speculator, limits): at its next start the app generates the meshes by itself with Unity
-Sentis, without any server. `session device` does the same with its own options (what is already there is not copied
+`ondevice push` copies a model packaged by models/export_ondevice.py (checkpoints/ondevice/<model>/: ~1.9 GB for
+MeshPad, ~1 GB for MeshAnything V2; only the files that changed) to <app data>/ondevice/<model>/ and writes
+ondevice.json with how to run it (model, backend, precision, encoder, speculator, limits): at its next start the app
+generates the meshes by itself with Unity Sentis, without any server (MeshPad from the objects' sketches, MeshAnything
+V2 from their points). A package exported with random weights (export_ondevice.py --random-weights) is never copied. `session device` does the same with its own options (what is already there is not copied
 again), restarts the app and measures the run: fps, the app's CSVs (ondevice_timings.csv, ondevice_load.csv) and the
 OBJ meshes it generated, whose accuracy the summary computes here on the PC. Nothing has to be switched back by hand:
 every command that points the app at a server (usb, wifi, session usb|wifi) removes ondevice.json (the model files
@@ -69,7 +71,8 @@ PROJECT_SETTINGS = ROOT / "unity" / "OnDemandMeshVR" / "ProjectSettings" / "Proj
 OVERRIDE_FILE = "edge_server.txt"  # must match EdgeClient.ServerOverrideFile
 ONDEVICE_FILE = "ondevice.json"  # must match OnDevice.OnDeviceSettings.FileName: present = the app generates by itself
 ONDEVICE_DIR = "ondevice"  # packages on the headset: <files>/ondevice/<model>/ (models/export_ondevice.py)
-ONDEVICE_MESHES = "ondevice_meshes"  # meshes the app generated (OBJ, MeshPad's frame), for the accuracy on the PC
+ONDEVICE_MESHES = "ondevice_meshes"  # meshes the app generated (OBJ), for the accuracy on the PC
+ONDEVICE_MODELS = {"meshpad": "MeshPad", "meshanything": "MeshAnything V2"}  # OnDeviceSettings.model
 ONDEVICE_RESULTS = ("ondevice_timings.csv", "ondevice_load.csv")
 ONDEVICE_PACKAGES = ROOT / "checkpoints" / "ondevice"
 RESULT_FILES = ("edge_timings.csv", "ondemand_events.csv")
@@ -403,12 +406,15 @@ def cmd_pull(adb: Adb, args) -> int:
 
 # ----------------------------------------------------------------------------- models on the headset
 def ondevice_settings(args) -> dict:
-    """What the app reads from ondevice.json (OnDevice.OnDeviceSettings): which package, and how to run it."""
+    """What the app reads from ondevice.json (OnDevice.OnDeviceSettings): which package, and how to run it.
+    MeshAnything V2 has no speculator and is greedy (one attempt, as the edge server); its seed picks the server's
+    repeated points."""
+    meshpad = args.model == "meshpad"
     return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend,
-            "precision": args.precision, "encoder": args.encoder, "speculator": not args.no_speculator,
+            "precision": args.precision, "encoder": args.encoder, "speculator": meshpad and not args.no_speculator,
             "sync_readback": args.sync_readback, "max_new_tokens": args.max_new_tokens,
-            "time_budget_s": args.time_budget_s, "attempts": args.attempts, "seed": args.seed, "scene": args.scene,
-            "objects": [o for o in (args.objects or "").split(",") if o]}
+            "time_budget_s": args.time_budget_s, "attempts": args.attempts if meshpad else 1, "seed": args.seed,
+            "scene": args.scene, "objects": [o for o in (args.objects or "").split(",") if o]}
 
 
 def remote_text(adb: Adb, path: str) -> str:
@@ -451,14 +457,19 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
         if export_package(args.model, args.scene if args.encoder == "pc" else None) != 0:
             return None
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("random_weights") or manifest.get("model", args.model) != args.model:
+        print(f"{folder} does not hold {args.model}'s own weights"
+              + (" (random weights, for the checks on this PC only)" if manifest.get("random_weights") else "")
+              + ": not copied to the headset.")
+        return None
     names = [f["name"] for f in manifest["files"].values()]
     settings = ondevice_settings(args)
-    if args.encoder == "pc":  # the encoder's output for the scene's sketches, computed on this PC
+    if args.encoder == "pc":  # the encoder's output for the scene's objects, computed on this PC
         cond = (manifest.get("conditions") or {}).get(args.scene)
         if cond is None:
             if not args.export or export_package(args.model, args.scene) != 0:
                 print(f"No condition tokens for the scene {args.scene}: python models/export_ondevice.py "
-                      f"--scene {args.scene} (or add --export).")
+                      f"--model {args.model} --scene {args.scene} (or add --export).")
                 return None
             manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
             cond = manifest["conditions"][args.scene]
@@ -489,8 +500,9 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
         print("Could not write the settings on the headset: start the app once (it creates its data folder).")
         return None
     print(f"{manifest.get('display', args.model)} on the headset ({pushed} files copied): {args.backend.upper()}, "
-          f"{args.precision}, encoder {args.encoder}, speculator {'off' if args.no_speculator else 'on'}, objects "
-          f"{', '.join(settings['objects']) or 'all'}.")
+          f"{args.precision}, encoder {args.encoder}"
+          + (f", speculator {'on' if settings['speculator'] else 'off'}" if args.model == "meshpad" else ", greedy")
+          + f", objects {', '.join(settings['objects']) or 'all'}.")
     return settings
 
 
@@ -870,21 +882,26 @@ def cmd_session(adb: Adb, args) -> int:
 
 def add_ondevice_options(p) -> None:
     """How the model runs on the headset: the options of `ondevice push`, taken by `session device` too."""
-    p.add_argument("--model", default="meshpad", choices=("meshpad",), help="model (only MeshPad so far)")
+    p.add_argument("--model", default="meshpad", choices=tuple(ONDEVICE_MODELS),
+                   help="meshpad (from the objects' sketches) or meshanything (MeshAnything V2, from their points)")
     p.add_argument("--backend", default="gpu", choices=("gpu", "cpu"), help="Sentis backend on the headset")
     p.add_argument("--precision", default="fp16", choices=("fp16", "fp32"),
                    help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32")
     p.add_argument("--encoder", default="start", choices=("start", "demand", "pc"),
-                   help="sketch encoder: on the headset at start for every object (then freed), on the headset at "
-                        "each request (kept in memory), or computed on this PC (--scene)")
-    p.add_argument("--no-speculator", action="store_true", help="one token per decoder pass (MeshPad without it)")
+                   help="encoder of the sketches (MeshPad) or of the points (MeshAnything V2, with their normals): on "
+                        "the headset at start for every object (then freed), on the headset at each request (kept in "
+                        "memory), or computed on this PC (--scene; MeshAnything V2: from the input the edge server "
+                        "prepares)")
+    p.add_argument("--no-speculator", action="store_true", help="MeshPad: one token per decoder pass")
     p.add_argument("--sync-readback", action="store_true",
                    help="wait for the GPU on the main thread: faster generation, frames held up to ~50 ms")
     p.add_argument("--max-new-tokens", type=int, default=4000, help="token limit of a mesh (default 4000)")
     p.add_argument("--time-budget-s", type=float, default=300, help="give up on a mesh after this (default 300)")
-    p.add_argument("--attempts", type=int, default=3, help="sequences that do not decode are sampled again")
-    p.add_argument("--seed", type=int, default=0, help="first seed of the sampling")
-    p.add_argument("--scene", default="demo_room", help="scene of the sketches for --encoder pc")
+    p.add_argument("--attempts", type=int, default=3,
+                   help="MeshPad: sequences that do not decode are sampled again (MeshAnything V2 is greedy: one)")
+    p.add_argument("--seed", type=int, default=0,
+                   help="first seed of MeshPad's sampling; MeshAnything V2: the seed of the server's repeated points")
+    p.add_argument("--scene", default="demo_room", help="scene of the objects for --encoder pc")
     p.add_argument("--objects", default="", help="only these object ids (comma-separated), e.g. box_01; default all")
     p.add_argument("--export", action="store_true", help="package the model on this PC first, if needed")
 

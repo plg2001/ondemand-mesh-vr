@@ -408,7 +408,7 @@ ENCODER_MODES = {"start": "sul visore, all'avvio (poi liberato)", "demand": "sul
 
 
 def obj_triangles(path: Path):
-    """The triangle soup of an OBJ written by the app (3 'v' lines per triangle, MeshPad's frame)."""
+    """The triangle soup of an OBJ written by the app (3 'v' lines per triangle)."""
     import numpy as np
 
     rows = [line.split()[1:4] for line in Path(path).read_text(encoding="utf-8").splitlines() if line.startswith("v ")]
@@ -416,9 +416,17 @@ def obj_triangles(path: Path):
     return v[: len(v) // 3 * 3].reshape(-1, 3, 3)
 
 
+def obj_in_object_frame(path: Path) -> bool:
+    """The app's OBJ is already in the object's frame (MeshAnything V2: its first line ends with 'frame object'), not
+    in MeshPad's (files written before 29 November have no frame: MeshPad's)."""
+    with Path(path).open(encoding="utf-8") as f:
+        return f.readline().rstrip().endswith("frame object")
+
+
 def ondevice_quality(folder: Path, scene: str) -> dict:
-    """Accuracy of every mesh the app generated, computed here as the edge server does (triangles_to_mesh, canonical
-    frame, quality_metrics against data/scenes/<scene>/<id>_ref.npy): {mesh file name: metrics or None}."""
+    """Accuracy of every mesh the app generated, computed here as the edge server does (triangles_to_mesh; MeshPad's
+    meshes in the canonical frame, MeshAnything V2's as they are, already mapped to the cloud's frame; quality_metrics
+    against data/scenes/<scene>/<id>_ref.npy): {mesh file name: metrics or None}."""
     meshes = sorted((Path(folder) / "meshes").glob("*.obj"))
     if not meshes:
         return {}
@@ -435,7 +443,9 @@ def ondevice_quality(folder: Path, scene: str) -> dict:
         ref = root / "data" / "scenes" / scene / f"{oid}_ref.npy"
         q = None
         if ref.exists():
-            mesh = canonical(triangles_to_mesh(obj_triangles(path)))
+            mesh = triangles_to_mesh(obj_triangles(path))
+            if not obj_in_object_frame(path):
+                mesh = canonical(mesh)
             q = quality_metrics(mesh, np.load(ref)[:, :3]) if len(mesh.faces) else None  # as edge.server.load_references
         out[path.name] = q
     return out
@@ -448,11 +458,14 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
     cfg = session.get("ondevice") or {}
     first = rows[0] if rows else {}
     lines = ["## Generazione sul visore (nessun server)", ""]
-    model = cfg.get("model") or first.get("model", "?")
+    model = cfg.get("model") or first.get("model") or (load[0].get("model") if load else None) or "?"
+    points = model == "meshanything"  # MeshAnything V2: from the points, greedy, no speculator
     backend = (cfg.get("backend") or first.get("backend", "?")).upper()
     lines.append(f"- {model}, Sentis {backend}, pesi del decoder in {cfg.get('precision') or first.get('precision', '?')}, "
-                 f"encoder {ENCODER_MODES.get(cfg.get('encoder') or first.get('encoder'), '?')}, speculatore "
-                 f"{'sì' if str(cfg.get('speculator', first.get('speculator', '1'))).lower() in ('true', '1') else 'no'}"
+                 f"encoder {ENCODER_MODES.get(cfg.get('encoder') or first.get('encoder'), '?')}, "
+                 + ("ingresso: le nuvole degli oggetti (normali e 8192 punti come il server), decodifica greedy"
+                    if points else "speculatore "
+                    f"{'sì' if str(cfg.get('speculator', first.get('speculator', '1'))).lower() in ('true', '1') else 'no'}")
                  + (f", limite {cfg['max_new_tokens']} token, rinuncia dopo {cfg['time_budget_s']:.0f} s"
                     if cfg.get("max_new_tokens") and cfg.get("time_budget_s") else "")
                  + (", lettura dalla GPU sincrona" if cfg.get("sync_readback") else "")
@@ -462,21 +475,28 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
         parts.setdefault(r.get("part", "?"), []).append(r)
     if parts:
         desc = []
-        for part, label in (("encoder", "encoder"), ("decoder", "decoder e speculatore"), ("conditions", "token degli schizzi")):
+        for part, label in (("encoder", "encoder"), ("decoder", "decoder" if points else "decoder e speculatore"),
+                            ("conditions", "token delle nuvole" if points else "token degli schizzi")):
             for r in parts.get(part, []):
                 desc.append(f"{label} {_f(r, 'seconds') or 0:.1f} s ({_f(r, 'mb') or 0:.0f} MB)")
         enc = [_f(r, "seconds") for r in parts.get("encode", [])]
         if enc:
-            desc.append(f"codifica degli schizzi {_range(enc, '{:.1f}')} s ciascuno ({len(enc)})")
+            desc.append(f"{'normali, punti e codifica delle nuvole' if points else 'codifica degli schizzi'} "
+                        f"{_range(enc, '{:.1f}')} s ciascuno ({len(enc)})")
+        normals = [float(m.group(1)) for r in parts.get("encode", [])
+                   for m in [re.search(r"normals (\d+) ms", r.get("detail") or "")] if m]
+        if normals:
+            desc.append(f"di cui normali {_range(normals)} ms")
         ready = parts.get("ready", [])
         if ready:
             desc.append(f"pronto {_f(ready[-1], 'seconds') or 0:.1f} s dopo l'avvio")
         lines.append("- Caricamento: " + "; ".join(desc))
     quality = ondevice_quality(folder, cfg.get("scene") or "demo_room")
     if rows:
-        lines += ["", "Un tentativo per riga (una sequenza che non si decodifica viene ricampionata con il seme "
-                  "successivo, come sul server). F-score calcolato su questo PC dalla mesh scaricata dal visore, come "
-                  "fa il server.", "",
+        lines += ["", ("Un tentativo per riga (greedy: uno per oggetto, come sul server)." if points else
+                       "Un tentativo per riga (una sequenza che non si decodifica viene ricampionata con il seme "
+                       "successivo, come sul server).") + " F-score calcolato su questo PC dalla mesh scaricata dal "
+                  "visore, come fa il server.", "",
                   "| Oggetto | Tentativo | Token | Passi | Prefill [ms] | Decodifica [s] | Token/s | Passo [ms] "
                   "(mediana) | Triangoli | Esito | F-score | Totale [s] |",
                   "|---|---|---|---|---|---|---|---|---|---|---|---|"]

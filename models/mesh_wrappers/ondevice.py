@@ -127,8 +127,41 @@ class SafetensorsFile:
     def meta_float(self, key: str) -> float:
         return float(self.metadata[key])
 
-    def meta_ints(self, key: str) -> list[int]:
+    def meta_ints(self, key: str, default: Optional[list] = None) -> list[int]:
+        if key not in self.metadata and default is not None:
+            return list(default)
         return [int(x) for x in self.metadata[key].split(",") if x]
+
+    def meta_int_or(self, key: str, default: int) -> int:
+        """A metadata integer that packages written before it existed do not have (MeshPad's of 24 Nov)."""
+        return int(self.metadata[key]) if key in self.metadata else default
+
+    def torch_view(self, name: str):
+        """The tensor as a torch tensor over the memory map (no copy, read-only): pages are read when it is used."""
+        import warnings
+
+        import torch
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)  # "the given NumPy array is not writable": it is not written
+            return torch.from_numpy(self.numpy(name))
+
+
+class MappedStateDict:
+    """A safetensors checkpoint (e.g. Hugging Face's model.safetensors) as a read-only state dict over a memory map:
+    exporting reads one tensor at a time instead of loading the whole checkpoint into RAM."""
+
+    def __init__(self, path: Path):
+        self.file = SafetensorsFile(path)
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.file
+
+    def __getitem__(self, key: str):
+        return self.file.torch_view(key)
+
+    def keys(self):
+        return self.file.names()
 
 
 def file_sha256(path: Path, block: int = 1 << 22) -> str:
@@ -277,14 +310,20 @@ def export_meshpad(out: Path = PACKAGES / "meshpad", log=print) -> dict:
     return manifest
 
 
-def decoder_parts(sd, prefix: str, cfg, cond_length: int) -> tuple[list[TensorSpec], dict]:
-    """The ShapeOPT decoder's tensors (``prefix`` = "transformer." in MeshPad's state dict) and its metadata."""
+def decoder_parts(sd, prefix: str, cfg, cond_length: int, cond_ids: Sequence[int] = COND_IDS, pos_offset: int = 0,
+                  spec_hidden: Sequence[int] = (6, 12, 18, 24)) -> tuple[list[TensorSpec], dict]:
+    """The ShapeOPT decoder's tensors (``prefix`` = "transformer." in MeshPad's and MeshAnything V2's state dicts)
+    and its metadata. MeshPad: two condition ids before the condition embeddings (their own position table), positions
+    = index in the sequence, speculator state from 4 layers. MeshAnything V2 (cond_ids=(), pos_offset=2,
+    spec_hidden=()): only the embeddings, OPT's own position offset of 2, no speculator."""
     d = prefix + "model.decoder."
-    specs = [_table("embed_tokens", sd[d + "embed_tokens.weight"]),
+    tokens = sd[d + "embed_tokens.weight"] if d + "embed_tokens.weight" in sd else sd[prefix + "lm_head.weight"]
+    specs = [_table("embed_tokens", tokens),  # tied to lm_head in OPT: Hugging Face's file stores only lm_head
              _table("embed_faces", sd[d + "token_embed_positions.weight"]),
-             _table("embed_positions", sd[d + "embed_positions.weight"]),
-             _table("embed_cond_positions", sd[d + "embed_conditional_sequence_positions.weight"]),
-             _table("cond_embed", sd[d + "cond_embed.weight"])]
+             _table("embed_positions", sd[d + "embed_positions.weight"])]
+    if cond_ids:
+        specs.append(_table("embed_cond_positions", sd[d + "embed_conditional_sequence_positions.weight"]))
+    specs.append(_table("cond_embed", sd[d + "cond_embed.weight"]))
     n_layers = int(cfg.num_hidden_layers)
     for i in range(n_layers):
         p = f"{d}layers.{i}."
@@ -304,8 +343,10 @@ def decoder_parts(sd, prefix: str, cfg, cond_length: int) -> tuple[list[TensorSp
     meta = {"layers": n_layers, "heads": int(cfg.num_attention_heads), "hidden": int(cfg.hidden_size),
             "ffn": int(cfg.ffn_dim), "ln_eps": repr(float(eps)), "post_ln": 1, "vocab": VOCAB, "n_discrete": N_DISCRETE,
             "bos": BOS, "eos": EOS, "pad": PAD, "sep": SEP, "cond_length": int(cond_length),
-            "cond_ids": ",".join(map(str, COND_IDS)), "spec_hidden": "6,12,18,24",
+            "cond_ids": ",".join(map(str, cond_ids)), "spec_hidden": ",".join(map(str, spec_hidden)),
             "max_positions": int(sd[d + "embed_positions.weight"].shape[0])}
+    if pos_offset:  # absent = 0: MeshPad's packages written before MeshAnything V2 keep working
+        meta["pos_offset"] = int(pos_offset)
     return specs, meta
 
 
@@ -509,21 +550,25 @@ class Generation:
     n_mesh_tokens: int = 0
 
 
-class MeshPadReference:
-    """The on-device algorithm in PyTorch (fp32 compute, the package's weights)."""
+class DecoderReference:
+    """The on-device algorithm in PyTorch (fp32 compute, the package's weights): the decoder side, the same for MeshPad
+    and MeshAnything V2 (the same ShapeOPT, OPT-350M post-LN), driven by the decoder file's metadata (condition ids,
+    position offset, speculator state)."""
 
-    def __init__(self, folder: Path = PACKAGES / "meshpad", parts: Sequence[str] = ("encoder", "decoder", "speculator")):
+    def __init__(self, folder: Path, parts: Sequence[str]):
         import torch
 
         self.torch = torch
         self.folder = Path(folder)
         self.manifest = read_manifest(self.folder)
-        self.files = {p: SafetensorsFile(self.folder / self.manifest["files"][p]["name"]) for p in parts}
+        self.files = {p: SafetensorsFile(self.folder / self.manifest["files"][p]["name"])
+                      for p in parts if p in self.manifest["files"]}
         self._cache: dict = {}
 
     def w(self, part: str, name: str):
         """A weight in fp32 (the package's fp16 values, exactly). The decoder's and the speculator's are kept converted
-        (they are used at every step); the encoder's are converted at each use (once per image, 2.5 GB in fp32)."""
+        (they are used at every step); the encoder's are converted at each use (once per input; 2.5 GB in fp32 for
+        MeshPad's RADIO)."""
         if part == "encoder":
             return self.files[part].tensor(name).float()
         key = (part, name)
@@ -531,36 +576,30 @@ class MeshPadReference:
             self._cache[key] = self.files[part].tensor(name).float()
         return self._cache[key]
 
-    # ------------------------------------------------------------------ encoder
-    def encode(self, image) -> "torch.Tensor":
-        """image (3, 224, 224) in [0, 1], white = 1 -> (199, 1024) condition embeddings (MeshPad's process_image)."""
-        torch, F = self.torch, self.torch.nn.functional
-        e, m = (lambda n: self.w("encoder", n)), self.files["encoder"]
-        dim, heads, depth = m.meta_int("dim"), m.meta_int("heads"), m.meta_int("depth")
-        eps, grid, patch = m.meta_float("ln_eps"), m.meta_int("grid"), m.meta_int("patch")
-        with torch.no_grad():
-            x = (image.float() - e("mean")[:, None, None]) / e("std")[:, None, None]
-            x = x.reshape(3, grid, patch, grid, patch).permute(1, 3, 0, 2, 4).reshape(grid * grid, 3 * patch * patch)
-            h = torch.cat([e("prefix"), x @ e("patch.weight") + e("pos")])
-            n, hd = h.shape[0], dim // heads
-            for i in range(depth):
-                b = f"blocks.{i}."
-                a = F.layer_norm(h, (dim,), e(b + "norm1.weight"), e(b + "norm1.bias"), eps)
-                qkv = (a @ e(b + "qkv.weight") + e(b + "qkv.bias")).reshape(n, 3, heads, hd).permute(1, 2, 0, 3)
-                att = torch.softmax(qkv[0] @ qkv[1].transpose(-1, -2) * hd ** -0.5, dim=-1) @ qkv[2]
-                h = h + att.transpose(0, 1).reshape(n, dim) @ e(b + "proj.weight") + e(b + "proj.bias")
-                a = F.layer_norm(h, (dim,), e(b + "norm2.weight"), e(b + "norm2.bias"), eps)
-                h = h + F.gelu(a @ e(b + "fc1.weight") + e(b + "fc1.bias")) @ e(b + "fc2.weight") + e(b + "fc2.bias")
-            summary = h[m.meta_ints("summary_idxs")]
-            feats = h[m.meta_int("num_skip"):]
-            return torch.cat([summary @ e("cond_head_proj.weight") + e("cond_head_proj.bias"),
-                              feats @ e("cond_proj.weight") + e("cond_proj.bias")])
+    @property
+    def cond_ids(self) -> list[int]:
+        """Ids before the condition embeddings: MeshPad's [bos, eos] (an addition to an empty mesh); none for
+        MeshAnything V2."""
+        return self.files["decoder"].meta_ints("cond_ids")
 
-    # ------------------------------------------------------------------ decoder
+    @property
+    def pos_offset(self) -> int:
+        """embed_positions row = index in the sequence + this: 0 for MeshPad (its two condition ids take OPT's offset
+        of 2), 2 for MeshAnything V2 (OPTLearnedPositionalEmbedding's offset)."""
+        return self.files["decoder"].meta_int_or("pos_offset", 0)
+
+    @property
+    def prefix_length(self) -> int:
+        return self.files["decoder"].meta_int("cond_length") + len(self.cond_ids)
+
+    @property
+    def has_speculator(self) -> bool:
+        return "speculator" in self.files and bool(self.files["decoder"].meta_ints("spec_hidden"))
+
     def _layers(self, h, kv: Optional[list], causal_new: bool = True):
         """The 24 post-LN OPT layers on the new tokens h (T, 1024), attending to the cache kv[i] = (K, V) with K, V
         (heads, P, 64) and to the new tokens themselves (causal). Returns h, the new (k, v) per layer and the hidden
-        states the speculator reads (outputs of the layers before 6, 12, 18 and after the last)."""
+        states the speculator reads (outputs of the layers before 6, 12, 18 and after the last; None without one)."""
         torch, F = self.torch, self.torch.nn.functional
         d, m = (lambda n: self.w("decoder", n)), self.files["decoder"]
         hidden, heads, eps = m.meta_int("hidden"), m.meta_int("heads"), m.meta_float("ln_eps")
@@ -589,26 +628,32 @@ class MeshPadReference:
             new_kv.append((k, v))
             if i in spec_at:
                 spec.append(h[-1])
-        return h, new_kv, torch.cat(spec)
+        return h, new_kv, (torch.cat(spec) if spec else None)
 
     def prefill(self, cond):
-        """The 2 condition ids + 199 condition embeddings -> (logits of the first token, speculator state, cache)."""
+        """The condition ids (MeshPad: [bos, eos]; MeshAnything V2: none) and the condition embeddings -> (logits of
+        the first token, speculator state, cache)."""
         torch = self.torch
         d = lambda n: self.w("decoder", n)  # noqa: E731
-        ids = torch.tensor(self.files["decoder"].meta_ints("cond_ids"))
+        ids = torch.tensor(self.cond_ids, dtype=torch.long)
+        first = len(self.cond_ids) + self.pos_offset  # embed_positions row of the first condition embedding
         with torch.no_grad():
-            head = d("embed_tokens")[ids] + d("embed_faces")[ids]          # face ids of [bos, eos] are 0, 1
-            x = torch.cat([head, cond.float()]) + d("cond_embed")[0]
-            pos = torch.cat([d("embed_cond_positions")[ids + 2], d("embed_positions")[2: 2 + cond.shape[0]]])
-            h, kv, state = self._layers(x + pos, None)
+            x = cond.float()
+            pos = d("embed_positions")[first: first + cond.shape[0]]
+            if len(ids):
+                head = d("embed_tokens")[ids] + d("embed_faces")[ids]      # face ids of [bos, eos] are 0, 1
+                x = torch.cat([head, x])
+                pos = torch.cat([d("embed_cond_positions")[ids + 2], pos])
+            h, kv, state = self._layers(x + d("cond_embed")[0] + pos, None)
             return h[-1] @ d("lm_head.weight"), state, kv
 
     def step(self, tokens: Sequence[int], first_index: int, faces: Sequence[int], kv: list):
-        """New tokens at absolute positions first_index.. (prefix = 0..200): logits of the next one, state, cache."""
+        """New tokens at absolute positions first_index.. (the prefix is 0..prefix_length-1): logits of the next one,
+        state, cache."""
         torch = self.torch
         d = lambda n: self.w("decoder", n)  # noqa: E731
         ids, f = torch.tensor(list(tokens)), torch.tensor(list(faces))
-        idx = torch.arange(first_index, first_index + len(tokens))
+        idx = torch.arange(first_index, first_index + len(tokens)) + self.pos_offset
         with torch.no_grad():
             x = d("embed_tokens")[ids] + d("embed_faces")[f] + d("cond_embed")[1] + d("embed_positions")[idx]
             h, new_kv, state = self._layers(x, kv)
@@ -633,14 +678,16 @@ class MeshPadReference:
 
     def generate(self, cond, seed: Optional[int] = 0, max_new_tokens: Optional[int] = None, speculator: bool = True,
                  time_budget_s: Optional[float] = None, keep_logits: bool = False) -> Generation:
-        """seed None = greedy. MeshPad's sampling loop: choose a token from the last logits; after an x token the
-        speculator adds y and z; stop at eos (as the last token added) or at max_new_tokens."""
+        """seed None = greedy. The sampling loop of MeshPad (and of transformers' generate for MeshAnything V2):
+        choose a token from the last logits; with a speculator, after an x token it adds y and z; stop at eos (as the
+        last token added) or at max_new_tokens."""
         g = self.manifest["generation"]
         limit = int(max_new_tokens or g["max_new_tokens"])
         rng = None if seed is None else SplitMix64(seed)
+        speculator = speculator and self.has_speculator
         t0 = time.perf_counter()
         logits, state, kv = self.prefill(cond)
-        prefix = int(self.files["decoder"].meta_int("cond_length")) + len(COND_IDS)
+        prefix = self.prefix_length
         faces, out = FaceIds(), Generation()
         while True:
             row = logits.numpy()
@@ -667,3 +714,34 @@ class MeshPadReference:
         tri, out.detokenize_error = detokenize(toks)
         out.triangles = tri if len(tri) >= 2 else None
         return out
+
+
+class MeshPadReference(DecoderReference):
+    """MeshPad's on-device algorithm: RADIO on the sketch, then the shared decoder with the speculator."""
+
+    def __init__(self, folder: Path = PACKAGES / "meshpad", parts: Sequence[str] = ("encoder", "decoder", "speculator")):
+        super().__init__(folder, parts)
+
+    def encode(self, image) -> "torch.Tensor":
+        """image (3, 224, 224) in [0, 1], white = 1 -> (199, 1024) condition embeddings (MeshPad's process_image)."""
+        torch, F = self.torch, self.torch.nn.functional
+        e, m = (lambda n: self.w("encoder", n)), self.files["encoder"]
+        dim, heads, depth = m.meta_int("dim"), m.meta_int("heads"), m.meta_int("depth")
+        eps, grid, patch = m.meta_float("ln_eps"), m.meta_int("grid"), m.meta_int("patch")
+        with torch.no_grad():
+            x = (image.float() - e("mean")[:, None, None]) / e("std")[:, None, None]
+            x = x.reshape(3, grid, patch, grid, patch).permute(1, 3, 0, 2, 4).reshape(grid * grid, 3 * patch * patch)
+            h = torch.cat([e("prefix"), x @ e("patch.weight") + e("pos")])
+            n, hd = h.shape[0], dim // heads
+            for i in range(depth):
+                b = f"blocks.{i}."
+                a = F.layer_norm(h, (dim,), e(b + "norm1.weight"), e(b + "norm1.bias"), eps)
+                qkv = (a @ e(b + "qkv.weight") + e(b + "qkv.bias")).reshape(n, 3, heads, hd).permute(1, 2, 0, 3)
+                att = torch.softmax(qkv[0] @ qkv[1].transpose(-1, -2) * hd ** -0.5, dim=-1) @ qkv[2]
+                h = h + att.transpose(0, 1).reshape(n, dim) @ e(b + "proj.weight") + e(b + "proj.bias")
+                a = F.layer_norm(h, (dim,), e(b + "norm2.weight"), e(b + "norm2.bias"), eps)
+                h = h + F.gelu(a @ e(b + "fc1.weight") + e(b + "fc1.bias")) @ e(b + "fc2.weight") + e(b + "fc2.bias")
+            summary = h[m.meta_ints("summary_idxs")]
+            feats = h[m.meta_int("num_skip"):]
+            return torch.cat([summary @ e("cond_head_proj.weight") + e("cond_head_proj.bias"),
+                              feats @ e("cond_proj.weight") + e("cond_proj.bias")])

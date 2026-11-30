@@ -65,7 +65,10 @@ sealed class HeadsetStatus
     public string State = "starting";  // starting | noadb | none | unauthorized | offline | device | error
     public string Serial, Model, Android, Api, WifiIp, Override, Reverse;
     public string OnDevice;           // ondevice.json on the headset (the app generates by itself), "" = none
-    public string OnDevicePackageId;  // id of the model package copied there (manifest.json), "" = none
+    public Dictionary<string, string> OnDevicePackages = new Dictionary<string, string>();  // model -> id of its package there
+
+    /// <summary>The id of the model's package copied to the headset (its manifest.json), "" = none.</summary>
+    public string PackageId(string model) => OnDevicePackages.TryGetValue(model, out var id) ? id : "";
     public int? BatteryLevel;
     public bool Charging;
     public bool? Installed, Running;

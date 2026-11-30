@@ -92,6 +92,9 @@ namespace OnDevice
             Entries.TryGetValue(name, out var e) ? e : throw new KeyNotFoundException($"{System.IO.Path.GetFileName(Path)}: no tensor '{name}'");
 
         public int MetaInt(string key) => int.Parse(Metadata[key], CultureInfo.InvariantCulture);
+
+        /// <summary>A value that packages written before it existed do not have (MeshPad's of 24 November).</summary>
+        public int MetaInt(string key, int fallback) => Metadata.ContainsKey(key) ? MetaInt(key) : fallback;
         public float MetaFloat(string key) => float.Parse(Metadata[key], NumberStyles.Float, CultureInfo.InvariantCulture);
 
         public int[] MetaInts(string key)

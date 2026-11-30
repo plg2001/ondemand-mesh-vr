@@ -53,7 +53,8 @@ models/                     model wrappers (NOT a Python package: see the note b
   setup_models.py           clones the official repos at pinned commits + downloads the weights (lock: upstream.lock.json)
   test_inference.py         inference / profiling CLI (mode real | mock | auto)
   test_meshpad.py           MeshPad on sketches: times, memory, accuracy (section 9)
-  export_ondevice.py        MeshPad package for the headset (Sentis), checked against the original (section 9.2)
+  export_ondevice.py        MeshPad / MeshAnything V2 packages for the headset (Sentis), checked against the
+                            originals (sections 9.2, 9.4)
   specs/*.yaml              architectural hyperparameters (read from the official sources) for mock and estimator
   mesh_wrappers/            one wrapper per model, FlashAttention-2→SDPA shim, point cloud I/O, mesh export
 data/inputs/                generate_pointclouds.py → .ply/.xyz/.npy clouds from 100 to 8192 points + manifest.json
@@ -70,7 +71,7 @@ EdgeControl.exe             Windows control panel (double click): server, headse
 tools/quest/quest.py        command-line tools for the Quest: check, install, measured sessions,
                             server over cable or Wi-Fi, logs (see section 8); EdgeControl uses them
 unity/OnDemandMeshVR/       Unity 6.3 project (VR template): client that asks the server for meshes and shows them,
-                            or generates them by itself on the headset (Assets/Scripts/OnDevice, section 9.2)
+                            or generates them by itself on the headset (Assets/Scripts/OnDevice, sections 9.2, 9.4)
 tests/                      unit tests (pytest)
 third_party/, checkpoints/  upstream code and weights (downloaded, not versioned)
                             checkpoints/huggingface/  = MeshAnything V2, FastMesh, OPT weights (HF cache moved here)
@@ -78,6 +79,7 @@ third_party/, checkpoints/  upstream code and weights (downloaded, not versioned
                             checkpoints/meshpad/      = MeshPad weights (the authors' Google Drive)
                             checkpoints/torch/        = torch.hub cache (RADIO v2.5-H, MeshPad's encoder)
                             checkpoints/ondevice/     = packages for the headset (export_ondevice.py)
+                            checkpoints/random/       = MeshAnything V2 with random weights, for checks (section 9.4)
 ```
 
 > `models/` has no `__init__.py` on purpose: FastMesh has a top-level package called `models`,
@@ -605,8 +607,8 @@ which answers sketches with a cube). The panel in the headset shows `input sketc
 
 The app can generate the meshes **by itself, on the Quest**, with no server: it runs MeshPad with **Sentis**, Unity's
 inference library (`com.unity.ai.inference`, already in the project). It serves to measure how much performance drops
-compared with the Edge. For now there is only MeshPad (the other models have different architectures and have to be
-ported one by one).
+compared with the Edge. MeshPad first; since 29 November also MeshAnything V2, from the points (section 9.4). FastMesh
+and TreeMeshGPT have different architectures and are not ported yet.
 
 **How it works.**
 1. On the PC `models/export_ondevice.py` writes a **package** in `checkpoints/ondevice/meshpad/` (1.84 GB): MeshPad's
@@ -715,6 +717,69 @@ entering the view to the mesh of the two tours **cannot be compared**: with `--b
 within 32 s, with `--batch 1` the last one after 98 s, hence with less queueing. Estimate obtained by redoing the first
 tour one object at a time (same instants of entering the view, in order of arrival, durations of the `--batch 1`
 session): median about 60 s instead of 28.5 s, last mesh about 113 s instead of 64.5 s.
+
+### 9.4 MeshAnything V2 running *on* the headset
+
+Since 29 November the app can also run **MeshAnything V2** by itself on the Quest (EdgeControl, page **Sul visore**,
+«Modello» MeshAnything V2). It reuses MeshPad's machinery (section 9.2): MeshPad's decoder *is* MeshAnything V2's
+OPT-350M, so decoder, key/value cache and token decoding are the same C# code. What changes:
+
+- **The input is the object's point cloud**, not its sketch: with MeshAnything V2 on the headset the objects show their
+  points, and the app still generates only the objects in view, one at a time. Before encoding an object the app
+  prepares what the edge server would prepare from the same cloud (`Assets/Scripts/OnDevice/PointInput.cs`, Python twin
+  `models/mesh_wrappers/point_input.py`):
+  1. **normals**: the server estimates them with Open3D (PCA of the 30 nearest points, then a consistent orientation).
+     The headset computes the same PCA (the same directions on every point) and orients the normals along the same kind
+     of spanning tree. Open3D's orientation also leaves out the neighbour links that are edges of a Delaunay
+     tetrahedralisation, which the headset does not compute: the normals are the server's on convex objects (the box),
+     on the furniture part of the points get the opposite orientation (see the note below). About 0.1 s for 2048 points
+     on this PC's CPU;
+  2. **8192 points**: the server repeats random points of the 2048 with numpy's random generator; the app reproduces
+     that generator exactly, so it repeats the same points;
+  3. the server's **normalisation** and the encoder's Fourier features.
+- **Encoder**: Michelangelo's point encoder (24 blocks of width 768) and MeshAnything V2's two projections, 0.34 GB in
+  fp16 (`MeshAnythingNetworks.cs`).
+- **Decoder**: MeshPad's, without speculator (one token per step), greedy as MeshAnything V2's `main.py` and the server
+  (one attempt). 0.6 GB in fp16, 1.2 GB in fp32.
+- **The mesh** goes back to the object's frame as the server maps it; the OBJ in `ondevice_meshes/` is in that frame and
+  the session summary computes its accuracy like the server's for point clouds.
+
+The page's options are MeshPad's (table in 9.2) with two differences: «Nuvole» instead of «Schizzi» (on the headset at
+start: normals and encoder for every object, then the encoder is freed; at each request; computed on the PC: the
+encoder's output computed here from exactly the server's input, Open3D's normals included, so the headset needs no
+encoder and no normals of its own), and no speculator. MeshAnything V2 needs more tokens than MeshPad for the same
+object (no speculator, about 1440 tokens for the box): give a mesh more time («Limiti»).
+
+```powershell
+python models\export_ondevice.py --model meshanything                     # package, ~1 GB (weights in checkpoints)
+python models\export_ondevice.py --model meshanything --scene demo_room   # + the scene's tokens, for "computed on the PC"
+python models\export_ondevice.py --model meshanything --check             # reference vs the original (GPU fp16, as the server)
+python tools\quest\quest.py session device --model meshanything --backend cpu --precision fp32 --objects box_01 --time-budget-s 900
+```
+
+**Without the real weights** (they were on the external disk): `export_ondevice.py --model meshanything
+--random-weights --check --fixtures` writes a checkpoint with exactly the keys and shapes of Hugging Face's file and
+random values (`checkpoints/random/`), exports it (`checkpoints/ondevice/meshanything_random/`, never copied to the
+headset) and checks it like the real one: the original model loaded through the wrapper's own loader, the Python
+reference, and the C# self-test (`-ondevicePackage checkpoints\ondevice\meshanything_random`; menu Tools > On-device).
+Everything is checked except the meshes, which only the trained weights decide.
+
+**With the real weights** (29 November, copied from the external disk): `--check` on the scene's box, with exactly the
+server's input: the original model on the GT 1030 in fp16 (as the server) 1441 tokens in 64.5 s, 340 triangles; the
+package's reference in fp32 the same 1441 tokens and 340 triangles. On 30 November, in Unity batch mode as in 9.2, the
+C# self-test (`-ondevicePackage checkpoints\ondevice\meshanything`) gave the same 1441 tokens and 340 triangles, and the
+app's whole path (`-executeMethod OnDeviceSelfTest.ReconstructFromCommandLine -ondeviceModel meshanything
+-ondeviceObjects box_01 -ondeviceBudget 900`) generated the box in 294.5 s on the GT 1030 (Sentis GPU fp16, 203 ms per
+step) with F-score 0.70, precision 0.60, recall 0.85, Chamfer-L2 0.00101: the server's mesh and accuracy.
+
+**On the Quest 2** (30 November, `benchmarks/results/quest/20261130_113012_device`, CPU, fp32 weights, box only): ready
+14.4 s after start, the box in **261.6 s** (180 ms per step, 5.6 tokens/s), the same 340-triangle mesh as the server
+(F-score 0.70), about 4 times slower than the Edge on the GT 1030 (66 s); the app drops to 6 fps while generating.
+
+**The normals, a limit of the input on the Edge too**: compared with the true normals of the scene's meshes, the
+normals estimated from 2048 points point the right way on 100% of the box's points but only on about 45-86% of the
+furniture's (thin boards: the 30 nearest points include both faces), whether estimated by Open3D on the server or on
+the headset. MeshAnything V2 was trained with true normals.
 
 ## Notes and known limits
 
