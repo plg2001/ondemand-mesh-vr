@@ -87,9 +87,12 @@ def _count(sd, pattern: str) -> int:
     return n
 
 
-def encoder_parts(sd, heads: int, ln_eps: float, num_freqs: int) -> tuple[list[od.TensorSpec], dict]:
+def encoder_parts(sd, heads: int, ln_eps: float, num_freqs: int, enc: str = ENC,
+                  proj: str = "") -> tuple[list[od.TensorSpec], dict]:
     """The point encoder's tensors under short names (matrices (in, out) with the checkpoint's values in fp16) and
-    their metadata. ShapeVAE-256 has no q/k/v biases (qkv_bias false); they are exported if a checkpoint has them."""
+    their metadata. ShapeVAE-256 has no q/k/v biases (qkv_bias false); they are exported if a checkpoint has them.
+    enc / proj: where the encoder and its two output projections are in the state dict (FastMesh has two encoders)."""
+    ENC = enc  # noqa: N806
     query = sd[ENC + "encoder.query"]
     width = int(query.shape[1])
     enc_layers = _count(sd, ENC + "encoder.self_attn.resblocks.{}.ln_1.weight")
@@ -120,11 +123,11 @@ def encoder_parts(sd, heads: int, ln_eps: float, num_freqs: int) -> tuple[list[o
     specs += lin("post_kl", ENC + "post_kl")
     for i in range(dec_layers):
         specs += block(f"dec.{i}", f"{ENC}transformer.resblocks.{i}.")
-    specs += lin("cond_head_proj", "cond_head_proj") + lin("cond_proj", "cond_proj")
+    specs += lin("cond_head_proj", proj + "cond_head_proj") + lin("cond_proj", proj + "cond_proj")
     meta = {"kind": "michelangelo", "width": width, "heads": int(heads), "queries": int(query.shape[0]),
             "enc_layers": enc_layers, "dec_layers": dec_layers, "embed_dim": embed_dim, "num_freqs": int(num_freqs),
             "features": point_input.FEATURES, "ln_eps": repr(float(ln_eps)),
-            "out_dim": int(sd["cond_proj.weight"].shape[0]),
+            "out_dim": int(sd[proj + "cond_proj.weight"].shape[0]),
             "qkv_bias": int(c + "attn.c_q.bias" in sd)}
     if meta["features"] != int(sd[ENC + "encoder.input_proj.weight"].shape[1]):
         raise ValueError("the encoder's input is not 3 coordinates + their Fourier features + 3 normals")
@@ -250,11 +253,10 @@ class MeshAnythingReference(od.DecoderReference):
         return point_input.prepare(xyz, seed, normals, self.points.get("model_points", point_input.MODEL_POINTS),
                                    self.points.get("k_normals", point_input.K_NORMALS))
 
-    def encode(self, feats) -> "torch.Tensor":
-        """(M, 54) features -> (257, 1024) condition embeddings: MeshAnythingV2.process_point_feature of
-        point_encoder.encode_latents (the posterior's mode for to_shape_latents)."""
+    def _ops(self, part: str):
+        """The Michelangelo building blocks over one encoder file of the package (FastMesh has two)."""
         torch, F = self.torch, self.torch.nn.functional
-        e, m = (lambda n: self.w("encoder", n)), self.files["encoder"]
+        e, m = (lambda n: self.w(part, n)), self.files[part]
         width, heads, eps = m.meta_int("width"), m.meta_int("heads"), m.meta_float("ln_eps")
         hd = width // heads
 
@@ -276,6 +278,12 @@ class MeshAnythingReference(od.DecoderReference):
             x = x + lin(attend(qkv[0], qkv[1], qkv[2]).transpose(0, 1).reshape(n, width), p + ".proj")
             return x + mlp(ln(x, p + ".ln_2"), p)
 
+        return e, m, ln, lin, attend, mlp, block, width, heads, hd
+
+    def encode_latents(self, feats, part: str = "encoder") -> "torch.Tensor":
+        """(M, 54) features -> (257, width): encode_latents (the shape embedding, then the 256 latents)."""
+        torch = self.torch
+        e, m, ln, lin, attend, mlp, block, width, heads, hd = self._ops(part)
         with torch.no_grad():
             data = lin(torch.as_tensor(np.asarray(feats, dtype=np.float32)), "input_proj")
             x = e("query")
@@ -286,12 +294,36 @@ class MeshAnythingReference(od.DecoderReference):
             x = x + mlp(ln(x, "ca.ln_3"), "ca")
             for i in range(m.meta_int("enc_layers")):
                 x = block(x, f"enc.{i}")
-            x = ln(x, "ln_post")
-            head, lat = x[:1], x[1:]
+            return ln(x, "ln_post")
+
+    def shape_latents(self, lat, part: str = "encoder") -> "torch.Tensor":
+        """(256, width) latents -> to_shape_latents (the posterior's mode, post_kl, the 16 blocks)."""
+        torch = self.torch
+        e, m, ln, lin, attend, mlp, block, *_ = self._ops(part)
+        with torch.no_grad():
             y = lin(lin(lat, "pre_kl"), "post_kl")
             for i in range(m.meta_int("dec_layers")):
                 y = block(y, f"dec.{i}")
-            return torch.cat([lin(head, "cond_head_proj"), lin(torch.cat([lat, y], dim=1), "cond_proj")])
+            return y
+
+    def project(self, lat, shape, part: str = "encoder", prefix: str = "") -> "torch.Tensor":
+        """process_point_feature: [cond_head_proj(shape embedding); cond_proj(latents, shape latents)]."""
+        torch = self.torch
+        e = lambda n: self.w(part, n)  # noqa: E731
+        m = self.files[part]
+
+        def lin(x, p):
+            return x @ e(p + ".weight") + (e(p + ".bias") if p + ".bias" in m else 0.0)
+
+        with torch.no_grad():
+            return torch.cat([lin(lat[:1], prefix + "cond_head_proj"),
+                              lin(torch.cat([lat[1:], shape], dim=1), prefix + "cond_proj")])
+
+    def encode(self, feats, part: str = "encoder") -> "torch.Tensor":
+        """(M, 54) features -> (257, 1024) condition embeddings: MeshAnythingV2.process_point_feature of
+        point_encoder.encode_latents (the posterior's mode for to_shape_latents)."""
+        lat = self.encode_latents(feats, part)
+        return self.project(lat, self.shape_latents(lat[1:], part), part)
 
     def encode_cloud(self, xyz: np.ndarray, seed: int = SEED, normals: Optional[np.ndarray] = None):
         """Stored cloud -> (condition embeddings, the prepared input)."""

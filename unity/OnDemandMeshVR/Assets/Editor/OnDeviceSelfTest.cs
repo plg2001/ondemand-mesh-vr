@@ -18,7 +18,11 @@ using UnityEngine;
 ///    server's 8192 rows, the normalised input and its features (PointInput), the encoder's output, the greedy tokens
 ///    with the decoder's logits at every step, the triangles in the model's and in the object's frame. Its package with
 ///    random weights (export_ondevice.py --model meshanything --random-weights --fixtures) checks all of it without the
-///    real weights.
+///    real weights;
+///  - FastMesh (kind "fastmesh"): the same input with its normalisation, both encoders' three outputs, the greedy
+///    vertex tokens with the logits at every step (block embedding, clamped positions), then on the reference's sampled
+///    sequence the vertices, the refiner, the pair logits, the triangles, the clean-up and the object's frame, and a
+///    sequence sampled here with seed 0 (reported: a near-tie can choose another token).
 /// Menu Tools > On-device, or in batch mode (Unity closed; exit code 0 = passed):
 ///   Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod OnDeviceSelfTest.RunFromCommandLine
 ///     -logFile selftest.log [-ondevicePackage DIR] [-ondeviceBackend gpu|cpu] [-ondevicePrecision fp16|fp32]
@@ -48,6 +52,9 @@ public static class OnDeviceSelfTest
 
     [MenuItem("Tools/On-device/Self-test MeshAnything V2, random weights (CPU)")]
     static void MenuMav2RandomCpu() => Start(PackageOf("meshanything_random"), BackendType.CPU, false, "encoder,decoder", null);
+
+    [MenuItem("Tools/On-device/Self-test FastMesh (GPU)")]
+    static void MenuFastMeshGpu() => Start(PackageOf("fastmesh"), BackendType.GPUCompute, false, "encoder,decoder", null);
 
     public static void RunFromCommandLine()
     {
@@ -110,7 +117,7 @@ public static class OnDeviceSelfTest
     /// sketches (MeshPad) or clouds (MeshAnything V2) with the app's decoding and attempts, and writes
     /// ondevice_timings.csv, ondevice_load.csv and the OBJ meshes in Application.persistentDataPath (printed), for
     /// benchmarks/quest_report.py's accuracy.
-    ///   -executeMethod OnDeviceSelfTest.ReconstructFromCommandLine [-ondeviceModel meshpad|meshanything]
+    ///   -executeMethod OnDeviceSelfTest.ReconstructFromCommandLine [-ondeviceModel meshpad|meshanything|fastmesh]
     ///   [-ondevicePackage DIR] [-ondeviceObjects box_01,lamp_01] [-ondeviceBackend gpu|cpu]
     ///   [-ondevicePrecision fp16|fp32] [-ondeviceEncoder start|demand|pc] [-ondeviceMaxTokens 4000] [-ondeviceBudget 300]
     ///   [-ondeviceOnly box_01] (ondevice.json's objects: the others must come back "not served")
@@ -343,7 +350,8 @@ public static class OnDeviceSelfTest
         return m;
     }
 
-    /// <summary>MeshAnything V2: the input prepared as the headset prepares it, then the encoder and the greedy decoder.</summary>
+    /// <summary>MeshAnything V2 and FastMesh: the input prepared as the headset prepares it, then the encoders and the
+    /// greedy decoder (FastMesh: then its mesh networks, RunFastMeshParts).</summary>
     static async Task<bool> RunPoints(string package, string parts, SafetensorsFile expected, MeshPadRuntime runtime)
     {
         var inv = CultureInfo.InvariantCulture;
@@ -354,8 +362,8 @@ public static class OnDeviceSelfTest
         Line($"cloud: {xyz.Length / 3} points read as the app reads them, max |diff| from numpy's {parseDiff.ToString("E2", inv)}");
         ok &= parseDiff == 0;
         var seed = (ulong)expected.MetaInt("seed");
-        PointInput.Prepare(xyz, seed);  // first run: JIT
-        var p = PointInput.Prepare(xyz, seed);
+        PointInput.Prepare(xyz, seed, frame: runtime.PointsFrame);  // first run: JIT
+        var p = PointInput.Prepare(xyz, seed, frame: runtime.PointsFrame);
         var nRef = expected.ReadFloats("normals");
         int flipped = 0, n = xyz.Length / 3;
         for (var i = 0; i < n; i++)
@@ -392,15 +400,24 @@ public static class OnDeviceSelfTest
             t0 = DateTime.Now;
             var mine = await runtime.EncodePointsAsync(refFeatures, p.Rows, true);
             var encS = (DateTime.Now - t0).TotalSeconds;
-            double maxDiff = 0, maxRef = 0;
-            for (var i = 0; i < cond.Length; i++)
+            var outputs = runtime.IsFastMesh
+                ? new[] { ("cond", mine.Cond), ("refine_cond", mine.Refine), ("face_cond", mine.Face) }
+                : new[] { ("cond", mine.Cond) };
+            var rel = new StringBuilder();
+            foreach (var (name, values) in outputs)
             {
-                maxDiff = Math.Max(maxDiff, Math.Abs(mine[i] - cond[i]));
-                maxRef = Math.Max(maxRef, Math.Abs(cond[i]));
+                var want = expected.ReadFloats(name);
+                double maxDiff = 0, maxRef = 0;
+                for (var i = 0; i < want.Length && values != null && i < values.Length; i++)
+                {
+                    maxDiff = Math.Max(maxDiff, Math.Abs(values[i] - want[i]));
+                    maxRef = Math.Max(maxRef, Math.Abs(want[i]));
+                }
+                rel.Append($", {name} max |diff| {maxDiff.ToString("E2", inv)} (relative {(maxDiff / maxRef).ToString("E2", inv)})");
+                ok &= values != null && values.Length == want.Length && maxDiff / maxRef < 2e-3;
             }
-            Line($"encoder: loaded in {loadS:F1} s ({runtime.EncoderBytes / 1048576.0:F0} MB), {p.Rows} rows encoded in " +
-                 $"{encS:F2} s, max |diff| {maxDiff.ToString("E2", inv)} (relative {(maxDiff / maxRef).ToString("E2", inv)})");
-            ok &= mine.Length == cond.Length && maxDiff / maxRef < 2e-3;
+            Line($"encoder{(runtime.IsFastMesh ? "s" : "")}: loaded in {loadS:F1} s ({runtime.EncoderBytes / 1048576.0:F0} MB), " +
+                 $"{p.Rows} rows encoded in {encS:F2} s" + rel);
             runtime.UnloadEncoder();
         }
 
@@ -409,9 +426,13 @@ public static class OnDeviceSelfTest
             var maxNew = expected.MetaInt("max_new_tokens");
             t0 = DateTime.Now;
             await runtime.LoadDecoderAsync();
-            Line($"decoder: loaded in {(DateTime.Now - t0).TotalSeconds:F1} s ({runtime.DecoderBytes / 1048576.0:F0} MB), " +
-                 $"speculator {(runtime.HasSpeculator ? "PRESENT" : "none")}, position offset {runtime.PosOffset}");
+            Line($"decoder{(runtime.IsFastMesh ? ", refiner and face network" : "")}: loaded in " +
+                 $"{(DateTime.Now - t0).TotalSeconds:F1} s ({runtime.DecoderBytes / 1048576.0:F0} MB), " +
+                 $"speculator {(runtime.HasSpeculator ? "PRESENT" : "none")}, position offset {runtime.PosOffset}" +
+                 (runtime.IsFastMesh ? $", positions clamped at {runtime.PosClamp}, face ids {runtime.FaceRule}" : ""));
             ok &= !runtime.HasSpeculator && runtime.PosOffset == 2;
+            if (runtime.IsFastMesh)
+                ok &= runtime.FaceRule == "block:515" && runtime.PosClamp < int.MaxValue;
             var o = new GenerateOptions { Greedy = true, MaxNewTokens = maxNew, SyncReadback = true, KeepLogits = true };
             var g = await runtime.GenerateAsync(cond, o);
             var tokens = expected.ReadInts("greedy_tokens");
@@ -421,14 +442,25 @@ public static class OnDeviceSelfTest
                 if (tokens[i] != g.Tokens[i])
                     firstDiff = i;
             var sameTokens = firstDiff < 0 && tokens.Length == g.Tokens.Count;
-            int vocab = MeshPadSampling.Vocab, steps = Math.Min(g.Logits.Count, logits.Length / vocab);
+            int vocab = expected.Get("greedy_logits").Shape[1], steps = Math.Min(g.Logits.Count, logits.Length / vocab);
             double maxLogit = 0;
             for (var s = 0; s < steps; s++)
                 for (var v = 0; v < vocab; v++)
                     maxLogit = Math.Max(maxLogit, Math.Abs(g.Logits[s][v] - logits[s * vocab + v]));
+            if (runtime.IsFastMesh)
+            {
+                Line($"greedy: {g.Tokens.Count} tokens ({tokens.Length} expected, " +
+                     (sameTokens ? "identical" : $"first difference at {firstDiff}") + $"), {g.Steps} steps, " +
+                     $"logits max |diff| {maxLogit.ToString("E2", inv)} over {steps} steps");
+                Line($"greedy timing: prefill {g.PrefillMs:F0} ms, decode {g.DecodeMs:F0} ms, {g.TokensPerSecond:F1} tokens/s, " +
+                     $"step p50 {g.StepPercentile(0.5):F1} ms, p90 {g.StepPercentile(0.9):F1} ms, cache {runtime.CacheBytes / 1048576.0:F0} MB");
+                ok &= sameTokens && maxLogit < 5e-2;
+                return ok & await RunFastMeshParts(expected, runtime, center, scale);
+            }
             var tri = MeshPadSampling.Detokenize(MeshPadSampling.MeshTokens(g.Tokens, maxNew), out _);
             var sameTri = MaxDiff(tri, expected.ReadFloats("greedy_triangles")) < 1e-6;
-            var objDiff = MaxDiff(PointInput.ToObject(tri, center, scale), expected.ReadFloats("object_triangles"));
+            var objDiff = MaxDiff(PointInput.ToObject(tri, center, scale, runtime.PointsFrame.OutputScale),
+                                  expected.ReadFloats("object_triangles"));
             Line($"greedy: {g.Tokens.Count} tokens ({tokens.Length} expected, " +
                  (sameTokens ? "identical" : $"first difference at {firstDiff}") + $"), {g.Steps} steps, " +
                  $"logits max |diff| {maxLogit.ToString("E2", inv)} over {steps} steps, {tri.Length / 9} triangles" +
@@ -457,6 +489,86 @@ public static class OnDeviceSelfTest
                 KvCache.Chunk = chunk;
             }
         }
+        return ok;
+    }
+
+    /// <summary>FastMesh after its decoder, on the reference's sampled sequence: the vertices, the refiner (on the
+    /// reference's vertices), the pair logits (on the reference's refined vertices), the triangles of the adjacency, the
+    /// clean-up and the object's frame; then a sequence sampled here (seed 0) and its mesh.</summary>
+    static async Task<bool> RunFastMeshParts(SafetensorsFile expected, MeshPadRuntime runtime, float[] center, double scale)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var ok = true;
+        var sampled = expected.ReadInts("sampled_tokens").ToList();
+        var vertices = FastMeshMesh.Vertices(MeshPadSampling.MeshTokens(sampled, runtime.MaxNewTokens));
+        var wantV = expected.ReadFloats("vertices");
+        var n = wantV.Length / 3;
+        var vDiff = MaxDiff(vertices, wantV);
+        var t0 = DateTime.Now;
+        var refined = await runtime.RefineAsync(wantV, n, expected.ReadFloats("refine_cond"), true);
+        var refineMs = (DateTime.Now - t0).TotalMilliseconds;
+        var wantR = expected.ReadFloats("refined");
+        var rDiff = MaxDiff(refined, wantR);
+        t0 = DateTime.Now;
+        var logits = await runtime.PairLogitsAsync(wantR, n, expected.ReadFloats("face_cond"), true);
+        var pairMs = (DateTime.Now - t0).TotalMilliseconds;
+        var wantL = expected.ReadFloats("pair_logits");
+        double lDiff = 0;
+        int edgesMine = 0, edgesRef = 0;
+        for (var i = 0; i < n; i++)
+            for (var j = i + 1; j < n; j++)
+            {
+                lDiff = Math.Max(lDiff, Math.Abs(logits[i * n + j] - wantL[i * n + j]));
+                edgesMine += logits[i * n + j] > 0 ? 1 : 0;
+                edgesRef += wantL[i * n + j] > 0 ? 1 : 0;
+            }
+        t0 = DateTime.Now;
+        var cliques = FastMeshMesh.Triangles(logits, n, runtime.FaceThreshold);
+        var (mv, mf) = FastMeshMesh.Clean(wantR, cliques);
+        var meshMs = (DateTime.Now - t0).TotalMilliseconds;
+        var wantC = expected.ReadInts("cliques");
+        var mine = new System.Collections.Generic.HashSet<(int, int, int)>();
+        for (var f = 0; f < cliques.Count; f += 3)
+            mine.Add((cliques[f], cliques[f + 1], cliques[f + 2]));
+        var diffC = 0;
+        for (var f = 0; f < wantC.Length; f += 3)
+            if (!mine.Remove((wantC[f], wantC[f + 1], wantC[f + 2])))
+                diffC++;
+        diffC += mine.Count;
+        // the clean-up on the reference's own triangles: exactly the reference's mesh
+        var refCliques = expected.ReadInts("cliques").ToList();
+        var (cv, cf) = FastMeshMesh.Clean(wantR, refCliques);
+        var sameClean = MaxDiff(cv, expected.ReadFloats("mesh_vertices")) == 0 && cf.SequenceEqual(expected.ReadInts("faces"));
+        var objDiff = MaxDiff(PointInput.ToObject(cv, center, scale, runtime.PointsFrame.OutputScale),
+                              expected.ReadFloats("object_vertices"));
+        Line($"vertices of the sampled sequence: {vertices.Length / 3} ({n} expected), max |diff| {vDiff.ToString("E2", inv)}; " +
+             $"refiner {refineMs:F0} ms, max |diff| {rDiff.ToString("E2", inv)}");
+        Line($"face network {pairMs:F0} ms: pair logits max |diff| {lDiff.ToString("E2", inv)}, edges {edgesMine} " +
+             $"({edgesRef} expected), triangles {cliques.Count / 3} ({wantC.Length / 3} expected, {diffC} differ), " +
+             $"clean-up {meshMs:F0} ms: {mf.Length / 3} faces; on the reference's triangles " +
+             $"{(sameClean ? "identical" : "DIFFERENT")}, object frame max |diff| {objDiff.ToString("E2", inv)}");
+        ok &= vDiff == 0 && rDiff < 1e-5 && lDiff < 5e-2 && diffC <= Math.Max(2, wantC.Length / 3 / 100) && sameClean
+              && objDiff < 1e-5;
+
+        // a whole sampled generation here, seed 0, as the app samples (reported: near-ties may differ)
+        var gen = runtime.Generation;
+        var seeded = await runtime.GenerateAsync(expected.ReadFloats("cond"), new GenerateOptions
+        {
+            Seed = 0, MaxNewTokens = runtime.MaxNewTokens, SyncReadback = true, TopK = (int)gen["top_k"],
+            TopP = (double)gen["top_p"], Temperature = (double)gen["temperature"]
+        });
+        var firstDiff = -1;
+        for (var i = 0; i < Math.Min(sampled.Count, seeded.Tokens.Count) && firstDiff < 0; i++)
+            if (sampled[i] != seeded.Tokens[i])
+                firstDiff = i;
+        var same = firstDiff < 0 && sampled.Count == seeded.Tokens.Count;
+        var sv = FastMeshMesh.Vertices(seeded.MeshTokenIds);
+        var sr = await runtime.RefineAsync(sv, sv.Length / 3, expected.ReadFloats("refine_cond"), true);
+        var sl = await runtime.PairLogitsAsync(sr, sv.Length / 3, expected.ReadFloats("face_cond"), true);
+        var (smv, smf) = FastMeshMesh.Clean(sr, FastMeshMesh.Triangles(sl, sv.Length / 3, runtime.FaceThreshold));
+        Line($"seed 0 here: {seeded.Tokens.Count} tokens ({sampled.Count} in Python, " +
+             (same ? "identical" : $"first difference at {firstDiff}") + $"), {seeded.TokensPerSecond:F1} tokens/s, " +
+             $"{sv.Length / 3} vertices, mesh {smv.Length / 3} vertices {smf.Length / 3} faces");
         return ok;
     }
 }

@@ -24,7 +24,10 @@ class FastMeshWrapper(MeshModelWrapper):
     native_points = 8192
     needs_normals = True
     downsample = "random"
-    output_scale = 2 * 0.95  # pc longest side -> 1.9 (apply_normalize) while vertices live in [-0.5, 0.5]
+    # the cloud is normalised to longest side 1.9 (apply_normalize); the generated vertices come out at half of it
+    # (measured: ratio 0.49-0.50 on every axis, docs/stato_progetto.md 0.7), so x2 maps them back (2 * 0.95 until
+    # 1 Dec 2026 left the meshes ~5% too small)
+    output_scale = 2.0
 
     @property
     def hf_repo(self) -> str:

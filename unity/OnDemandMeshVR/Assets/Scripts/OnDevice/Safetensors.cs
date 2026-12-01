@@ -111,7 +111,7 @@ namespace OnDevice
         static readonly HashSet<string> Tables = new HashSet<string>
         {
             "embed_tokens", "embed_faces", "embed_positions", "embed_cond_positions", "cond_embed", "emb.0", "emb.1",
-            "emb.2", "prefix"
+            "emb.2", "prefix", "coord_embed", "xyz_embed"
         };
 
         public static bool StoredAsFloat(string name, bool asFloat) => asFloat || Tables.Contains(name);

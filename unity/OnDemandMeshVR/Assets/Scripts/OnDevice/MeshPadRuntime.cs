@@ -35,7 +35,10 @@ namespace OnDevice
         public int Steps;
         public bool Truncated, TimedOut, DetokenizeError;
         public int MeshTokens;
+        public int[] MeshTokenIds;                                    // MeshTokens' ids (-1 = special), for FastMesh's vertices
         public float[] Triangles;                                     // (F * 9), MeshPad's frame; null if fewer than 2
+        public int Vertices, Cliques;                                 // FastMesh: generated vertices, triangles of the adjacency
+        public double RefineMs, FacesMs;                              // FastMesh: the refiner, the face network + triangles
         public double PrefillMs, DecodeMs, SpeculatorMs, TotalMs;
         public int CachePositions;
         public double Elapsed => _clock.Elapsed.TotalSeconds;
@@ -53,19 +56,31 @@ namespace OnDevice
         }
     }
 
+    /// <summary>An object's condition embeddings: the decoder's (all models) and FastMesh's refiner's and face
+    /// network's (257 * 1024 and 257 * 768, from its second encoder).</summary>
+    public sealed class Conditions
+    {
+        public float[] Cond, Refine, Face;
+    }
+
     /// <summary>
     /// A model on the headset with Sentis: the package of models/export_ondevice.py (manifest.json + safetensors),
     /// networks from MeshPadNetworks, cache from KvCache, sampling from MeshPadSampling. MeshPad (manifest input
     /// "sketch": RADIO on the sketch, decoder with the speculator) or MeshAnything V2 (input "points": the point encoder
-    /// of MeshAnythingNetworks on PointInput's features, the same decoder without speculator). Encoder and decoder are
-    /// loaded separately, so the encoder (MeshPad: 1.3 GB in fp16) can be freed before the decoder is loaded.
+    /// of MeshAnythingNetworks on PointInput's features, the same decoder without speculator) or FastMesh (input
+    /// "points", kind "fastmesh": two point encoders, the decoder generating vertices only, with its block embedding and
+    /// clamped positions, then FastMeshNetworks' refiner and face network). Encoder and decoder are loaded separately, so
+    /// the encoder (MeshPad: 1.3 GB in fp16) can be freed before the decoder is loaded.
     /// </summary>
     public sealed class MeshPadRuntime : IDisposable
     {
         public readonly string Folder;
         public readonly BackendType Backend;
         public readonly bool Fp32;  // weights converted to float at load (2x memory, no cast at every use)
-        public readonly string Input;  // what the encoder takes: "sketch" (MeshPad) or "points" (MeshAnything V2)
+        public readonly string Input;  // what the encoder takes: "sketch" (MeshPad) or "points" (MeshAnything V2, FastMesh)
+        public readonly string Kind;   // meshpad | meshanything | fastmesh
+        public readonly PointInput.Frame PointsFrame;  // the points models' normalisation (manifest "points")
+        public bool IsFastMesh => Kind == "fastmesh";
 
         /// <summary>Give frames back to the player loop while loading and generating (Task.Yield). Off for the
         /// editor's batch-mode self-test, where nothing resumes a yielded task: everything then runs synchronously.</summary>
@@ -75,6 +90,9 @@ namespace OnDevice
         SafetensorsFile _encFile, _decFile, _specFile;
         WeightSet _encW, _decW, _specW;
         Worker _encoder, _prefill, _step, _speculator;
+        WeightSet _enc2W, _refineW, _faceW;            // FastMesh
+        Worker _encoder2, _refine, _faceNet, _facePairs;
+        int _refineWidth, _faceWidth, _meshCondLength, _lastDim, _nDiscrete;
         KvCache _cache;
         Tensor<float> _image, _cond;
         Tensor<int> _specToken;
@@ -86,11 +104,15 @@ namespace OnDevice
         public int Hidden { get; private set; }
         public int PrefixLength { get; private set; }
         public int PosOffset { get; private set; }     // embed_positions row = index in the sequence + this
+        public int PosClamp { get; private set; } = int.MaxValue;  // FastMesh: index clamped at max_position_embeddings - 2
+        public string FaceRule { get; private set; } = "loop";     // MeshPad's face ids, or FastMesh's "block:515"
+        public float FaceThreshold { get; private set; } = 0.5f;   // FastMesh: sigmoid(pair logit) above it = an edge
+        public int MaxNewTokens { get; private set; }              // the package's own limit (manifest)
         public bool HasSpeculator => _speculator != null;
         public bool EncoderLoaded => _encoder != null;
         public bool DecoderLoaded => _step != null;
-        public long EncoderBytes => _encW?.Bytes ?? 0;
-        public long DecoderBytes => (_decW?.Bytes ?? 0) + (_specW?.Bytes ?? 0);
+        public long EncoderBytes => (_encW?.Bytes ?? 0) + (_enc2W?.Bytes ?? 0);
+        public long DecoderBytes => (_decW?.Bytes ?? 0) + (_specW?.Bytes ?? 0) + (_refineW?.Bytes ?? 0) + (_faceW?.Bytes ?? 0);
         public long CacheBytes => _cache?.Bytes ?? 0;
         public int CacheGrows => _cache?.Grows ?? 0;
 
@@ -101,6 +123,10 @@ namespace OnDevice
             Fp32 = fp32;
             _manifest = Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(Folder, "manifest.json")));
             Input = (string)_manifest["input"] ?? "sketch";
+            Kind = (string)_manifest["kind"] ?? (string)_manifest["model"] ?? "meshpad";
+            PointsFrame = PointInput.Frame.FromManifest(_manifest["points"]);
+            var limit = _manifest["generation"]?["max_new_tokens"];
+            MaxNewTokens = limit != null ? (int)limit : int.MaxValue;
         }
 
         /// <summary>The package's decoding settings (manifest "generation"): MeshPad samples (top-k 10, top-p 0.8,
@@ -135,7 +161,8 @@ namespace OnDevice
                 return;
             _encFile = new SafetensorsFile(FileOf("encoder"));
             // fp16 weights: in fp32 MeshPad's RADIO alone would take 2.5 GB (MeshAnything V2's encoder 0.7 GB)
-            var net = Input == "points" ? MeshAnythingNetworks.Encoder(_encFile, false) : MeshPadNetworks.Encoder(_encFile, false);
+            var net = Input == "points" ? MeshAnythingNetworks.Encoder(_encFile, false, latents: IsFastMesh)
+                                        : MeshPadNetworks.Encoder(_encFile, false);
             _encW = new WeightSet(_encFile, false, Backend);
             _encoder = new Worker(net.Model, Backend);
             if (Input != "points")
@@ -145,6 +172,14 @@ namespace OnDevice
             }
             await BindAsync(_encoder, net, _encW, ct);
             _encFile.Dispose();  // closes the file: everything is on the backend now
+            if (IsFastMesh)  // the refiner's and face network's encoder
+            {
+                using var f2 = new SafetensorsFile(FileOf("encoder2"));
+                var net2 = FastMeshNetworks.Encoder2(f2, false);
+                _enc2W = new WeightSet(f2, false, Backend);
+                _encoder2 = new Worker(net2.Model, Backend);
+                await BindAsync(_encoder2, net2, _enc2W, ct);
+            }
         }
 
         public void UnloadEncoder()
@@ -152,8 +187,10 @@ namespace OnDevice
             _encoder?.Dispose();
             _encW?.Dispose();
             _image?.Dispose();
-            _encoder = null;
-            _encW = null;
+            _encoder2?.Dispose();
+            _enc2W?.Dispose();
+            _encoder = _encoder2 = null;
+            _encW = _enc2W = null;
             _image = null;
         }
 
@@ -167,15 +204,26 @@ namespace OnDevice
             return await ReadFloats(_encoder.PeekOutput("cond"), syncReadback);
         }
 
-        /// <summary>MeshAnything V2: features (rows * 54, PointInput.Features) -> condition embeddings (257 * hidden).</summary>
-        public async Task<float[]> EncodePointsAsync(float[] features, int rows, bool syncReadback)
+        /// <summary>MeshAnything V2: features (rows * 54, PointInput.Features) -> condition embeddings (257 * hidden).
+        /// FastMesh: also its second encoder (the vertex encoder's latents and the features) -> the refiner's and the
+        /// face network's.</summary>
+        public async Task<Conditions> EncodePointsAsync(float[] features, int rows, bool syncReadback)
         {
             if (_encoder == null || Input != "points")
                 throw new InvalidOperationException("point encoder not loaded");
             using var input = new Tensor<float>(new TensorShape(rows, PointInput.FeatureCount), features);
             _encoder.SetInput("features", input);
             _encoder.Schedule();
-            return await ReadFloats(_encoder.PeekOutput("cond"), syncReadback);
+            var c = new Conditions { Cond = await ReadFloats(_encoder.PeekOutput("cond"), syncReadback) };
+            if (IsFastMesh)
+            {
+                _encoder2.SetInput("features", input);
+                _encoder2.SetInput("latents", _encoder.PeekOutput("latents"));
+                _encoder2.Schedule();
+                c.Refine = await ReadFloats(_encoder2.PeekOutput("refine_cond"), syncReadback);
+                c.Face = await ReadFloats(_encoder2.PeekOutput("face_cond"), syncReadback);
+            }
+            return c;
         }
 
         // ------------------------------------------------------------------ decoder
@@ -188,6 +236,8 @@ namespace OnDevice
             Hidden = _decFile.MetaInt("hidden");
             PrefixLength = CondLength + _decFile.MetaInts("cond_ids").Length;
             PosOffset = _decFile.MetaInt("pos_offset", 0);
+            PosClamp = _decFile.MetaInt("pos_clamp", int.MaxValue);
+            FaceRule = _decFile.Metadata.TryGetValue("face_rule", out var rule) ? rule : "loop";
             _decW = new WeightSet(_decFile, Fp32, Backend);
 
             var prefillNet = MeshPadNetworks.Prefill(_decFile, Fp32);
@@ -212,16 +262,93 @@ namespace OnDevice
             int heads = _decFile.MetaInt("heads");
             _cache = new KvCache(_decFile.MetaInt("layers"), heads, Hidden / heads, Backend);
             _decFile.Dispose();
+            if (IsFastMesh)
+                await LoadMeshNetworksAsync(ct);
+        }
+
+        /// <summary>FastMesh's refiner and face network (the face network's two graphs share one set of weights).</summary>
+        async Task LoadMeshNetworksAsync(CancellationToken ct)
+        {
+            using (var rf = new SafetensorsFile(FileOf("refine")))
+            {
+                var net = FastMeshNetworks.Refine(rf, Fp32);
+                _refineW = new WeightSet(rf, Fp32, Backend);
+                _refine = new Worker(net.Model, Backend);
+                await BindAsync(_refine, net, _refineW, ct);
+                _refineWidth = rf.MetaInt("width");
+                _meshCondLength = rf.MetaInt("cond_length");
+            }
+            using (var ff = new SafetensorsFile(FileOf("face")))
+            {
+                var net = FastMeshNetworks.FaceNet(ff, Fp32);
+                var pairs = FastMeshNetworks.FacePairs(ff, Fp32);
+                _faceW = new WeightSet(ff, Fp32, Backend);
+                _faceNet = new Worker(net.Model, Backend);
+                _facePairs = new Worker(pairs.Model, Backend);
+                await BindAsync(_faceNet, net, _faceW, ct);
+                await BindAsync(_facePairs, pairs, _faceW, ct);
+                _faceWidth = ff.MetaInt("width");
+                _lastDim = ff.MetaInt("last_dim");
+                _nDiscrete = ff.MetaInt("n_discrete");
+                FaceThreshold = ff.MetaFloat("threshold");
+            }
+        }
+
+        /// <summary>FastMesh's VertRefine: vertices (count * 3) -> each moved inside its 1/128 cell.</summary>
+        public async Task<float[]> RefineAsync(float[] vertices, int count, float[] refineCond, bool syncReadback)
+        {
+            using var v = new Tensor<float>(new TensorShape(count, 3), vertices);
+            using var c = new Tensor<float>(new TensorShape(_meshCondLength, _refineWidth), refineCond);
+            _refine.SetInput("vertices", v);
+            _refine.SetInput("refine_cond", c);
+            _refine.Schedule();
+            return await ReadFloats(_refine.PeekOutput("refined"), syncReadback);
+        }
+
+        /// <summary>FastMesh's FaceGen on the refined vertices: the pair logits (count * count; row i holds (i, j)),
+        /// rowsPerPass rows against all vertices per pass.</summary>
+        public async Task<float[]> PairLogitsAsync(float[] refined, int count, float[] faceCond, bool syncReadback,
+                                                   int rowsPerPass = 64)
+        {
+            using var coords = new Tensor<int>(new TensorShape(count, 3), FastMeshMesh.Coords(refined, _nDiscrete));
+            using var c = new Tensor<float>(new TensorShape(_meshCondLength, _faceWidth), faceCond);
+            _faceNet.SetInput("coords", coords);
+            _faceNet.SetInput("face_cond", c);
+            _faceNet.Schedule();
+            var h1 = await ReadFloats(_faceNet.PeekOutput("h1"), syncReadback);
+            var h2 = await ReadFloats(_faceNet.PeekOutput("h2"), syncReadback);
+            _facePairs.SetInput("h1", _faceNet.PeekOutput("h1"));
+            _facePairs.SetInput("h2", _faceNet.PeekOutput("h2"));
+            var logits = new float[count * count];
+            var per = _lastDim * 3;
+            for (var r0 = 0; r0 < count; r0 += rowsPerPass)
+            {
+                var r = Math.Min(rowsPerPass, count - r0);
+                var a = new float[r * per];
+                var b = new float[r * per];
+                Array.Copy(h1, r0 * per, a, 0, r * per);
+                Array.Copy(h2, r0 * per, b, 0, r * per);
+                using var ta = new Tensor<float>(new TensorShape(r, _lastDim, 3), a);
+                using var tb = new Tensor<float>(new TensorShape(r, _lastDim, 3), b);
+                _facePairs.SetInput("h1_rows", ta);
+                _facePairs.SetInput("h2_rows", tb);
+                _facePairs.Schedule();
+                var block = await ReadFloats(_facePairs.PeekOutput("logits"), syncReadback);
+                Array.Copy(block, 0, logits, r0 * count, r * count);
+            }
+            return logits;
         }
 
         public void UnloadDecoder()
         {
-            foreach (var w in new[] { _prefill, _step, _speculator })
+            foreach (var w in new[] { _prefill, _step, _speculator, _refine, _faceNet, _facePairs })
                 w?.Dispose();
-            _prefill = _step = _speculator = null;
+            _prefill = _step = _speculator = _refine = _faceNet = _facePairs = null;
             _decW?.Dispose();
             _specW?.Dispose();
-            _decW = _specW = null;
+            _refineW?.Dispose();
+            _faceW?.Dispose();
+            _decW = _specW = _refineW = _faceW = null;
             _cache?.Dispose();
             _cache = null;
             _cond?.Dispose();
@@ -286,7 +413,14 @@ namespace OnDevice
             var state = speculate ? _prefill.PeekOutput("state") : null;
             g.PrefillMs = clock.Elapsed.TotalMilliseconds;
 
-            var faces = new MeshPadSampling.FaceIds();
+            Func<int, int> faceOf;
+            if (FaceRule.StartsWith("block"))  // FastMesh: row 1 for the specials and block tokens, 0 for offsets
+            {
+                var limit = FaceRule.Contains(":") ? int.Parse(FaceRule.Substring(FaceRule.IndexOf(':') + 1)) : 515;
+                faceOf = t => t < limit ? 1 : 0;
+            }
+            else
+                faceOf = new MeshPadSampling.FaceIds().Next;
             var fresh = new List<int>(3);
             var decode = Stopwatch.StartNew();
             while (true)
@@ -332,8 +466,9 @@ namespace OnDevice
                 var positions = new int[count];
                 for (var j = 0; j < count; j++)
                 {
-                    faceIds[j] = faces.Next(ids[j]);
-                    positions[j] = first + j + PosOffset;  // embed_positions row: index in the sequence (+ 2, MeshAnything V2)
+                    faceIds[j] = faceOf(ids[j]);
+                    // embed_positions row: index in the sequence (+ 2: MeshAnything V2, FastMesh; FastMesh clamps it)
+                    positions[j] = Math.Min(first + j, PosClamp) + PosOffset;
                 }
                 inputs.tokens.Upload(ids);
                 inputs.faces.Upload(faceIds);
@@ -367,8 +502,12 @@ namespace OnDevice
             foreach (var t in meshTokens)
                 if (t != -1)
                     g.MeshTokens++;
-            var tri = MeshPadSampling.Detokenize(meshTokens, out g.DetokenizeError);
-            g.Triangles = tri.Length >= 18 ? tri : null;
+            g.MeshTokenIds = meshTokens;
+            if (FaceRule == "loop")  // MeshPad's / MeshAnything V2's triangles; FastMesh's tokens are vertices only
+            {
+                var tri = MeshPadSampling.Detokenize(meshTokens, out g.DetokenizeError);
+                g.Triangles = tri.Length >= 18 ? tri : null;
+            }
             g.TotalMs = clock.Elapsed.TotalMilliseconds;
             return g;
         }

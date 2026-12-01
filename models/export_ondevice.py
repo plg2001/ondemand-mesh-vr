@@ -9,15 +9,20 @@
                                                           # MeshAnything V2 -> checkpoints/ondevice/meshanything/ (~1 GB)
     python models/export_ondevice.py --model meshanything --random-weights --check --fixtures
                                                           # the same steps without the real weights (see below)
+    python models/export_ondevice.py --model fastmesh [--scene demo_room] [--check] [--fixtures]
+                                                          # FastMesh V1K -> checkpoints/ondevice/fastmesh/ (~2.2 GB)
 
-What a package holds and how the app uses it: models/mesh_wrappers/ondevice.py (MeshPad) and ondevice_meshanything.py
-(MeshAnything V2). tools/quest/quest.py ondevice push copies it to the headset (EdgeControl: page Sul visore).
+What a package holds and how the app uses it: models/mesh_wrappers/ondevice.py (MeshPad), ondevice_meshanything.py
+(MeshAnything V2) and ondevice_fastmesh.py (FastMesh). tools/quest/quest.py ondevice push copies it to the headset (EdgeControl: page Sul visore).
 
 --check runs the model as the edge server does (upstream code) and the package's reference implementation on the same
 input, then compares the encoder's output, the decoder's logits at every step and the greedy token sequence. MeshPad:
 CPU, fp32 (RAM: MeshPad ~2.6 GB first, then the reference ~2 GB; never loaded together). MeshAnything V2: the box's
 cloud prepared exactly as the server prepares it (Open3D's normals), the model on the GPU in fp16 as the server runs it
 when there is one (--check-device cpu: fp32, ~2.5 GB of RAM), then the reference on the CPU.
+FastMesh: the same input (its own normalisation), FastMesh loaded one network at a time (4.4 GB in fp32 would not fit
+next to the reference), the greedy tokens compared step by step, then a sequence sampled as the headset samples it
+through FastMesh's own refiner and face network (offsets, pair logits, mesh).
 
 --random-weights (MeshAnything V2 only): its weights are not on this PC (external disk). This writes
 checkpoints/random/meshanythingv2_random.safetensors, a checkpoint with exactly the keys and shapes of Hugging Face's
@@ -285,9 +290,203 @@ def main_meshanything(args) -> int:
     return 0 if ok else 1
 
 
+def _fastmesh_quality(vertices: np.ndarray, faces: np.ndarray, cloud: Path) -> str:
+    """F-score@1% and Chamfer of a mesh in the object's frame against the object's dense reference, when the scene
+    was built on this PC (data/scenes/<scene>/<id>_ref.npy), as the edge server reports them."""
+    import trimesh
+
+    from mesh_wrappers.mesh_io import quality_metrics
+
+    ref_file = SCENES / Path(cloud).parent.name / f"{Path(cloud).stem}_ref.npy"
+    if not ref_file.exists() or len(faces) == 0:
+        return ""
+    q = quality_metrics(trimesh.Trimesh(vertices=vertices, faces=faces, process=False), np.load(ref_file)[:, :3])
+    return f", F-score {q['fscore@0.01']:.3f}, Chamfer-L2 {q['chamfer_l2']:.2e}" if q else ""
+
+
+def check_fastmesh(folder: Path, cloud: Path, max_new_tokens: int, device: str = "auto", original: bool = False,
+                   log=print) -> bool:
+    """The package's reference against FastMesh itself, one network at a time (FastMesh in fp32 is 4.4 GB, never
+    loaded whole): the input the server prepares from the cloud, the three condition sets, the greedy tokens and logits
+    of max_new_tokens steps, then a sequence sampled as the headset samples it (seed 0, FastMesh's settings) through
+    FastMesh's own detokenize, refiner and face network: vertices, offsets, pair logits and the mesh. On the CPU
+    FastMesh computes with the package's fp16 values (the same numbers: what is compared is the computation);
+    original: with the checkpoint's own fp32 values instead (what the fp16 storage changes; reported, not judged)."""
+    import torch
+
+    from mesh_wrappers import point_input
+    from mesh_wrappers import ondevice_fastmesh as fm
+    from mesh_wrappers.fastmesh import FastMeshWrapper
+    from mesh_wrappers.pointcloud import estimate_normals, load_pointcloud, normalizer_fastmesh
+
+    if device == "auto":
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    dtype = torch.float16 if device.startswith("cuda") else torch.float32  # fp16-full on the GPU, as the server
+    fp32 = dtype == torch.float32
+    xyz, _ = load_pointcloud(cloud)
+    prepared = point_input.prepare(xyz, seed=fm.SEED, normals=estimate_normals(xyz), normalizer=normalizer_fastmesh)
+    ok_w, path = FastMeshWrapper(device="cpu").weights_available()
+    if not ok_w:
+        raise FileNotFoundError(path)
+    sd = ondevice.MappedStateDict(Path(path))
+    model = fm.meta_model()
+    rounded = fp32 and not original
+    up = fm.upstream_stages(model, prepared.pc, max_new_tokens, device, dtype, sd=sd, fp16_values=rounded)
+    log(f"upstream on {device} ({str(dtype).replace('torch.', '')}"
+        + (", the package's fp16 values" if rounded else ", the checkpoint's values") + "), one network at a time: "
+        + ", ".join(f"{k} {v:.1f} s" for k, v in up["seconds"].items()))
+    ref = fm.FastMeshReference(folder)
+    t0 = time.perf_counter()
+    conds = ref.conditions(point_input.features(prepared.pc))
+    rel = {}
+    for k, u in (("cond", "cond"), ("refine", "refine_cond"), ("face", "face_cond")):
+        rel[k] = float((conds[k] - up[u]).abs().max() / up[u].abs().max())
+    log(f"conditions: reference {time.perf_counter() - t0:.1f} s, max relative |diff| "
+        + ", ".join(f"{k} {v:.2e}" for k, v in rel.items()))
+    greedy = ref.sample_tokens(up["cond"], seed=None, max_new_tokens=max_new_tokens, speculator=False, keep_logits=True)
+    first = next((i for i, (a, b) in enumerate(zip(greedy.tokens, up["tokens"])) if a != b), None)
+    same = first is None and len(greedy.tokens) == len(up["tokens"])
+    n = min(len(greedy.logits), len(up["logits"]), first + 1 if first is not None else len(greedy.logits))
+    diffs = [float(np.abs(greedy.logits[i] - up["logits"][i]).max()) for i in range(n)]
+    log(f"greedy: reference {len(greedy.tokens)} tokens in {greedy.seconds:.1f} s, upstream {len(up['tokens'])}, "
+        + ("identical" if same else f"first difference at {first}")
+        + f"; logits of {n} steps, max |diff| {max(diffs):.2e}, median {float(np.median(diffs)):.2e}")
+    near_tie = False
+    if first is not None and first < len(up["logits"]):
+        top = np.sort(up["logits"][first])[::-1]
+        near_tie = (top[0] - top[1]) < 4 * max(diffs)
+        log(f"at the first difference the upstream's two best logits differ by {top[0] - top[1]:.3f}"
+            + (" (a near-tie within the rounding)" if near_tie else ""))
+    # the rest of the pipeline on a sampled sequence: realistic vertices
+    up_conds = {"cond": up["cond"], "refine": up["refine_cond"], "face": up["face_cond"]}
+    limit = int(ref.manifest["generation"]["max_new_tokens"])
+    sampled = ref.generate_mesh(up_conds, seed=0)
+    log(f"sampled (seed 0, the headset's sampling): {len(sampled.tokens)} tokens in {sampled.seconds:.1f} s, "
+        f"{len(sampled.vertices)} vertices" + ("" if sampled.refined is None else
+                                                f", refined in {sampled.seconds_refine:.1f} s, faces in "
+                                                f"{sampled.seconds_faces:.1f} s: {len(sampled.cliques)} triangles, "
+                                                f"{len(sampled.faces)} after the clean-up"))
+    if sampled.refined is None:
+        log("CHECK FAILED: the sampled sequence has fewer than 3 vertices")
+        return False
+    up2 = fm.upstream_stages(model, prepared.pc, limit, device, dtype, sd=sd, tokens=sampled.tokens,
+                             fp16_values=rounded)
+    vert_ok = np.array_equal(sampled.vertices, up2["vertices"])
+    d_ref = float(np.abs(sampled.refined - up2["refined"]).max())
+    logits = ref.pair_logits(up2["refined"], up_conds["face"])
+    upper = logits[np.triu_indices(len(logits), 1)]
+    d_pair = float(np.abs(upper - up2["pair_logits"]).max())
+    verts, faces = fm.clean_mesh(up2["refined"], fm.triangles_of(ref.adjacency(logits)))
+    mesh = up2["mesh"]
+    mine = set(map(tuple, np.sort(faces, 1)))
+    theirs = set(map(tuple, np.sort(np.asarray(mesh.faces), 1)))
+    same_v = len(verts) == len(mesh.vertices) and np.allclose(verts, np.asarray(mesh.vertices), atol=1e-6)
+    mesh_ok = same_v and mine == theirs
+    log(f"vertices {'identical' if vert_ok else 'DIFFERENT'}; refiner max |diff| {d_ref:.2e}; "
+        f"pair logits ({len(upper)}) max |diff| {d_pair:.2e}, edges: reference {int((upper > 0).sum())}, "
+        f"upstream {int((up2['pair_logits'] > 0).sum())}")
+    log(f"mesh on FastMesh's refined vertices: reference {len(verts)} vertices {len(faces)} faces, upstream "
+        f"{len(mesh.vertices)} vertices {len(mesh.faces)} faces" + (", identical" if mesh_ok else
+                                                                     f", {len(mine ^ theirs)} faces differ"))
+    obj = prepared.to_object(sampled.mesh_vertices, fm.OUTPUT_SCALE)
+    log(f"the headset's mesh in the object's frame: {len(sampled.faces)} faces"
+        + _fastmesh_quality(obj, sampled.faces, cloud))
+    if original:
+        log("CHECK (the checkpoint's own values: differences are the package's fp16 storage, not judged)")
+        return True
+    if fp32:
+        ok = (max(rel.values()) < 1e-3 and same and max(diffs) < 1e-2 and vert_ok and d_ref < 1e-5
+              and d_pair < 1e-2 and mesh_ok)
+    else:  # FastMesh in fp16 (as the server on the GPU), the reference in fp32
+        ok = (max(rel.values()) < 5e-2 and max(diffs) < 1.0 and (same or near_tie) and vert_ok and d_ref < 2e-3
+              and len(mine ^ theirs) <= max(2, len(theirs) // 50))
+    log("CHECK " + ("PASSED" if ok else "FAILED") + ("" if fp32 else " (FastMesh in fp16 on the GPU, reference in fp32)"))
+    return ok
+
+
+def fixtures_fastmesh(folder: Path, cloud: Path, max_new_tokens: int, log=print) -> Path:
+    """selftest/ in the package: an object's cloud and what the reference computes from it as the headset does
+    (normals, rows, normalisation, features, the three condition sets, greedy tokens and logits, then a sequence
+    sampled with seed 0 and its vertices, offsets, pair logits, triangles and cleaned mesh)."""
+    from mesh_wrappers import point_input
+    from mesh_wrappers import ondevice_fastmesh as fm
+    from mesh_wrappers.pointcloud import load_pointcloud
+
+    ref = fm.FastMeshReference(folder)
+    xyz, _ = load_pointcloud(cloud)
+    t0 = time.perf_counter()
+    pc = ref.prepare(xyz, seed=fm.SEED)
+    log(f"input: {len(xyz)} points -> {len(pc.pc)} rows, normals in {time.perf_counter() - t0:.1f} s")
+    feats = point_input.features(pc.pc)
+    t0 = time.perf_counter()
+    conds = ref.conditions(feats)
+    log(f"encoders: {time.perf_counter() - t0:.1f} s")
+    greedy = ref.sample_tokens(conds["cond"], seed=None, max_new_tokens=max_new_tokens, speculator=False,
+                               keep_logits=True)
+    log(f"greedy: {len(greedy.tokens)} tokens, {greedy.seconds:.1f} s")
+    sampled = ref.generate_mesh(conds, seed=0)
+    if sampled.refined is None:
+        raise RuntimeError("the sampled sequence has fewer than 3 vertices: no fixtures")
+    log(f"sampled: {len(sampled.tokens)} tokens, {len(sampled.vertices)} vertices, {len(sampled.faces)} faces, "
+        f"{sampled.seconds:.1f} + {sampled.seconds_refine:.1f} + {sampled.seconds_faces:.1f} s")
+    out = folder / "selftest"
+    out.mkdir(exist_ok=True)
+    (out / "cloud.xyz").write_bytes(Path(cloud).read_bytes())
+    obj = pc.to_object(sampled.mesh_vertices, fm.OUTPUT_SCALE)
+    arrays = {"xyz": xyz.astype(np.float32), "normals": pc.normals.astype(np.float32),
+              "index": pc.index.astype(np.int32), "pc": pc.pc.astype(np.float32), "features": feats,
+              "cond": conds["cond"].numpy().astype(np.float32), "refine_cond": conds["refine"].numpy().astype(np.float32),
+              "face_cond": conds["face"].numpy().astype(np.float32),
+              "greedy_tokens": np.array(greedy.tokens, np.int32),
+              "greedy_logits": np.stack(greedy.logits).astype(np.float32),
+              "sampled_tokens": np.array(sampled.tokens, np.int32), "vertices": sampled.vertices.astype(np.float32),
+              "refined": sampled.refined.astype(np.float32), "pair_logits": sampled.pair_logits.astype(np.float32),
+              "cliques": sampled.cliques.astype(np.int32), "mesh_vertices": sampled.mesh_vertices.astype(np.float32),
+              "faces": sampled.faces.astype(np.int32), "object_vertices": obj.astype(np.float32)}
+    specs = [ondevice.TensorSpec(k, ondevice._NAMES[np.dtype(a.dtype)], a.shape, lambda a=a: a) for k, a in arrays.items()]
+    ondevice.write_safetensors(out / "expected.safetensors", specs,
+                               {"max_new_tokens": max_new_tokens, "cloud": Path(cloud).name, "seed": fm.SEED,
+                                "sample_seed": 0, "greedy_steps": greedy.steps,
+                                "center": ",".join(repr(float(c)) for c in pc.center), "scale": repr(float(pc.scale))})
+    log(f"fixtures written to {out}")
+    return out
+
+
+def main_fastmesh(args) -> int:
+    from mesh_wrappers import ondevice_fastmesh as fm
+
+    if args.random_weights:
+        print("--random-weights is for --model meshanything (FastMesh's checks without weights: "
+              "tests/test_ondevice_fastmesh.py, on a tiny FastMesh)")
+        return 2
+    folder = Path(args.out) if args.out else fm.PACKAGE
+    if args.force or not (folder / ondevice.MANIFEST).exists():
+        try:
+            fm.export_fastmesh(folder)
+        except FileNotFoundError as e:  # the weights are not on this PC (external disk)
+            print(f"{e}\nPut them back first: python tools/setup_pc.py --checkpoints-from <folder of the checkpoints> "
+                  "--skip-weights (EdgeControl: page Strumenti, 'Pesi da').")
+            return 2
+    else:
+        m = ondevice.read_manifest(folder)
+        print(f"package already in {folder} (id {m['id']}, {m['created']}): --force writes it again")
+    for scene in args.scene:
+        print(f"condition embeddings for {scene} (from the input the edge server prepares):")
+        info = fm.export_cloud_conditions(folder, SCENES / scene)
+        print(f"  {info['name']}: {info['tensors'] // 3} objects, {info['bytes'] / 1024:.0f} KB")
+    ok = True
+    if args.check:
+        ok = check_fastmesh(folder, Path(args.cloud), args.max_new_tokens, args.check_device,
+                            original=args.original_weights)
+    if args.fixtures:
+        fixtures_fastmesh(folder, Path(args.cloud), args.max_new_tokens)
+    return 0 if ok else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", default="meshpad", choices=["meshpad", "meshanything"], help="model to package")
+    ap.add_argument("--model", default="meshpad", choices=["meshpad", "meshanything", "fastmesh"],
+                    help="model to package")
     ap.add_argument("--out", default=None, help="package folder (default checkpoints/ondevice/<model>)")
     ap.add_argument("--force", action="store_true", help="write the package again even if it exists")
     ap.add_argument("--scene", action="append", default=[],
@@ -295,15 +494,22 @@ def main(argv=None) -> int:
     ap.add_argument("--check", action="store_true", help="compare the package's reference with the model itself")
     ap.add_argument("--fixtures", action="store_true", help="write selftest/ for the app's self-test")
     ap.add_argument("--sketch", default=str(DEFAULT_SKETCH), help="MeshPad: sketch for --check / --fixtures (the box)")
-    ap.add_argument("--cloud", default=str(DEFAULT_CLOUD), help="MeshAnything V2: cloud for --check / --fixtures (the box)")
+    ap.add_argument("--cloud", default=str(DEFAULT_CLOUD),
+                    help="MeshAnything V2, FastMesh: cloud for --check / --fixtures (the box)")
     ap.add_argument("--max-new-tokens", type=int, default=600, help="limit for --check / --fixtures (default 600)")
     ap.add_argument("--random-weights", action="store_true",
                     help="MeshAnything V2 without its weights: a random checkpoint with the same architecture")
+    ap.add_argument("--original-weights", action="store_true",
+                    help="FastMesh --check on the CPU: the checkpoint's fp32 values instead of the package's fp16 ones "
+                         "(shows what the fp16 storage changes)")
     ap.add_argument("--check-device", default="auto", choices=["auto", "cpu", "cuda"],
-                    help="MeshAnything V2 --check: where the model runs (auto: the GPU in fp16, as the server)")
+                    help="MeshAnything V2, FastMesh --check: where the model runs (auto: the GPU in fp16, as the "
+                         "server; cpu: fp32, the exact comparison)")
     args = ap.parse_args(argv)
     if args.model == "meshanything":
         return main_meshanything(args)
+    if args.model == "fastmesh":
+        return main_fastmesh(args)
     if args.random_weights:
         ap.error("--random-weights is for --model meshanything")
 

@@ -5,7 +5,7 @@ using System.Diagnostics;
 namespace OnDevice
 {
     /// <summary>
-    /// MeshAnything V2's input prepared on the headset as the edge server prepares an object's cloud
+    /// MeshAnything V2's and FastMesh's input prepared on the headset as the edge server prepares an object's cloud
     /// (edge/reconstruction.py, ModelBackend.reconstruct), the same as models/mesh_wrappers/point_input.py, its Python
     /// twin, operation by operation (the editor's self-test compares them; tests/test_ondevice_meshanything.py checks the
     /// twin against the server's own functions):
@@ -15,7 +15,8 @@ namespace OnDevice
     ///    centroid. Open3D also leaves out the neighbour edges of its Delaunay tetrahedralisation, which the headset does
     ///    not compute: the same normals on convex objects, another orientation on part of the points of the others;
     ///  - the server's 8192 rows: every point once, then the repeats of numpy's default_rng(seed).choice (NumpyRandom);
-    ///  - its normalisation (bounding-box centre, max |coordinate| 0.9995) and the encoder's Fourier features.
+    ///  - its normalisation (bounding-box centre; MeshAnything V2: max |coordinate| 0.9995, FastMesh: longest side 1.9)
+    ///    and the encoder's Fourier features (the same Michelangelo encoder in both).
     /// Coordinates are glTF's, in the object's local frame, as stored in the scene and sent to the server.
     /// </summary>
     public static class PointInput
@@ -23,6 +24,39 @@ namespace OnDevice
         public const int KNormals = 30, ModelPoints = 8192, NumFreqs = 8;
         public const int FeatureCount = 3 + 3 * 2 * NumFreqs + 3;  // coordinates, sin, cos, normal
         public const double NormaliseMax = 0.9995, OutputScale = 0.9995 / 0.5;
+
+        /// <summary>How the model normalises a cloud (the package's manifest, "points"): MeshAnything V2 scales the
+        /// largest |x - centre| to a value (0.9995), FastMesh the longest side of the bounding box (1.9).</summary>
+        public enum Normalise { MaxAbs, Longest }
+
+        /// <summary>A model's normalisation and the factor that maps its output back ([-0.5, 0.5] -> normalised frame).</summary>
+        public readonly struct Frame
+        {
+            public readonly Normalise How;
+            public readonly double Value, OutputScale;
+
+            public Frame(Normalise how, double value, double outputScale)
+            {
+                How = how;
+                Value = value;
+                OutputScale = outputScale;
+            }
+
+            public static readonly Frame MeshAnything = new Frame(Normalise.MaxAbs, NormaliseMax, PointInput.OutputScale);
+            public static readonly Frame FastMesh = new Frame(Normalise.Longest, 2 * 0.95, 2.0);
+
+            /// <summary>From the manifest's "points" (MeshAnything V2's packages of 29 Nov have only normalise_max).</summary>
+            public static Frame FromManifest(Newtonsoft.Json.Linq.JToken points)
+            {
+                if (points == null)
+                    return MeshAnything;
+                var how = (string)points["normalise"] == "longest" ? Normalise.Longest : Normalise.MaxAbs;
+                var value = points["normalise_value"] ?? points["normalise_max"];
+                var output = points["output_scale"];
+                return new Frame(how, value != null ? (double)value : how == Normalise.Longest ? 1.9 : NormaliseMax,
+                                 output != null ? (double)output : how == Normalise.Longest ? 2.0 : PointInput.OutputScale);
+            }
+        }
 
         public sealed class Prepared
         {
@@ -38,13 +72,13 @@ namespace OnDevice
         /// <summary>A stored cloud (points * 3) -> the model's input, as the server: normals (estimated here unless
         /// given), 8192 rows (the same repeated points for the same seed), normalised.</summary>
         public static Prepared Prepare(float[] xyz, ulong seed, float[] normals = null, int target = ModelPoints,
-                                       int k = KNormals)
+                                       int k = KNormals, Frame? frame = null)
         {
             var clock = Stopwatch.StartNew();
             normals ??= EstimateNormals(xyz, k);
             var normalsMs = clock.Elapsed.TotalMilliseconds;
             var index = ResampleIndex(xyz.Length / 3, target, seed);
-            var (center, scale) = Normalisation(xyz);
+            var (center, scale) = Normalisation(xyz, frame ?? Frame.MeshAnything);
             var s = (float)scale;  // numpy: the float64 scale is used as float32 by the float32 array
             var pc = new float[index.Length * 6];
             for (var r = 0; r < index.Length; r++)
@@ -63,9 +97,12 @@ namespace OnDevice
             };
         }
 
-        /// <summary>normalizer_meshanything: the bounding box's centre (float32) and 0.9995 / max |x - centre|
-        /// (numpy divides in float64). The repeated rows do not change the box: computed on the stored points.</summary>
-        public static (float[] center, double scale) Normalisation(float[] xyz)
+        /// <summary>normalizer_meshanything: the bounding box's centre (float32) and 0.9995 / max |x - centre|;
+        /// normalizer_fastmesh: the same centre and 1.9 / the longest side (hi - lo in float32). numpy divides in float64.
+        /// The repeated rows do not change the box: computed on the stored points.</summary>
+        public static (float[] center, double scale) Normalisation(float[] xyz) => Normalisation(xyz, Frame.MeshAnything);
+
+        public static (float[] center, double scale) Normalisation(float[] xyz, Frame frame)
         {
             var lo = new[] { float.MaxValue, float.MaxValue, float.MaxValue };
             var hi = new[] { float.MinValue, float.MinValue, float.MinValue };
@@ -77,10 +114,15 @@ namespace OnDevice
             var c = new float[3];
             for (var a = 0; a < 3; a++)
                 c[a] = (lo[a] + hi[a]) / 2f;
+            if (frame.How == Normalise.Longest)
+            {
+                var side = Math.Max(hi[0] - lo[0], Math.Max(hi[1] - lo[1], hi[2] - lo[2]));
+                return (c, frame.Value / side);
+            }
             var m = 0f;
             for (var i = 0; i < xyz.Length; i++)
                 m = Math.Max(m, Math.Abs(xyz[i] - c[i % 3]));
-            return (c, NormaliseMax / m);
+            return (c, frame.Value / m);
         }
 
         /// <summary>pointcloud.resample for at most `target` points ("repeat"): every point once, then the server's
@@ -125,13 +167,14 @@ namespace OnDevice
             return f;
         }
 
-        /// <summary>The model's triangles ([-0.5, 0.5], F * 9) in the object's frame, as the server maps its mesh:
-        /// v * 0.9995 / 0.5, then the inverse normalisation (Normalizer.invert), in double.</summary>
-        public static float[] ToObject(float[] tri, float[] center, double scale)
+        /// <summary>The model's vertices or triangles ([-0.5, 0.5], x y z in turn) in the object's frame, as the server
+        /// maps its mesh: v * output scale (MeshAnything V2 0.9995 / 0.5, FastMesh 2), then the inverse normalisation
+        /// (Normalizer.invert), in double.</summary>
+        public static float[] ToObject(float[] tri, float[] center, double scale, double outputScale = OutputScale)
         {
             var r = new float[tri.Length];
             for (var i = 0; i < tri.Length; i++)
-                r[i] = (float)(tri[i] * OutputScale / scale + center[i % 3]);
+                r[i] = (float)(tri[i] * outputScale / scale + center[i % 3]);
             return r;
         }
 

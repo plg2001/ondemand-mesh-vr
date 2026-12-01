@@ -21,7 +21,7 @@ namespace OnDevice
     {
         public const string FileName = "ondevice.json";
 
-        public string model = "meshpad";             // meshpad (from the sketches) | meshanything (MeshAnything V2, from the points)
+        public string model = "meshpad";             // meshpad (from the sketches) | meshanything (MeshAnything V2) | fastmesh: from the points
         public string package = "ondevice/meshpad";  // relative to persistentDataPath, or an absolute folder (Editor)
         public string backend = "gpu";               // gpu | cpu
         public string precision = "fp16";            // decoder weights in memory: fp16 | fp32
@@ -30,8 +30,8 @@ namespace OnDevice
         public bool sync_readback;
         public int max_new_tokens = 4000;
         public float time_budget_s = 300;
-        public int attempts = 3;                     // MeshPad (sampled); MeshAnything V2 is greedy: one
-        public int seed;                             // sampling (MeshPad); the server's repeated points (MeshAnything V2)
+        public int attempts = 3;                     // MeshPad (sampled); MeshAnything V2 (greedy) and FastMesh: one, as the server
+        public int seed;                             // sampling (MeshPad, FastMesh); the server's repeated points (points models)
         public string scene = "demo_room";
         public string conditions = "";               // encoder pc: cond_<scene>.safetensors in the package
         public string[] objects;                     // only these object ids (empty = all), as the server's --objects
@@ -42,10 +42,10 @@ namespace OnDevice
         public string PackageDir => Path.IsPathRooted(package) ? package : Path.Combine(Application.persistentDataPath, package);
         public BackendType Backend => backend == "cpu" ? BackendType.CPU : BackendType.GPUCompute;
 
-        /// <summary>What the model generates from: "sketch" (MeshPad) or "points" (MeshAnything V2).</summary>
+        /// <summary>What the model generates from: "sketch" (MeshPad) or "points" (MeshAnything V2, FastMesh).</summary>
         public string InputKind => model == "meshpad" ? "sketch" : "points";
 
-        public string Display => model == "meshanything" ? "MeshAnything V2" : "MeshPad";
+        public string Display => model == "meshanything" ? "MeshAnything V2" : model == "fastmesh" ? "FastMesh" : "MeshPad";
         public string Label => $"{Display} {backend.ToUpperInvariant()} {precision}";
 
         /// <summary>The file on the headset, or null: the app then uses the edge server.</summary>
@@ -70,8 +70,8 @@ namespace OnDevice
         }
     }
 
-    /// <summary>What the scene holds of an object: its sketch (MeshPad's input) and its cloud (MeshAnything V2's:
-    /// glTF frame, the object's local frame, as stored and as sent to the server).</summary>
+    /// <summary>What the scene holds of an object: its sketch (MeshPad's input) and its cloud (MeshAnything V2's and
+    /// FastMesh's: glTF frame, the object's local frame, as stored and as sent to the server).</summary>
     public readonly struct ObjectInput
     {
         public readonly string Id;
@@ -93,7 +93,7 @@ namespace OnDevice
         public bool NotServed;             // not one of ondevice.json's objects: expected, not an error
         public string Error = "";
         public float[] Triangles;          // MeshPad's frame, or (ObjectFrame) the object's frame
-        public bool ObjectFrame;           // MeshAnything V2: mapped back to the cloud's frame, as the server does
+        public bool ObjectFrame;           // points models: mapped back to the cloud's frame, as the server does
         public Generation Last;            // the attempt shown (or the last one)
         public int Attempts;
         public double PrepareMs, EncoderMs, TotalMs;  // only when they ran for this request (encoder "demand")
@@ -108,6 +108,9 @@ namespace OnDevice
     ///    sampled again with the next seed); OBJ in MeshPad's frame.
     ///  - MeshAnything V2: from the object's cloud, prepared here as the server prepares it (PointInput: normals, the
     ///    server's 8192 rows, normalisation), greedy (one attempt, as the server); triangles and OBJ in the object's frame.
+    ///  - FastMesh: the same input (its own normalisation), two encoders, the sampled vertex tokens (one attempt, as the
+    ///    server), then its refiner, the pair logits of its face network, the triangles of the adjacency and trimesh's
+    ///    clean-up (FastMeshMesh); triangles and OBJ in the object's frame.
     /// </summary>
     public sealed class OnDeviceReconstructor : IDisposable
     {
@@ -121,7 +124,7 @@ namespace OnDevice
         public long WeightBytes => _rt == null ? 0 : _rt.EncoderBytes + _rt.DecoderBytes;
         public long CacheBytes => _rt?.CacheBytes ?? 0;
 
-        readonly Dictionary<string, float[]> _conds = new Dictionary<string, float[]>();
+        readonly Dictionary<string, Conditions> _conds = new Dictionary<string, Conditions>();
         readonly Dictionary<string, (float[] center, double scale)> _frames = new Dictionary<string, (float[], double)>();
         readonly CancellationTokenSource _cancel = new CancellationTokenSource();
         readonly Stopwatch _sinceStart = Stopwatch.StartNew();
@@ -134,7 +137,7 @@ namespace OnDevice
 
         bool Points => Settings.InputKind == "points";
 
-        /// <summary>The object's input as the encoder takes it: MeshPad's sketch, or MeshAnything V2's cloud.</summary>
+        /// <summary>The object's input as the encoder takes it: MeshPad's sketch, or the points models' cloud.</summary>
         static bool HasInput(ObjectInput o, bool points) => points ? o.Points != null && o.Points.Length >= 9 : o.Sketch != null;
 
         public async Task LoadAsync(IReadOnlyList<ObjectInput> objects)
@@ -150,22 +153,27 @@ namespace OnDevice
                 var dir = s.PackageDir;
                 if (!File.Exists(Path.Combine(dir, "manifest.json")))
                     throw new FileNotFoundException($"no model in {dir}: EdgeControl, Sul visore, «Copia e attiva»");
-                if (s.model != "meshpad" && s.model != "meshanything")
+                if (s.model != "meshpad" && s.model != "meshanything" && s.model != "fastmesh")
                     throw new NotSupportedException($"model '{s.model}' has no on-device version");
                 _rt = new MeshPadRuntime(dir, s.Backend, s.precision == "fp32");
-                if (_rt.Input != s.InputKind)
-                    throw new InvalidDataException($"{dir} holds a model that takes {_rt.Input}, not {s.model}");
+                if (_rt.Input != s.InputKind || (_rt.IsFastMesh != (s.model == "fastmesh")))
+                    throw new InvalidDataException($"{dir} holds {_rt.Kind}, not {s.model}");
                 ReadGeneration();
-                foreach (var o in wanted)  // where MeshAnything V2's output goes back: the cloud's normalisation
+                foreach (var o in wanted)  // where a points model's output goes back: the cloud's normalisation
                     if (Points)
-                        _frames[o.Id] = PointInput.Normalisation(o.Points);
+                        _frames[o.Id] = PointInput.Normalisation(o.Points, _rt.PointsFrame);
                 if (s.encoder == "pc")
                 {
                     var t = Stopwatch.StartNew();
                     using var f = new SafetensorsFile(Path.Combine(dir, s.conditions));
                     foreach (var o in wanted)
                         if (f.Has(o.Id))
-                            _conds[o.Id] = f.ReadFloats(o.Id);
+                            _conds[o.Id] = new Conditions
+                            {
+                                Cond = f.ReadFloats(o.Id),  // FastMesh: also its refiner's and face network's
+                                Refine = f.Has(o.Id + ".refine") ? f.ReadFloats(o.Id + ".refine") : null,
+                                Face = f.Has(o.Id + ".face") ? f.ReadFloats(o.Id + ".face") : null
+                            };
                     OnDeviceLog.AppendLoad(s, "conditions", t.Elapsed.TotalSeconds, f.DataBytes, "", $"{_conds.Count} objects");
                 }
                 else
@@ -216,7 +224,8 @@ namespace OnDevice
             }
         }
 
-        /// <summary>The decoding of the package (manifest "generation"): MeshPad's sampling, MeshAnything V2's greedy.</summary>
+        /// <summary>The decoding of the package (manifest "generation"): MeshPad's and FastMesh's sampling, MeshAnything
+        /// V2's greedy.</summary>
         void ReadGeneration()
         {
             var g = _rt.Generation;
@@ -231,15 +240,42 @@ namespace OnDevice
         static string PrepareDetail(PointInput.Prepared p) =>
             $"{p.Index.Length} rows; normals {p.NormalsMs:F0} ms; input {p.TotalMs:F0} ms";
 
-        /// <summary>The object's condition embeddings with the encoder on the headset (and, for MeshAnything V2, the
+        /// <summary>The object's condition embeddings with the encoder on the headset (and, for the points models, the
         /// input prepared from its cloud: returned for the timings).</summary>
-        async Task<(float[] cond, PointInput.Prepared prepare)> EncodeAsync(ObjectInput o)
+        async Task<(Conditions cond, PointInput.Prepared prepare)> EncodeAsync(ObjectInput o)
         {
             if (!Points)
-                return (await _rt.EncodeAsync(SketchImage.Strokes(o.Sketch), Settings.sync_readback), null);
-            var p = PointInput.Prepare(o.Points, (ulong)Settings.seed);
+                return (new Conditions { Cond = await _rt.EncodeAsync(SketchImage.Strokes(o.Sketch), Settings.sync_readback) },
+                        null);
+            var p = PointInput.Prepare(o.Points, (ulong)Settings.seed, frame: _rt.PointsFrame);
             var features = PointInput.Features(p.Pc, p.Rows);
             return (await _rt.EncodePointsAsync(features, p.Rows, Settings.sync_readback), p);
+        }
+
+        /// <summary>FastMesh after its decoder: the vertices of the tokens, the refiner, the pair logits, the triangles of
+        /// the adjacency and trimesh's clean-up; the mesh in the object's frame (null: no mesh). Times in the generation.</summary>
+        async Task<float[]> FastMeshTrianglesAsync(Generation g, Conditions c, string objectId)
+        {
+            var vertices = FastMeshMesh.Vertices(g.MeshTokenIds);
+            g.Vertices = vertices.Length / 3;
+            if (g.TimedOut || g.Vertices < 3)
+                return null;
+            if (c.Refine == null || c.Face == null)
+                throw new InvalidDataException($"{objectId}: no refiner or face-network condition (an old cond file?)");
+            var clock = Stopwatch.StartNew();
+            var refined = await _rt.RefineAsync(vertices, g.Vertices, c.Refine, Settings.sync_readback);
+            g.RefineMs = clock.Elapsed.TotalMilliseconds;
+            clock.Restart();
+            var logits = await _rt.PairLogitsAsync(refined, g.Vertices, c.Face, Settings.sync_readback);
+            var cliques = FastMeshMesh.Triangles(logits, g.Vertices, _rt.FaceThreshold);
+            g.Cliques = cliques.Count / 3;
+            var (mv, mf) = FastMeshMesh.Clean(refined, cliques);
+            g.FacesMs = clock.Elapsed.TotalMilliseconds;
+            if (mf.Length == 0)
+                return null;
+            g.Triangles = FastMeshMesh.Soup(mv, mf);  // model frame, counted in the timings
+            var f = _frames[objectId];
+            return PointInput.ToObject(g.Triangles, f.center, f.scale, _rt.PointsFrame.OutputScale);
         }
 
         /// <summary>One object's mesh; progress is called after every decoder pass.</summary>
@@ -277,18 +313,20 @@ namespace OnDevice
                     if (Points && !_frames.ContainsKey(objectId))
                         _frames[objectId] = (prepare.Center, prepare.Scale);
                 }
-                var attempts = _greedy ? 1 : Math.Max(1, s.attempts);  // greedy: the same sequence again
+                // greedy: the same sequence again; FastMesh: one attempt, as the server
+                var attempts = _greedy || _rt.IsFastMesh ? 1 : Math.Max(1, s.attempts);
                 for (var a = 1; a <= attempts; a++)
                 {
                     var o = new GenerateOptions
                     {
-                        Seed = (ulong)(s.seed + a - 1), Greedy = _greedy, MaxNewTokens = s.max_new_tokens,
+                        Seed = (ulong)(s.seed + a - 1), Greedy = _greedy,
+                        MaxNewTokens = Math.Min(s.max_new_tokens, _rt.MaxNewTokens),  // the model's own limit too
                         Speculator = s.speculator, SyncReadback = s.sync_readback, TopK = _topK, TopP = _topP,
                         Temperature = _temperature,
                         TimeBudgetSeconds = Math.Max(1, s.time_budget_s - total.Elapsed.TotalSeconds)
                     };
                     Current = null;
-                    var g = await _rt.GenerateAsync(cond, o, x =>
+                    var g = await _rt.GenerateAsync(cond.Cond, o, x =>
                     {
                         Current = x;
                         progress?.Invoke(x);
@@ -297,8 +335,11 @@ namespace OnDevice
                     r.Attempts = a;
                     r.Last = g;
                     float[] tri = null;
-                    if (g.Triangles != null)
-                        tri = Points ? PointInput.ToObject(g.Triangles, _frames[objectId].center, _frames[objectId].scale)
+                    if (_rt.IsFastMesh)
+                        tri = await FastMeshTrianglesAsync(g, cond, objectId);
+                    else if (g.Triangles != null)
+                        tri = Points ? PointInput.ToObject(g.Triangles, _frames[objectId].center, _frames[objectId].scale,
+                                                           _rt.PointsFrame.OutputScale)
                                      : g.Triangles;
                     // MeshAnything V2 has no "does not decode" (adjacent_detokenize keeps the whole triangles); MeshPad does
                     var ok = tri != null && !g.TimedOut && (Points || !g.DetokenizeError);
@@ -340,7 +381,7 @@ namespace OnDevice
 
         /// <summary>Triangles as a Unity mesh in the object's local frame, glTF -> Unity as glTFast does (x mirrored, so
         /// the winding is flipped). MeshPad's: bounding box centred, longest side 1 (the server's canonical frame);
-        /// objectFrame (MeshAnything V2's, already mapped back to the cloud's frame as the server does): as they are.</summary>
+        /// objectFrame (the points models', already mapped back to the cloud's frame as the server does): as they are.</summary>
         public static Mesh BuildMesh(float[] tri, bool objectFrame = false)
         {
             var n = tri.Length / 3;
@@ -369,7 +410,7 @@ namespace OnDevice
                 indices[3 * f + 1] = 3 * f + 2;
                 indices[3 * f + 2] = 3 * f + 1;
             }
-            var mesh = new Mesh { name = objectFrame ? "MeshAnything V2 (on device)" : "MeshPad (on device)" };
+            var mesh = new Mesh { name = objectFrame ? "points model (on device)" : "MeshPad (on device)" };
             if (n > 65535)
                 mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             mesh.vertices = vertices;
@@ -434,7 +475,8 @@ namespace OnDevice
             Append(Timings,
                    "timestamp,object,model,backend,precision,encoder,speculator,sync_readback,attempt,seed,prepare_ms," +
                    "encoder_ms,prefill_ms,decode_ms,speculator_ms,steps,tokens,mesh_tokens,tokens_per_s,step_ms_p50,step_ms_p90," +
-                   "cache_positions,triangles,detokenize_error,truncated,timed_out,shown,total_ms,rss_mb,mesh_file",
+                   "cache_positions,triangles,detokenize_error,truncated,timed_out,shown,total_ms,rss_mb,mesh_file," +
+                   "vertices,refine_ms,faces_ms",
                    string.Join(",", Now, objectId, s.model, s.backend, s.precision, s.encoder,
                                B(s.speculator && s.model == "meshpad"), B(s.sync_readback), attempt.ToString(Inv),
                                g.Seed.ToString(Inv), F(prepareMs), F(encoderMs), F(g.PrefillMs), F(g.DecodeMs),
@@ -442,10 +484,11 @@ namespace OnDevice
                                g.MeshTokens.ToString(Inv), F(g.TokensPerSecond, "F2"), F(g.StepPercentile(0.5)),
                                F(g.StepPercentile(0.9)), g.CachePositions.ToString(Inv),
                                ((g.Triangles?.Length ?? 0) / 9).ToString(Inv), B(g.DetokenizeError), B(g.Truncated),
-                               B(g.TimedOut), B(shown), F(totalMs), F(RssMb(), "F0"), meshFile));
+                               B(g.TimedOut), B(shown), F(totalMs), F(RssMb(), "F0"), meshFile,
+                               g.Vertices.ToString(Inv), F(g.RefineMs), F(g.FacesMs)));
 
         /// <summary>The triangles as OBJ (3 vertices per face): yyyyMMdd_HHmmss_object_aN.obj, in MeshPad's frame, or in
-        /// the object's frame for MeshAnything V2 (its header line says which).</summary>
+        /// the object's frame for the points models (its header line says which).</summary>
         public static string SaveObj(OnDeviceSettings s, string objectId, int attempt, float[] tri)
         {
             var dir = Path.Combine(Application.persistentDataPath, Meshes);

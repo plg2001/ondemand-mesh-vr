@@ -311,15 +311,20 @@ def export_meshpad(out: Path = PACKAGES / "meshpad", log=print) -> dict:
 
 
 def decoder_parts(sd, prefix: str, cfg, cond_length: int, cond_ids: Sequence[int] = COND_IDS, pos_offset: int = 0,
-                  spec_hidden: Sequence[int] = (6, 12, 18, 24)) -> tuple[list[TensorSpec], dict]:
+                  spec_hidden: Sequence[int] = (6, 12, 18, 24), faces_key: str = "token_embed_positions",
+                  face_rule: str = "loop", pos_clamp: Optional[int] = None) -> tuple[list[TensorSpec], dict]:
     """The ShapeOPT decoder's tensors (``prefix`` = "transformer." in MeshPad's and MeshAnything V2's state dicts)
     and its metadata. MeshPad: two condition ids before the condition embeddings (their own position table), positions
     = index in the sequence, speculator state from 4 layers. MeshAnything V2 (cond_ids=(), pos_offset=2,
-    spec_hidden=()): only the embeddings, OPT's own position offset of 2, no speculator."""
+    spec_hidden=()): only the embeddings, OPT's own position offset of 2, no speculator. FastMesh's vertex decoder
+    (prefix "vert_gen.transformer.") also adds, instead of the face embedding, a "block" embedding chosen by the token
+    (faces_key "block_embed", face_rule "block:515": row 1 for ids below 515, the block tokens and the specials) and
+    clamps the position index (pos_clamp, its max_position_embeddings - 2). The table that rule indexes is stored as
+    embed_faces either way."""
     d = prefix + "model.decoder."
     tokens = sd[d + "embed_tokens.weight"] if d + "embed_tokens.weight" in sd else sd[prefix + "lm_head.weight"]
     specs = [_table("embed_tokens", tokens),  # tied to lm_head in OPT: Hugging Face's file stores only lm_head
-             _table("embed_faces", sd[d + "token_embed_positions.weight"]),
+             _table("embed_faces", sd[d + faces_key + ".weight"]),
              _table("embed_positions", sd[d + "embed_positions.weight"])]
     if cond_ids:
         specs.append(_table("embed_cond_positions", sd[d + "embed_conditional_sequence_positions.weight"]))
@@ -340,13 +345,19 @@ def decoder_parts(sd, prefix: str, cfg, cond_length: int, cond_ids: Sequence[int
                   _vec(f"layers.{i}.ln2.bias", sd[p + "final_layer_norm.bias"])]
     specs += _linear("lm_head", sd[prefix + "lm_head.weight"])
     eps = getattr(cfg, "layer_norm_eps", None) or 1e-5  # nn.LayerNorm's default, what OPT uses
+    vocab = int(sd[prefix + "lm_head.weight"].shape[0])
     meta = {"layers": n_layers, "heads": int(cfg.num_attention_heads), "hidden": int(cfg.hidden_size),
-            "ffn": int(cfg.ffn_dim), "ln_eps": repr(float(eps)), "post_ln": 1, "vocab": VOCAB, "n_discrete": N_DISCRETE,
-            "bos": BOS, "eos": EOS, "pad": PAD, "sep": SEP, "cond_length": int(cond_length),
+            "ffn": int(cfg.ffn_dim), "ln_eps": repr(float(eps)), "post_ln": 1, "vocab": vocab,
+            "n_discrete": N_DISCRETE if vocab == VOCAB else vocab - 3,
+            "bos": BOS, "eos": EOS, "pad": PAD, "sep": SEP if vocab == VOCAB else -1, "cond_length": int(cond_length),
             "cond_ids": ",".join(map(str, cond_ids)), "spec_hidden": ",".join(map(str, spec_hidden)),
             "max_positions": int(sd[d + "embed_positions.weight"].shape[0])}
     if pos_offset:  # absent = 0: MeshPad's packages written before MeshAnything V2 keep working
         meta["pos_offset"] = int(pos_offset)
+    if face_rule != "loop":  # absent = MeshPad's and MeshAnything V2's loop state machine
+        meta["face_rule"] = face_rule
+    if pos_clamp is not None:
+        meta["pos_clamp"] = int(pos_clamp)
     return specs, meta
 
 
@@ -492,6 +503,24 @@ class FaceIds:
         return face
 
 
+class BlockFaces:
+    """FastMesh's block embedding: row 1 for the ids below ``limit`` (the specials and the 8^3 block tokens, 3..514),
+    row 0 for the 16^3 offset tokens (ShapeOPTDecoder.block_embed((input_ids < 512 + 3).int()))."""
+
+    def __init__(self, limit: int = 515):
+        self.limit = limit
+
+    def next(self, token: int) -> int:
+        return 1 if token < self.limit else 0
+
+
+def face_ids_for(rule: str):
+    """The face-id rule a decoder file names: "loop" (MeshPad, MeshAnything V2) or "block:<limit>" (FastMesh)."""
+    if rule.startswith("block"):
+        return BlockFaces(int(rule.split(":")[1]) if ":" in rule else 515)
+    return FaceIds()
+
+
 def mesh_tokens(generated: Sequence[int], max_new_tokens: int) -> list[int]:
     """MeshPadAdd.generate's post-processing: the generated ids in a buffer of max_new_tokens (padded with eos), first
     and last slot dropped, specials -> -1 (pad), coordinates shifted to 0..127."""
@@ -569,7 +598,7 @@ class DecoderReference:
         """A weight in fp32 (the package's fp16 values, exactly). The decoder's and the speculator's are kept converted
         (they are used at every step); the encoder's are converted at each use (once per input; 2.5 GB in fp32 for
         MeshPad's RADIO)."""
-        if part == "encoder":
+        if part not in ("decoder", "speculator"):  # encoders; FastMesh's refiner and face network: once per mesh
             return self.files[part].tensor(name).float()
         key = (part, name)
         if key not in self._cache:
@@ -591,6 +620,14 @@ class DecoderReference:
     @property
     def prefix_length(self) -> int:
         return self.files["decoder"].meta_int("cond_length") + len(self.cond_ids)
+
+    @property
+    def pos_clamp(self) -> int:
+        """Largest position index (FastMesh clamps it at max_position_embeddings - 2; none for the others)."""
+        return self.files["decoder"].meta_int_or("pos_clamp", 1 << 30)
+
+    def face_ids(self):
+        return face_ids_for(self.files["decoder"].metadata.get("face_rule", "loop"))
 
     @property
     def has_speculator(self) -> bool:
@@ -653,7 +690,7 @@ class DecoderReference:
         torch = self.torch
         d = lambda n: self.w("decoder", n)  # noqa: E731
         ids, f = torch.tensor(list(tokens)), torch.tensor(list(faces))
-        idx = torch.arange(first_index, first_index + len(tokens)) + self.pos_offset
+        idx = torch.arange(first_index, first_index + len(tokens)).clamp(max=self.pos_clamp) + self.pos_offset
         with torch.no_grad():
             x = d("embed_tokens")[ids] + d("embed_faces")[f] + d("cond_embed")[1] + d("embed_positions")[idx]
             h, new_kv, state = self._layers(x, kv)
@@ -678,9 +715,21 @@ class DecoderReference:
 
     def generate(self, cond, seed: Optional[int] = 0, max_new_tokens: Optional[int] = None, speculator: bool = True,
                  time_budget_s: Optional[float] = None, keep_logits: bool = False) -> Generation:
-        """seed None = greedy. The sampling loop of MeshPad (and of transformers' generate for MeshAnything V2):
-        choose a token from the last logits; with a speculator, after an x token it adds y and z; stop at eos (as the
-        last token added) or at max_new_tokens."""
+        """The tokens (sample_tokens), then MeshPad's / MeshAnything V2's post-processing and detokenizer: triangles."""
+        out = self.sample_tokens(cond, seed, max_new_tokens, speculator, time_budget_s, keep_logits)
+        limit = int(max_new_tokens or self.manifest["generation"]["max_new_tokens"])
+        toks = mesh_tokens(out.tokens, limit)
+        out.n_mesh_tokens = sum(1 for t in toks if t != -1)
+        tri, out.detokenize_error = detokenize(toks)
+        out.triangles = tri if len(tri) >= 2 else None
+        return out
+
+    def sample_tokens(self, cond, seed: Optional[int] = 0, max_new_tokens: Optional[int] = None,
+                      speculator: bool = True, time_budget_s: Optional[float] = None,
+                      keep_logits: bool = False) -> Generation:
+        """seed None = greedy. The sampling loop of MeshPad (and of transformers' generate for MeshAnything V2 and
+        FastMesh): choose a token from the last logits; with a speculator, after an x token it adds y and z; stop at
+        eos (as the last token added) or at max_new_tokens."""
         g = self.manifest["generation"]
         limit = int(max_new_tokens or g["max_new_tokens"])
         rng = None if seed is None else SplitMix64(seed)
@@ -688,7 +737,7 @@ class DecoderReference:
         t0 = time.perf_counter()
         logits, state, kv = self.prefill(cond)
         prefix = self.prefix_length
-        faces, out = FaceIds(), Generation()
+        faces, out = self.face_ids(), Generation()
         while True:
             row = logits.numpy()
             if keep_logits:
@@ -709,10 +758,6 @@ class DecoderReference:
             logits, state, kv = self.step(new, first, [faces.next(t) for t in new], kv)
             out.steps += 1
         out.seconds = time.perf_counter() - t0
-        toks = mesh_tokens(out.tokens, limit)
-        out.n_mesh_tokens = sum(1 for t in toks if t != -1)
-        tri, out.detokenize_error = detokenize(toks)
-        out.triangles = tri if len(tri) >= 2 else None
         return out
 
 

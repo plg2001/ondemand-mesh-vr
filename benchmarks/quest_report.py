@@ -417,7 +417,7 @@ def obj_triangles(path: Path):
 
 
 def obj_in_object_frame(path: Path) -> bool:
-    """The app's OBJ is already in the object's frame (MeshAnything V2: its first line ends with 'frame object'), not
+    """The app's OBJ is already in the object's frame (MeshAnything V2, FastMesh: its first line ends with 'frame object'), not
     in MeshPad's (files written before 29 November have no frame: MeshPad's)."""
     with Path(path).open(encoding="utf-8") as f:
         return f.readline().rstrip().endswith("frame object")
@@ -459,11 +459,14 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
     first = rows[0] if rows else {}
     lines = ["## Generazione sul visore (nessun server)", ""]
     model = cfg.get("model") or first.get("model") or (load[0].get("model") if load else None) or "?"
-    points = model == "meshanything"  # MeshAnything V2: from the points, greedy, no speculator
+    points = model in ("meshanything", "fastmesh")  # from the points, no speculator, one attempt
+    fastmesh = model == "fastmesh"
     backend = (cfg.get("backend") or first.get("backend", "?")).upper()
     lines.append(f"- {model}, Sentis {backend}, pesi del decoder in {cfg.get('precision') or first.get('precision', '?')}, "
                  f"encoder {ENCODER_MODES.get(cfg.get('encoder') or first.get('encoder'), '?')}, "
-                 + ("ingresso: le nuvole degli oggetti (normali e 8192 punti come il server), decodifica greedy"
+                 + ("ingresso: le nuvole degli oggetti (normali e 8192 punti come il server), "
+                    + ("vertici campionati (temperatura 1,2, top-k 100, top-p 0,9), poi rifinitura e facce" if fastmesh
+                       else "decodifica greedy")
                     if points else "speculatore "
                     f"{'sì' if str(cfg.get('speculator', first.get('speculator', '1'))).lower() in ('true', '1') else 'no'}")
                  + (f", limite {cfg['max_new_tokens']} token, rinuncia dopo {cfg['time_budget_s']:.0f} s"
@@ -475,7 +478,9 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
         parts.setdefault(r.get("part", "?"), []).append(r)
     if parts:
         desc = []
-        for part, label in (("encoder", "encoder"), ("decoder", "decoder" if points else "decoder e speculatore"),
+        for part, label in (("encoder", "encoder" if not fastmesh else "due encoder"),
+                            ("decoder", "decoder, rifinitura e rete delle facce" if fastmesh else
+                             "decoder" if points else "decoder e speculatore"),
                             ("conditions", "token delle nuvole" if points else "token degli schizzi")):
             for r in parts.get(part, []):
                 desc.append(f"{label} {_f(r, 'seconds') or 0:.1f} s ({_f(r, 'mb') or 0:.0f} MB)")
@@ -493,7 +498,8 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
         lines.append("- Caricamento: " + "; ".join(desc))
     quality = ondevice_quality(folder, cfg.get("scene") or "demo_room")
     if rows:
-        lines += ["", ("Un tentativo per riga (greedy: uno per oggetto, come sul server)." if points else
+        lines += ["", ("Un tentativo per oggetto, come sul server." if fastmesh else
+                       "Un tentativo per riga (greedy: uno per oggetto, come sul server)." if points else
                        "Un tentativo per riga (una sequenza che non si decodifica viene ricampionata con il seme "
                        "successivo, come sul server).") + " F-score calcolato su questo PC dalla mesh scaricata dal "
                   "visore, come fa il server.", "",
@@ -521,6 +527,13 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
         tps = [_f(r, "tokens_per_s") for r in rows]
         rss = [_f(r, "rss_mb") for r in rows]
         lines += ["", f"- Velocità: {_range(tps, '{:.1f}')} token/s; memoria dell'app (RSS) {_range(rss)} MB"]
+        if fastmesh:
+            verts = [_f(r, "vertices") for r in rows if r.get("vertices")]
+            refine = [_f(r, "refine_ms") for r in rows if r.get("refine_ms")]
+            faces = [_f(r, "faces_ms") for r in rows if r.get("faces_ms")]
+            if verts:
+                lines.append(f"- FastMesh dopo il decoder: {_range(verts)} vertici generati, rifinitura {_range(refine)} ms, "
+                             f"rete delle facce e triangoli {_range(faces)} ms")
     lines.append("")
     return lines
 

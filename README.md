@@ -53,8 +53,8 @@ models/                     model wrappers (NOT a Python package: see the note b
   setup_models.py           clones the official repos at pinned commits + downloads the weights (lock: upstream.lock.json)
   test_inference.py         inference / profiling CLI (mode real | mock | auto)
   test_meshpad.py           MeshPad on sketches: times, memory, accuracy (section 9)
-  export_ondevice.py        MeshPad / MeshAnything V2 packages for the headset (Sentis), checked against the
-                            originals (sections 9.2, 9.4)
+  export_ondevice.py        MeshPad / MeshAnything V2 / FastMesh packages for the headset (Sentis), checked
+                            against the originals (sections 9.2, 9.4, 9.5)
   specs/*.yaml              architectural hyperparameters (read from the official sources) for mock and estimator
   mesh_wrappers/            one wrapper per model, FlashAttention-2→SDPA shim, point cloud I/O, mesh export
 data/inputs/                generate_pointclouds.py → .ply/.xyz/.npy clouds from 100 to 8192 points + manifest.json
@@ -71,7 +71,7 @@ EdgeControl.exe             Windows control panel (double click): server, headse
 tools/quest/quest.py        command-line tools for the Quest: check, install, measured sessions,
                             server over cable or Wi-Fi, logs (see section 8); EdgeControl uses them
 unity/OnDemandMeshVR/       Unity 6.3 project (VR template): client that asks the server for meshes and shows them,
-                            or generates them by itself on the headset (Assets/Scripts/OnDevice, sections 9.2, 9.4)
+                            or generates them by itself on the headset (Assets/Scripts/OnDevice, sections 9.2-9.5)
 tests/                      unit tests (pytest)
 third_party/, checkpoints/  upstream code and weights (downloaded, not versioned)
                             checkpoints/huggingface/  = MeshAnything V2, FastMesh, OPT weights (HF cache moved here)
@@ -780,6 +780,69 @@ step) with F-score 0.70, precision 0.60, recall 0.85, Chamfer-L2 0.00101: the se
 normals estimated from 2048 points point the right way on 100% of the box's points but only on about 45-86% of the
 furniture's (thin boards: the 30 nearest points include both faces), whether estimated by Open3D on the server or on
 the headset. MeshAnything V2 was trained with true normals.
+
+### 9.5 FastMesh running *on* the headset
+
+Since 30 November the app can also run **FastMesh** (V1K) by itself on the Quest (EdgeControl, page **Sul visore**,
+«Modello» FastMesh). The input is MeshAnything V2's (section 9.4): the object's point cloud, prepared on the headset as
+the server prepares it (normals, the server's 8192 rows), with FastMesh's normalisation (longest side 1.9). FastMesh
+builds a mesh in three steps, all of them on the headset:
+
+1. **vertices**: an OPT-350M (MeshPad's decoder code, with FastMesh's "block" embedding and its positions clamped as
+   FastMesh clamps them) generates only the vertices: an 8x8x8 *block* token when the block changes, then one 16x16x16
+   *offset* token per vertex (7-bit coordinates). Sampled with FastMesh's settings (temperature 1.2, top-k 100,
+   top-p 0.9), one attempt, as the server;
+2. **refinement**: a 6-block transformer moves every vertex inside its 1/128 cell;
+3. **faces**: a 24-block transformer looks at all the vertices at once and predicts which pairs are joined; the
+   triangles are the 3-cliques of that graph, then the clean-up trimesh applies on the server (duplicates merged, no
+   degenerate or repeated faces, no unused vertices).
+
+Each step has its own copy of Michelangelo's point encoder; in the released weights the refiner's and the face
+network's copies are identical, so the headset runs two encoders (the export checks it). The package,
+`checkpoints/ondevice/fastmesh/`, is 1.72 GB in fp16: encoders 0.36 + 0.36 GB, vertex decoder 0.63 GB, refiner
+0.15 GB, face network 0.34 GB. C#: `FastMeshNetworks.cs` (second encoder, refiner, face network, the pair logits a
+block of 64 rows at a time) and `FastMeshMesh.cs` (vertices, triangles, clean-up); Python reference
+`models/mesh_wrappers/ondevice_fastmesh.py`. The page's options are MeshAnything V2's («Nuvole», no speculator);
+the timings CSV has three more columns (`vertices`, `refine_ms`, `faces_ms`).
+
+```powershell
+python models\export_ondevice.py --model fastmesh                       # package, ~1.7 GB (weights in checkpoints)
+python models\export_ondevice.py --model fastmesh --scene demo_room     # + the scene's tokens, for "computed on the PC"
+python models\export_ondevice.py --model fastmesh --check --check-device cpu   # reference vs the original, one network at a time
+python tools\quest\quest.py session device --model fastmesh --objects box_01 --time-budget-s 900
+```
+
+**Checks.** On a tiny FastMesh built from the original classes the reference gives FastMesh's own numbers at every step
+(`tests/test_ondevice_fastmesh.py`). With the real weights (`--check --check-device cpu`: FastMesh in fp32 is 4.4 GB, so
+the original is loaded one network at a time, with the package's fp16 values), on the box with exactly the server's
+input: the same conditions (relative difference ~1e-6), **the same 300 greedy tokens**, the same vertices, refined
+vertices within 3e-8, the same 1450 edges and the same mesh (349 vertices, 1623 faces). With the checkpoint's own fp32
+values (`--original-weights`) 2 edges of 1450 differ: what storing the package in fp16 changes.
+In Unity batch mode (1 December, GT 1030, Sentis GPU fp16) the C# self-test (`-ondevicePackage
+checkpoints\ondevice\fastmesh`; menu Tools > On-device > Self-test FastMesh) matches the reference at every step: the
+normals (0 points oriented differently), the rows and FastMesh's normalisation; the three conditions within a relative
+1e-5; **the same 300 greedy tokens** (155 ms per step); on the sampled sequence the same 349 vertices, the refined ones
+within 3e-8, the same 1450 edges, 1623 triangles and cleaned mesh; and a sequence sampled in Unity with seed 0 gives
+**the same 421 tokens and the same mesh as Python**. The app's whole path (`-executeMethod
+OnDeviceSelfTest.ReconstructFromCommandLine -ondeviceModel fastmesh -ondeviceObjects box_01`) is ready 15 s after start
+(encoders 0.69 GB; decoder, refiner and face network 1.08 GB in fp16) and generates the box in **70.5 s** (421 tokens,
+159 ms per step, refiner 0.55 s, faces 0.96 s): 1623 triangles, F-score 0.519 (0.144 with the old 1.9 scale,
+below). FastMesh
+generates only the vertices: 421 tokens for the box against MeshAnything V2's 1441 (294.5 s on the same GPU). New APK built on
+1 December (88 MB): FastMesh has not been tried on the Quest yet.
+
+**The output scale, corrected on 1 December (on the Edge too).** Until then the server mapped FastMesh's vertices
+back with `output_scale` 1.9 (`FastMeshWrapper`), assuming they fill [-0.5, 0.5] like MeshAnything V2's. They come out
+at half the normalised cloud instead (ratio 0.49-0.50 on every axis: FastMesh's training meshes fill 95% of that
+frame), so every FastMesh mesh was about 5% too small and the F-score at 1% punished it hard. Now it is 2, on the server
+and in the package (the headset reads it from there: no new APK). FastMesh's earlier F-scores (Phase 1) were measured
+with 1.9.
+
+| Object (seed) | F-score with 1.9 (before) | F-score with 2.0 (now) |
+|---|---|---|
+| box (0, 1, 2) | 0.146, 0.103, 0.121 | 0.520, 0.652, 0.571 |
+| chair (0, 1) | 0.367, 0.369 | 0.688, 0.653 |
+| table (0) | 0.351 | 0.611 |
 
 ## Notes and known limits
 

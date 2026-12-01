@@ -233,8 +233,8 @@ def test_csv_columns_the_report_reads_are_written_by_the_app():
     report = (ondevice.CHECKPOINTS.parent / "benchmarks" / "quest_report.py").read_text(encoding="utf-8")
     import re
 
-    timing_header = re.search(r'"(timestamp,object,model,backend[^"]*)" \+\s*"([^"]*)" \+\s*"([^"]*)"', cs)
-    columns = set("".join(timing_header.groups()).split(","))
+    timing_header = cs.split("Append(Timings,")[1].split("string.Join")[0]  # the header's string pieces, joined by +
+    columns = set("".join(re.findall(r'"([^"]*)"', timing_header)).split(","))
     load_columns = set(re.search(r'"(timestamp,model,backend,precision,encoder,part[^"]*)"', cs).group(1).split(","))
     used = set(re.findall(r"_f\(r, ['\"](\w+)['\"]\)", report.split("def ondevice_lines")[1].split("def write_report")[0]))
     used |= set(re.findall(r"r\.get\(['\"](\w+)['\"]", report.split("def ondevice_lines")[1].split("def write_report")[0]))

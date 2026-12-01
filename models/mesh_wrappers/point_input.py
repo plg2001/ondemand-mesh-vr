@@ -425,14 +425,15 @@ def resample_index(n: int, target: int, seed: int) -> np.ndarray:
 
 
 def prepare(xyz: np.ndarray, seed: int = 0, normals: Optional[np.ndarray] = None, target: int = MODEL_POINTS,
-            k: int = K_NORMALS) -> PreparedCloud:
+            k: int = K_NORMALS, normalizer=normalizer_meshanything) -> PreparedCloud:
     """The model's input from a stored cloud (float32 xyz, the object's frame), as the server: normals (estimated
-    if not given; given ones are used as they are, like the server's own estimate), 8192 rows, normalised."""
+    if not given; given ones are used as they are, like the server's own estimate), 8192 rows, normalised (MeshAnything
+    V2: max |coordinate| 0.9995; FastMesh: pointcloud.normalizer_fastmesh, longest side 1.9)."""
     xyz = np.asarray(xyz, dtype=np.float32)
     nrm = estimate_normals(xyz, k) if normals is None else np.asarray(normals, dtype=np.float32)
     idx = resample_index(len(xyz), target, seed)
     rx, rn = xyz[idx], nrm[idx]
-    norm = normalizer_meshanything(rx)
+    norm = normalizer(rx)
     pc = np.concatenate([norm.apply(rx), rn], axis=1).astype(np.float32)
     return PreparedCloud(pc=pc, index=idx, normals=nrm, center=norm.center, scale=norm.scale)
 
