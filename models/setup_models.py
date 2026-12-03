@@ -5,6 +5,7 @@
     python models/setup_models.py --models treemeshgpt --tmg-variants 7bit 9bit
     python models/setup_models.py --fastmesh-variants V1K V4K
     python models/setup_models.py --models meshpad     # MeshPad (sketch -> mesh): 4 repos, ~4.2 GB of weights
+    python models/setup_models.py --models meshinpainting  # MeshInPainting (sketch -> mesh): 3 repos, ~5.4 GB
 
 Upstream sources are never modified: compatibility is handled at runtime (models/mesh_wrappers).
 Pinned commits and weight hashes live in models/upstream.lock.json.
@@ -15,6 +16,11 @@ record) and NVIDIA's RADIO (its image encoder, normally fetched by torch.hub fro
 instead). Weights: the addition network + speculator from the authors' Google Drive (the deletion network is only
 for interactive editing and is not downloaded) and RADIO v2.5-H from Hugging Face, where torch.hub looks for it
 (checkpoints/torch/hub/checkpoints).
+
+MeshInPainting (Allyjuke96/MeshInPainting, Claudia's MeshPad fork: same RADIO, a Llama decoder) needs its own code,
+MeshAnythingV2 (meshanything_train) and RADIO; weights: the reference model `ss_ctrl` (addition.pth, which holds RADIO's
+weights too, and args.yaml; its speculator is not used by greedy generation) from the author's Google Drive, and RADIO's
+torch.hub file as for MeshPad (its hub code reads the architecture from it).
 """
 from __future__ import annotations
 
@@ -33,7 +39,8 @@ REPOS = {
     "fastmesh": ("FastMesh", "https://github.com/jhkim0759/FastMesh.git"),
     "treemeshgpt": ("TreeMeshGPT", "https://github.com/sail-sg/TreeMeshGPT.git"),
     "meshpad": ("MeshPad", "https://github.com/DerKleineLi/meshpad-release.git"),
-    "fms": ("foundation-model-stack", "https://github.com/foundation-model-stack/foundation-model-stack.git"),
+    "meshinpainting": ("MeshInPainting", "https://github.com/Allyjuke96/MeshInPainting.git"),
+    "fms":("foundation-model-stack", "https://github.com/foundation-model-stack/foundation-model-stack.git"),
     "fms_extras": ("fms-extras", "https://github.com/DerKleineLi/fms-extras.git"),
     "radio": ("RADIO", "https://github.com/NVlabs/RADIO.git"),
 }
@@ -42,6 +49,7 @@ MODEL_REPOS = {  # --models choice -> repositories it needs
     "fastmesh": ["fastmesh"],
     "treemeshgpt": ["treemeshgpt"],
     "meshpad": ["meshpad", "meshanything", "fms", "fms_extras", "radio"],
+    "meshinpainting": ["meshinpainting", "meshanything", "radio"],
 }
 HF_WEIGHTS = {
     "meshanything": [("Yiwen-ntu/meshanythingv2", ["config.json", "model.safetensors"]),
@@ -56,6 +64,9 @@ TMG_GDRIVE = {"7bit": "1IERM76szBQq9oAMoFw1Sbgp3kx97_Kib", "9bit": "19Auv48x7kgo
 MESHPAD_GDRIVE = {"addition.pth": "1wLK6kvgcXQof8dQXm4KVEJb2op9bhTxc",
                   "args.yaml": "1ffEswu6GWwYQw5YSy1m5beSjTgLF-IHU",
                   "speculator.pth": "1XKmjkAaEY3mbHZ1anD0MjcfQQkCXVod0"}
+# MeshInPainting's reference model: the ss_ctrl folder of the README's Google Drive link (speculator.pth not needed)
+MESHINPAINTING_GDRIVE = {"addition.pth": "11K5SHEG0QprgUsKgt-ewqVpQIbB3Aq_Q",
+                         "args.yaml": "1HAMK3_jHPcLQl-icRJZRreYfYs1e-Dmq"}
 RADIO_URL = "https://huggingface.co/nvidia/RADIO/resolve/main/radio_v2.5-h.pth.tar"  # RESOURCE_MAP["radio_v2.5-h"]
 
 
@@ -154,22 +165,35 @@ def _record(name: str, source: str, dest: Path, lock: dict) -> None:
     print(f"[ok]    {dest} ({dest.stat().st_size / 2**20:.1f} MB)")
 
 
-def download_meshpad(lock: dict) -> None:
+def download_gdrive_folder(folder: Path, files: dict, lock: dict) -> None:
+    """Google Drive files (name -> id) into checkpoints/<folder>, recorded in the lock with their sha256."""
     import gdown
 
-    folder = CHECKPOINTS / "meshpad" / "addition"
+    rel = folder.relative_to(CHECKPOINTS).as_posix()
     folder.mkdir(parents=True, exist_ok=True)
-    for fname, file_id in MESHPAD_GDRIVE.items():
+    for fname, file_id in files.items():
         dest = folder / fname
         if not dest.exists():
-            print(f"[gdrive] meshpad/addition/{fname}")
+            print(f"[gdrive] {rel}/{fname}")
             out = gdown.download(id=file_id, output=str(dest) + ".part", quiet=False)
             if out is None:
                 raise SystemExit(f"Google Drive download failed (quota?). Download manually from "
                                  f"https://drive.google.com/uc?id={file_id} and save it as {dest}")
             shutil.move(out, dest)
-        _record(f"meshpad/addition/{fname}", f"gdrive://{file_id}", dest, lock)
+        _record(f"{rel}/{fname}", f"gdrive://{file_id}", dest, lock)
 
+
+def download_meshpad(lock: dict) -> None:
+    download_gdrive_folder(CHECKPOINTS / "meshpad" / "addition", MESHPAD_GDRIVE, lock)
+    download_radio(lock)
+
+
+def download_meshinpainting(lock: dict) -> None:
+    download_gdrive_folder(CHECKPOINTS / "meshinpainting" / "ss_ctrl", MESHINPAINTING_GDRIVE, lock)
+    download_radio(lock)
+
+
+def download_radio(lock: dict) -> None:
     dest = CHECKPOINTS / "torch" / "hub" / "checkpoints" / "radio_v2.5-h.pth.tar"  # where torch.hub looks
     if not dest.exists():
         import urllib.request
@@ -216,6 +240,8 @@ def main() -> None:
         elif key == "meshpad":
             download_hf("meshpad", lock, args.update)
             download_meshpad(lock)
+        elif key == "meshinpainting":
+            download_meshinpainting(lock)
         else:
             for v in args.tmg_variants:
                 download_tmg(v, lock)

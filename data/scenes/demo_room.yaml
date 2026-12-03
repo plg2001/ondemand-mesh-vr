@@ -65,3 +65,43 @@ objects:
     position: [-1.9, 0.0, 1.1]
     rotation_y_deg: 300
     size: 0.9
+
+# Since 3 Dec 2026: six simple objects on an outer ring (about 3.3 m away, between the directions of the inner ones; fronts
+# on -Z like the furniture above, so rotation_y_deg = atan2(x, z) turns them to the centre),
+# for MeshInPainting (Claudia: "for now compare only on simple objects"). The inner six are unchanged, so earlier
+# sessions stay comparable; EdgeControl's «Solo questi» picks which ones the server reconstructs.
+  - id: cylinder_01            # 30 degrees
+    shape: cylinder
+    position: [1.65, 0.0, 2.86]
+    rotation_y_deg: 30
+    size: 0.6
+
+  - id: microwave_01           # 90 degrees, at table height
+    shape: kenney_kitchenMicrowave
+    position: [3.3, 0.8, 0.0]
+    rotation_y_deg: 90
+    size: 0.6
+
+  - id: trashcan_01            # 150 degrees
+    shape: kenney_trashcan
+    position: [1.65, 0.0, -2.86]
+    rotation_y_deg: 150
+    size: 0.6
+
+  - id: monitor_01             # 210 degrees, at table height
+    shape: kenney_computerScreen
+    position: [-1.65, 0.8, -2.86]
+    rotation_y_deg: 210
+    size: 0.6
+
+  - id: laptop_01              # 270 degrees, at table height
+    shape: kenney_laptop
+    position: [-3.3, 0.8, 0.0]
+    rotation_y_deg: 270
+    size: 0.4
+
+  - id: roundtable_01          # 330 degrees
+    shape: kenney_tableRound
+    position: [-1.65, 0.0, 2.86]
+    rotation_y_deg: 330
+    size: 1.0

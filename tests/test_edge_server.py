@@ -55,6 +55,23 @@ def test_mock_backend_returns_mesh_in_input_frame():
     np.testing.assert_allclose(mesh.bounds, np.stack([xyz.min(0), xyz.max(0)]), atol=1e-4)
 
 
+def test_flat_export_gives_every_triangle_its_own_normal():
+    """Without normals glTFast smooths them over shared vertices: a generated 8-vertex box looked like a blob."""
+    import json
+    import struct
+
+    box = trimesh.creation.box(extents=(1.0, 0.6, 0.4))
+    data = export_glb(box, flat=True)
+    header = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    assert sorted(header["meshes"][0]["primitives"][0]["attributes"]) == ["NORMAL", "POSITION"]
+    back = trimesh.load(io.BytesIO(data), file_type="glb", force="mesh", process=False)
+    assert len(back.vertices) == 3 * len(back.faces) == 36
+    np.testing.assert_allclose(back.vertex_normals, np.repeat(back.face_normals, 3, axis=0), atol=1e-6)
+    np.testing.assert_allclose(back.extents, box.extents, atol=1e-6)
+    shared = json.loads((d := export_glb(box))[20:20 + struct.unpack_from("<I", d, 12)[0]])
+    assert "NORMAL" not in shared["meshes"][0]["primitives"][0]["attributes"]  # mock / classical: unchanged
+
+
 def test_hull_handles_flat_input():
     flat = np.random.default_rng(0).random((64, 3)).astype(np.float32)
     flat[:, 2] = 0.5  # coplanar: qhull joggles it into a thin hull (or we fall back to a thin box)

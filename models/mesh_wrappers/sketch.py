@@ -127,9 +127,16 @@ def load_sketch(source: Union[bytes, str, Path, np.ndarray]) -> np.ndarray:
     return np.asarray(img) < 128
 
 
-def sketch_tensor(strokes: np.ndarray):
-    """(1, 3, 224, 224) float32 tensor in [0, 1], white = 1: what MeshPad's pil_to_tensor() gives the model."""
+def sketch_tensor(strokes: np.ndarray, red: bool = False):
+    """(1, 3, 224, 224) float32 tensor in [0, 1], white = 1: what MeshPad's pil_to_tensor() gives the model.
+
+    red: the strokes to generate drawn red, as in training (engine_addition.postprocess_data_dict sets the red channel
+    to 1 over the dilated silhouette of the part to add: from scratch, the whole object) and as the demo's "Make
+    Strokes Red": channel R all 1, the strokes black in G and B."""
     import torch
 
     img = np.where(np.asarray(strokes, dtype=bool), 0.0, 1.0).astype(np.float32)
-    return torch.from_numpy(np.repeat(img[None, None], 3, axis=1))
+    out = np.repeat(img[None, None], 3, axis=1)
+    if red:
+        out[:, 0] = 1.0
+    return torch.from_numpy(out)

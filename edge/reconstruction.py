@@ -1,7 +1,7 @@
 """Reconstruction backends of the edge server, plus the binary point cloud wire format.
 
-A backend turns a sparse point cloud into a triangle mesh expressed in the *same frame as the input points*, or (MeshPad,
-``input_kind`` "sketch") a sketch image of an object into a mesh in the object's local frame: bounding box centred at the
+A backend turns a sparse point cloud into a triangle mesh expressed in the *same frame as the input points*, or (MeshPad and
+MeshInPainting, ``input_kind`` "sketch") a sketch image of an object into a mesh in the object's local frame: bounding box centred at the
 origin, longest side 1, +Y up, as the scene's point clouds (data/scenes/build_scene.py).
 
 * ``MockBackend``  convex hull of the points (+ optional artificial delay). No weights, no GPU, a few ms:
@@ -84,8 +84,17 @@ def unit_box() -> trimesh.Trimesh:
     return trimesh.creation.box(extents=(1.0, 1.0, 1.0))
 
 
-def export_glb(mesh: trimesh.Trimesh) -> bytes:
-    return mesh.export(file_type="glb")
+def export_glb(mesh: trimesh.Trimesh, flat: bool = False) -> bytes:
+    """flat: every triangle with its own three vertices and its normal (NORMAL attribute). Without normals glTFast
+    calls Mesh.RecalculateNormals(), which averages the normals of the triangles sharing a vertex: a generated
+    low-poly mesh (a box of 8 vertices) is then shaded like a smooth blob, its edges gone. The backends of the
+    generative models set flat_shading; the mock and the classical methods keep shared vertices."""
+    if not flat or len(mesh.faces) == 0:
+        return mesh.export(file_type="glb")
+    soup = trimesh.Trimesh(vertices=np.asarray(mesh.vertices)[np.asarray(mesh.faces)].reshape(-1, 3),
+                           faces=np.arange(3 * len(mesh.faces)).reshape(-1, 3), process=False)
+    soup.vertex_normals = np.repeat(np.asarray(mesh.face_normals), 3, axis=0)
+    return soup.export(file_type="glb", include_normals=True)
 
 
 # ----------------------------------------------------------------------------- results / errors
@@ -204,9 +213,11 @@ class ClassicalBackend:
 
 
 class ModelBackend:
-    """MeshAnything V2 / FastMesh / TreeMeshGPT (point clouds) or MeshPad (sketches), loaded once and reused."""
+    """MeshAnything V2 / FastMesh / TreeMeshGPT (point clouds) or MeshPad / MeshInPainting (sketches), loaded once and
+    reused."""
 
     SKETCH_ATTEMPTS = 3  # MeshPad's demo: when a sampled sequence does not decode, "try again with different sampling"
+    flat_shading = True  # low-poly "artist" meshes: sent with one normal per triangle (export_glb)
 
     def __init__(self, model: str, variant: Optional[str] = None, device: str = "auto", precision: str = "auto",
                  attn: str = "auto", time_budget_s: Optional[float] = None, max_new_tokens: Optional[int] = None,
@@ -268,7 +279,8 @@ class ModelBackend:
         return out
 
     def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0) -> Reconstruction:
-        """MeshPad: sketch -> mesh in the object's local frame (bbox centred, longest side 1), facing as generated."""
+        """MeshPad / MeshInPainting: sketch -> mesh in the object's local frame (bbox centred, longest side 1), facing
+        as generated. Attempts: the wrapper's sketch_attempts (MeshPad 3, sampled; MeshInPainting 1, greedy)."""
         from benchmarks.profiler import GenerationBudgetExceeded, cuda_sync
         from mesh_wrappers.mesh_io import canonical
 
@@ -280,7 +292,7 @@ class ModelBackend:
         self.timer.deadline = t1 + self.time_budget_s if self.time_budget_s else None
         gen, attempts = None, 0
         try:
-            for attempts in range(1, self.SKETCH_ATTEMPTS + 1):
+            for attempts in range(1, getattr(w, "sketch_attempts", self.SKETCH_ATTEMPTS) + 1):
                 gen = w.generate_sketch(strokes, self.max_new_tokens, seed + attempts - 1)
                 if gen.triangles is not None and not gen.extra.get("detokenize_error"):
                     break
@@ -366,6 +378,7 @@ class BatchedSketchBackend:
 
     input_kind = "sketch"
     batching = True
+    flat_shading = True
     SKETCH_ATTEMPTS = ModelBackend.SKETCH_ATTEMPTS
 
     def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,

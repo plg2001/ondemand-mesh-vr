@@ -21,7 +21,7 @@ sealed class ResultsPage : Page
         public string Dir;
         public DateTime? When;
         public string Where = "";        // device | wifi | usb | "" (unknown)
-        public string Model = "unknown"; // meshpad | meshanything | fastmesh | treemeshgpt | classical | mock | other | unknown
+        public string Model = "unknown"; // meshpad | meshinpainting | meshanything | fastmesh | treemeshgpt | classical | mock | other | unknown
         public string Detail = "";       // the list's Modello column
         public string Objects = "tutti"; // "tutti", or the objects it was limited to
         public bool HasSummary;
@@ -29,7 +29,7 @@ sealed class ResultsPage : Page
 
     static readonly (string Key, string Text)[] ModelNames =
     {
-        ("meshpad", "MeshPad"), ("meshanything", "MeshAnything V2"), ("fastmesh", "FastMesh"), ("treemeshgpt", "TreeMeshGPT"),
+        ("meshpad", "MeshPad"), ("meshinpainting", "MeshInPainting"), ("meshanything", "MeshAnything V2"), ("fastmesh", "FastMesh"), ("treemeshgpt", "TreeMeshGPT"),
         ("classical", "metodi classici"), ("mock", "finto (mock)"), ("other", "server su un altro PC"), ("unknown", "non registrato"),
     };
     static readonly (string Key, string Text)[] WhereNames =

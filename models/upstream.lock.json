@@ -34,6 +34,11 @@
       "dir": "third_party/RADIO",
       "url": "https://github.com/NVlabs/RADIO.git",
       "commit": "8fc297c0f4bf21f8210d70759c35cca4a0bd6a74"
+    },
+    "meshinpainting": {
+      "dir": "third_party/MeshInPainting",
+      "url": "https://github.com/Allyjuke96/MeshInPainting.git",
+      "commit": "e061b8cb6a72df53ce199bfa96bdf4c17df9d248"
     }
   },
   "weights": {
@@ -93,6 +98,18 @@
       "path": "checkpoints/torch/hub/checkpoints/radio_v2.5-h.pth.tar",
       "bytes": 2282135786,
       "sha256": "167ca9a324bb5a58292d73b947a2699211f89a60d64502dda0410677e1637247"
+    },
+    "meshinpainting/ss_ctrl/addition.pth": {
+      "source": "gdrive://11K5SHEG0QprgUsKgt-ewqVpQIbB3Aq_Q",
+      "path": "checkpoints/meshinpainting/ss_ctrl/addition.pth",
+      "bytes": 3218181637,
+      "sha256": "c79f8aa50c9554f3fa1cff443620f8849e51f6778a18a70f45513e72f427db19"
+    },
+    "meshinpainting/ss_ctrl/args.yaml": {
+      "source": "gdrive://1HAMK3_jHPcLQl-icRJZRreYfYs1e-Dmq",
+      "path": "checkpoints/meshinpainting/ss_ctrl/args.yaml",
+      "bytes": 1383,
+      "sha256": "e13e7d7c1b27e0009a5b14eba2f2d06a4daa1fdf6d113013c0a3806d2deab336"
     }
   }
 }

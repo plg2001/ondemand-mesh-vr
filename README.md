@@ -17,7 +17,8 @@ when the object enters the field of view, tools to measure sessions on the heads
 autoregressive model that generates the mesh from a sketch (an image of the object's edges), integrated like the other
 models and into the Edge server. The work of phases 1 and 2 is archived on the external disk
 (`docs/stato_progetto.md`, section 0). Since 24 November MeshPad can also run **on the headset itself**, with no server,
-to measure how much performance drops (section 9.2).
+to measure how much performance drops (section 9.2). Since 2 December the Edge server also runs **MeshInPainting**,
+Claudia's own sketch-to-mesh model, a MeshPad fork with a smaller decoder (section 9.6).
 
 Documentation (the documents in `docs/` are in Italian):
 - [`docs/stato_progetto.md`](docs/stato_progetto.md): **read this first**. Where the project stands, what was measured, what is not verified, what is left to do.
@@ -52,7 +53,8 @@ Documentation (the documents in `docs/` are in Italian):
 models/                     model wrappers (NOT a Python package: see the note below)
   setup_models.py           clones the official repos at pinned commits + downloads the weights (lock: upstream.lock.json)
   test_inference.py         inference / profiling CLI (mode real | mock | auto)
-  test_meshpad.py           MeshPad on sketches: times, memory, accuracy (section 9)
+  test_meshpad.py           MeshPad / MeshInPainting on sketches: times, memory, accuracy (sections 9, 9.6)
+  check_meshinpainting.py   MeshInPainting wrapper vs its author's own pipeline (section 9.6)
   export_ondevice.py        MeshPad / MeshAnything V2 / FastMesh packages for the headset (Sentis), checked
                             against the originals (sections 9.2, 9.4, 9.5)
   specs/*.yaml              architectural hyperparameters (read from the official sources) for mock and estimator
@@ -482,8 +484,8 @@ and shows their output in the console at the bottom.
   answers only this PC), «Quest via Wi-Fi» (`quest.py wifi --serve`: writes the address on the headset if it is
   connected by cable and starts the server reachable from the network; the PC's address is picked automatically),
   «Quest via cavo USB» (over the USB cable; `quest.py usb --serve`); (2) how it reconstructs: «Finto» (mock: convex
-  hull, with the wait in seconds), «Modello generativo» (generative model: MeshPad, MeshAnything V2, FastMesh,
-  TreeMeshGPT; «rinuncia dopo» (give up after) = `--time-budget-s`, 300 s by default; for MeshPad
+  hull, with the wait in seconds), «Modello generativo» (generative model: MeshPad, MeshInPainting, MeshAnything V2,
+  FastMesh, TreeMeshGPT; «rinuncia dopo» (give up after) = `--time-budget-s`, 300 s by default; for MeshPad
   «insieme, fino a N oggetti» (together, up to N objects) = `--batch N`, section 9.3), «Metodo classico» (classical
   method: Ball Pivoting, Poisson, alpha shape, convex hull; reduction to N triangles); (3) which objects: all, or only
   the ticked ones (`--objects`: the others stay as points); the choice that is not selected is faded. «Opzioni
@@ -843,6 +845,72 @@ with 1.9.
 | box (0, 1, 2) | 0.146, 0.103, 0.121 | 0.520, 0.652, 0.571 |
 | chair (0, 1) | 0.367, 0.369 | 0.688, 0.653 |
 | table (0) | 0.351 | 0.611 |
+
+### 9.6 MeshInPainting (Claudia's model), with the Edge server
+
+[MeshInPainting](https://github.com/Allyjuke96/MeshInPainting) is Claudia's model: a fork of MeshPad (from the same
+commit we use) that keeps MeshPad's image encoder (the same RADIO v2.5-H, bit for bit) and replaces the decoder with a
+smaller one, a Llama-style transformer of about 151 million parameters (30 layers, width 768, 12 attention heads with 3
+key/value heads) trained by her on about 1000 meshes of at most 300 faces. It writes the same tokens as MeshAnything V2
+and MeshPad, one per step (no speculator), and decodes **greedily**: the same sketch always gives the same mesh. The
+reference weights are `ss_ctrl` (her README).
+
+```powershell
+python models/setup_models.py --models meshinpainting      # her code (pinned) + ss_ctrl weights (3.1 GB) + RADIO
+python models/check_meshinpainting.py                      # our wrapper vs her own pipeline, box and chair
+python models/test_meshpad.py --model meshinpainting --scene   # the six objects of demo_room, on the GPU if any
+python -m edge.server --backend model --model meshinpainting --time-budget-s 240
+```
+
+- **Her code, unchanged**: `models/mesh_wrappers/meshinpainting.py` imports her classes and calls her `generate()`;
+  the adaptations are MeshPad's (RADIO from the pinned clone and on the CPU on a small GPU, the network built empty and
+  filled from `addition.pth` part by part) plus: her imports of `third_party.MeshAnythingV2...` point to our clone of
+  MeshAnything V2 (same commit), every weight goes through fp16 as her loader does (`model.half()`), and `peft`, which
+  her loader imports for LoRA checkpoints only, is not needed.
+- **The sketch's strokes are red**: for a generation from scratch her training data (as MeshPad's) mark the strokes to
+  add in red (red channel all white, strokes black in green and blue), and the MeshPad demo has a "Make Strokes Red"
+  box for the same reason. The server receives the usual black-and-white PNG and colours it.
+- **Checked against her pipeline** (`check_meshinpainting.py`: her `load_add_model`, `.float()`, `generate()`): on the
+  CPU in fp32 our wrapper gives the same tokens and the same mesh (box: 42 tokens, 12 triangles; chair: 662 tokens,
+  130 triangles); on the GT 1030 in fp16, as the server runs it, too.
+- **On this PC**: decoder on the GPU in fp16 (0.36 GB of VRAM at most), RADIO on the CPU (2.0-2.5 s per sketch);
+  loading 11-24 s; 56-59 ms per decoder step, one token per step (about 17 tokens/s; MeshPad makes 36-38 with its
+  speculator).
+- **On the headset with the server**: the app needs no change (it sends sketches whenever `/health` says the server
+  takes them). EdgeControl, Server page, model **MeshInPainting**, then «Avvia server» or «Sessione di misura», as for
+  MeshPad in section 9.1. `--batch` is MeshPad's only.
+
+The six objects of `demo_room` on the GT 1030 (`benchmarks/results/meshinpainting_20261202_110531/`, with
+`confronto.png`), next to MeshPad's results on the same objects (section 9.1, sampled, several seeds):
+
+| Object | Time | Tokens | Triangles | F-score (best rotation) | MeshPad: time, F-score |
+|---|---|---|---|---|---|
+| box | 6.8 s | 42 | 12 | 0.59 | 5-7 s, 0.67-0.75 |
+| lamp | 16.1 s | 222 | 44 | 0.51 | 9-43 s, 0.46-0.71 |
+| chair | 42.1 s | 662 | 127 | 0.27 | 25-38 s, 0.61-0.67 |
+| bookcase | 21.5 s | 306 | 28 | 0.11 | 25-37 s, 0.41-0.66 |
+| table | 10.5 s | 128 | 20 | 0.19 | 16-20 s, 0.50-0.69 |
+| bench | 36.0 s | 558 | 36 | 0.09 | 20-32 s, 0.64-0.68 |
+
+The box and the lamp come out right and the chair is recognisable; the table, the bookcase and the bench do not
+(tried on the Quest 2 on 2 December: the same meshes). Neither her sampled decoding (`--sample`: temperature 0.8,
+top-k 50, top-p 0.95; 3 seeds) nor black strokes instead of red change the picture: the table reaches 0.41 at best, the
+bookcase 0.20, the bench 0.17, all far below MeshPad (`prova_campionata_rosso_nero.json` in the results folder;
+`docs/stato_progetto.md` §0.8). The server stays greedy with red strokes, as her code.
+
+On simple objects (3 December, as the model's author suggested) it is close to MeshPad: box 0.59, laptop 0.63, lamp
+0.51, monitor 0.38, microwave 0.23 (MeshPad 0.09-0.75 on the same objects), while the cylinder, the trash can and the
+round table come out wrong (`benchmarks/results/meshinpainting_semplici_20261203/` and `meshpad_semplici_20261203/`).
+`demo_room` gained those six simple objects on an outer ring (cylinder, microwave, trash can, monitor, laptop, round
+table); the first six are unchanged.
+
+**Flat shading of the Edge meshes (2 December, all generative models).** The server's `.glb` used to carry positions
+only; glTFast then computes the normals with `Mesh.RecalculateNormals()`, averaging them over the triangles that share a
+vertex, so an 8-vertex box was lit like a smooth bar of soap, with no edges (`illuminazione_visore.png` in the results
+folder simulates it). The backends of the generative models now send every triangle with its own three vertices and its
+normal (`export_glb(mesh, flat=True)`; the mock and the classical methods are unchanged): no new APK is needed, the
+`.glb` grows about 2-4x (box 1.1 → 1.9 KB, a 127-triangle chair 3.2 → 11.6 KB). The meshes generated on the headset
+itself were already flat.
 
 ## Notes and known limits
 

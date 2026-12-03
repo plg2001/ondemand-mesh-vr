@@ -59,6 +59,8 @@ sealed class Repo
         ["kenney_chairRounded"] = "sedia", ["kenney_chair"] = "sedia", ["kenney_table"] = "tavolo",
         ["kenney_bookcaseOpen"] = "libreria", ["kenney_lampSquareFloor"] = "lampada", ["kenney_bench"] = "panca",
         ["kenney_loungeSofa"] = "divano", ["kenney_computerScreen"] = "monitor",
+        ["cylinder"] = "cilindro", ["kenney_kitchenMicrowave"] = "microonde", ["kenney_trashcan"] = "cestino",
+        ["kenney_laptop"] = "portatile", ["kenney_tableRound"] = "tavolo tondo",
     };
 
     /// <summary>The objects of the scene the app on the headset shows (its scene.json in StreamingAssets), else the

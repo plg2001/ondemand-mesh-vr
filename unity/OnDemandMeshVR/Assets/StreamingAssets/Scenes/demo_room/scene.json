@@ -255,15 +255,267 @@
       "source_vertices": 228,
       "source_triangles": 168,
       "source_mesh_bytes": 4752
+    },
+    {
+      "id": "cylinder_01",
+      "shape": "cylinder",
+      "points": "cylinder_01.xyz",
+      "reference": "cylinder_01_ref.npy",
+      "point_count": 2048,
+      "bytes_xyz_f32": 24576,
+      "sketch": "cylinder_01_sketch.png",
+      "bytes_sketch_png": 1030,
+      "sketch_azimuth": 45.0,
+      "sketch_elevation": 30.0,
+      "sketch_radius": 0.583095,
+      "position": [
+        1.65,
+        0.18,
+        2.86
+      ],
+      "rotation": [
+        0.0,
+        0.258819,
+        0.0,
+        0.965926
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "local_bounds_min": [
+        -0.3,
+        -0.3,
+        -0.5
+      ],
+      "local_bounds_max": [
+        0.3,
+        0.3,
+        0.5
+      ],
+      "source_vertices": 130,
+      "source_triangles": 256,
+      "source_mesh_bytes": 4632
+    },
+    {
+      "id": "microwave_01",
+      "shape": "kenney_kitchenMicrowave",
+      "points": "microwave_01.xyz",
+      "reference": "microwave_01_ref.npy",
+      "point_count": 2048,
+      "bytes_xyz_f32": 24576,
+      "sketch": "microwave_01_sketch.png",
+      "bytes_sketch_png": 1244,
+      "sketch_azimuth": 45.0,
+      "sketch_elevation": 30.0,
+      "sketch_radius": 0.690947,
+      "position": [
+        3.3,
+        0.986207,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        0.707107
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "local_bounds_min": [
+        -0.5,
+        -0.310345,
+        -0.396552
+      ],
+      "local_bounds_max": [
+        0.5,
+        0.310345,
+        0.396552
+      ],
+      "source_vertices": 210,
+      "source_triangles": 152,
+      "source_mesh_bytes": 4344
+    },
+    {
+      "id": "trashcan_01",
+      "shape": "kenney_trashcan",
+      "points": "trashcan_01.xyz",
+      "reference": "trashcan_01_ref.npy",
+      "point_count": 2048,
+      "bytes_xyz_f32": 24576,
+      "sketch": "trashcan_01_sketch.png",
+      "bytes_sketch_png": 804,
+      "sketch_azimuth": 45.0,
+      "sketch_elevation": 30.0,
+      "sketch_radius": 0.580228,
+      "position": [
+        1.65,
+        0.3,
+        -2.86
+      ],
+      "rotation": [
+        0.0,
+        0.965926,
+        0.0,
+        0.258819
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "local_bounds_min": [
+        -0.242709,
+        -0.5,
+        -0.273595
+      ],
+      "local_bounds_max": [
+        0.242709,
+        0.5,
+        0.273595
+      ],
+      "source_vertices": 126,
+      "source_triangles": 68,
+      "source_mesh_bytes": 2328
+    },
+    {
+      "id": "monitor_01",
+      "shape": "kenney_computerScreen",
+      "points": "monitor_01.xyz",
+      "reference": "monitor_01_ref.npy",
+      "point_count": 2048,
+      "bytes_xyz_f32": 24576,
+      "sketch": "monitor_01_sketch.png",
+      "bytes_sketch_png": 1075,
+      "sketch_azimuth": 45.0,
+      "sketch_elevation": 30.0,
+      "sketch_radius": 0.626949,
+      "position": [
+        -1.65,
+        1.024824,
+        -2.86
+      ],
+      "rotation": [
+        0.0,
+        0.965926,
+        0.0,
+        -0.258819
+      ],
+      "scale": [
+        0.6,
+        0.6,
+        0.6
+      ],
+      "local_bounds_min": [
+        -0.5,
+        -0.374706,
+        -0.132426
+      ],
+      "local_bounds_max": [
+        0.5,
+        0.374706,
+        0.132426
+      ],
+      "source_vertices": 114,
+      "source_triangles": 72,
+      "source_mesh_bytes": 2232
+    },
+    {
+      "id": "laptop_01",
+      "shape": "kenney_laptop",
+      "points": "laptop_01.xyz",
+      "reference": "laptop_01_ref.npy",
+      "point_count": 2048,
+      "bytes_xyz_f32": 24576,
+      "sketch": "laptop_01_sketch.png",
+      "bytes_sketch_png": 1172,
+      "sketch_azimuth": 45.0,
+      "sketch_elevation": 30.0,
+      "sketch_radius": 0.722108,
+      "position": [
+        -3.3,
+        0.922583,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.707107,
+        0.0,
+        -0.707107
+      ],
+      "scale": [
+        0.4,
+        0.4,
+        0.4
+      ],
+      "local_bounds_min": [
+        -0.5,
+        -0.306457,
+        -0.454669
+      ],
+      "local_bounds_max": [
+        0.5,
+        0.306457,
+        0.454669
+      ],
+      "source_vertices": 92,
+      "source_triangles": 68,
+      "source_mesh_bytes": 1920
+    },
+    {
+      "id": "roundtable_01",
+      "shape": "kenney_tableRound",
+      "points": "roundtable_01.xyz",
+      "reference": "roundtable_01_ref.npy",
+      "point_count": 2048,
+      "bytes_xyz_f32": 24576,
+      "sketch": "roundtable_01_sketch.png",
+      "bytes_sketch_png": 1005,
+      "sketch_azimuth": 45.0,
+      "sketch_elevation": 30.0,
+      "sketch_radius": 0.550033,
+      "position": [
+        -1.65,
+        0.229209,
+        2.86
+      ],
+      "rotation": [
+        0.0,
+        0.258819,
+        0.0,
+        -0.965926
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "local_bounds_min": [
+        -0.433013,
+        -0.229209,
+        -0.5
+      ],
+      "local_bounds_max": [
+        0.433013,
+        0.229209,
+        0.5
+      ],
+      "source_vertices": 128,
+      "source_triangles": 80,
+      "source_mesh_bytes": 2496
     }
   ],
   "totals": {
-    "objects": 6,
-    "points": 12288,
-    "bytes_xyz_f32": 147456,
-    "bytes_sketch_png": 7351,
-    "source_vertices": 1260,
-    "source_triangles": 940,
-    "source_mesh_bytes": 26400
+    "objects": 12,
+    "points": 24576,
+    "bytes_xyz_f32": 294912,
+    "bytes_sketch_png": 13681,
+    "source_vertices": 2060,
+    "source_triangles": 1636,
+    "source_mesh_bytes": 44352
   }
 }

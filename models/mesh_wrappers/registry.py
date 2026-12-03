@@ -8,8 +8,9 @@ _REGISTRY = {
     "fastmesh": ("fastmesh", "FastMeshWrapper"),
     "treemeshgpt": ("treemeshgpt", "TreeMeshGPTWrapper"),
     "meshpad": ("meshpad", "MeshPadWrapper"),  # sketch image -> mesh (input_kind = "sketch")
+    "meshinpainting": ("meshinpainting", "MeshInPaintingWrapper"),  # Claudia's MeshPad fork, sketch -> mesh
 }
-ALIASES = {"meshanythingv2": "meshanything", "mav2": "meshanything", "tmg": "treemeshgpt"}
+ALIASES = {"meshanythingv2": "meshanything", "mav2": "meshanything", "tmg": "treemeshgpt", "mip": "meshinpainting"}
 MODEL_NAMES = tuple(_REGISTRY)
 
 

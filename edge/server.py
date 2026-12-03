@@ -7,6 +7,7 @@ Run from the repository root:
     python -m edge.server --backend classical --method ball_pivoting   # classical reconstruction, milliseconds
     python -m edge.server --backend model --model meshpad      # MeshPad: sketch image in (format=sketch), mesh out
     python -m edge.server --backend model --model meshpad --batch 3   # MeshPad, up to 3 requests generated together
+    python -m edge.server --backend model --model meshinpainting      # MeshInPainting (Claudia's model), sketches
     python -m edge.server --host 0.0.0.0                       # reachable from other devices on the LAN (Quest)
     python -m edge.server --save-meshes out/meshes             # also keep every mesh sent, as .glb
 
@@ -16,8 +17,8 @@ Protocol
     GET  /health                          JSON: backend, model, device, requests served
     POST /reconstruct?format=xyz|xyzn     body = little-endian float32, N x 3 (xyz) or N x 6 (xyz + normals)
          &object_id=<label>&seed=<int>    -> 200 model/gltf-binary, or JSON {"detail": ...} with 4xx/5xx
-    POST /reconstruct?format=sketch       body = a sketch image (PNG, black strokes on white; MeshPad, or the mock's
-                                          unit box). /health "input" says what the backend takes: points | sketch | both
+    POST /reconstruct?format=sketch       body = a sketch image (PNG, black strokes on white; MeshPad, MeshInPainting,
+                                          or the mock's unit box). /health "input" says what the backend takes: points | sketch | both
     GET  /shapes                          point clouds stored on the edge (data/inputs/manifest.json)
     GET  /shapes/{name}/points?points=N   float32 xyz of a stored cloud (scenario: the edge holds the scene)
     GET  /shapes/{name}/mesh?points=N     .glb reconstructed from a stored cloud
@@ -27,7 +28,7 @@ Protocol
 Coordinates: points are expressed in the frame of the files in data/inputs (right-handed, +Y up, the glTF
 frame); the mesh is returned in the same frame and glTFast converts it to Unity's frame on import. A mesh made from a
 sketch is returned in the object's local frame of the scene (bounding box centred, longest side 1, +Y up), facing the
-way MeshPad generated it.
+way the model (MeshPad, MeshInPainting) generated it.
 
 Several objects at once (--batch N, MeshPad): requests are no longer served one at a time: one that arrives while
 others are generating joins them between two decoder passes, up to N together (reconstruction.BatchedSketchBackend);
@@ -178,7 +179,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 else:
                     rec = await asyncio.to_thread(backend.reconstruct, xyz, normals, seed)
                 t_export = time.perf_counter()
-                glb = await asyncio.to_thread(export_glb, rec.mesh)
+                glb = await asyncio.to_thread(export_glb, rec.mesh, getattr(backend, "flat_shading", False))
                 export_ms = (time.perf_counter() - t_export) * 1e3
             except ReconstructionError as e:
                 record(dict(row, status=f"error {e.status_code}", detail=str(e),
@@ -350,15 +351,16 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--backend", choices=("mock", "model", "classical"), default="mock",
-                   help="mock = convex hull (no weights); model = MeshAnything V2 / FastMesh / TreeMeshGPT / MeshPad; "
+                   help="mock = convex hull (no weights); model = MeshAnything V2 / FastMesh / TreeMeshGPT / MeshPad / "
+                        "MeshInPainting; "
                         "classical = hull / alpha shape / Ball Pivoting / Poisson (--method)")
     p.add_argument("--method", default="ball_pivoting", help="classical: hull | alpha | ball_pivoting | poisson")
     p.add_argument("--target-faces", type=int, default=None,
                    help="classical: decimate every mesh to this many triangles (e.g. 1000)")
     p.add_argument("--model", default="meshanything",
-                   help="meshanything | fastmesh | treemeshgpt (point clouds) | meshpad (sketch images)")
+                   help="meshanything | fastmesh | treemeshgpt (point clouds) | meshpad | meshinpainting (sketch images)")
     p.add_argument("--encoder-device", default="auto",
-                   help="MeshPad: device of the RADIO image encoder; auto = CPU when the GPU has less than 6 GB")
+                   help="MeshPad, MeshInPainting: device of the RADIO image encoder; auto = CPU when the GPU has less than 6 GB")
     p.add_argument("--variant", default=None, help="FastMesh: V1K | V4K; TreeMeshGPT: 7bit | 9bit")
     p.add_argument("--device", default="auto", help="auto | cpu | cuda")
     p.add_argument("--precision", default="auto",

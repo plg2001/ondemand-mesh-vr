@@ -47,6 +47,7 @@ sealed class ServerPage : Page
     static readonly Choice[] Models =
     {
         new Choice("meshpad", "MeshPad"),  // sketches: the app sends each object's drawing (format=sketch)
+        new Choice("meshinpainting", "MeshInPainting"),  // Claudia's MeshPad fork: sketches too
         new Choice("meshanything", "MeshAnything V2"), new Choice("fastmesh", "FastMesh"), new Choice("treemeshgpt", "TreeMeshGPT"),
     };
 
@@ -121,8 +122,9 @@ sealed class ServerPage : Page
             Make.Row(rbClassic, cbMethod),
             Indent(chkFaces, nFaces, Make.Inline("triangoli", Theme.Muted)));
         tips.SetToolTip(rbMock, "Il backend mock: l'involucro convesso dei punti, dopo l'attesa scelta (simula un modello occupato).");
-        tips.SetToolTip(rbModel, "MeshAnything V2, FastMesh o TreeMeshGPT (pesi in checkpoints\\). Il caricamento dura da 20 s a un minuto; " +
-                                 "un oggetto che supera il limite riceve 504 e resta punti.");
+        tips.SetToolTip(rbModel, "MeshPad e MeshInPainting (dagli schizzi), MeshAnything V2, FastMesh o TreeMeshGPT (dai punti); pesi in " +
+                                 "checkpoints\\. Il caricamento dura da 20 s a un minuto; un oggetto che supera il limite riceve 504 " +
+                                 "e resta com'era (punti o schizzo).");
         tips.SetToolTip(chkBatch, "MeshPad, --batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per " +
                                   "tutti; uno che entra in vista mentre gli altri sono in corso si aggiunge al gruppo. L'app tiene " +
                                   "aperte fino a N richieste. Spento: un oggetto alla volta.");

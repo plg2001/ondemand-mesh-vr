@@ -107,6 +107,9 @@ class MeshPadWrapper(MeshModelWrapper):
     input_kind = "sketch"   # the other wrappers take point clouds
     native_points = 0
     needs_normals = False
+    default_sampling = True  # the demo's sampling settings (SAMPLING)
+    sketch_attempts = 3      # the demo: a sequence that does not decode is sampled again with another seed
+    round_fp16 = False       # MeshInPainting: every weight goes through fp16 as its loader's model.half() does
 
     def __init__(self, variant: Optional[str] = None, device: str = "cpu", precision: str = "fp32",
                  attn_backend: str = "sdpa-shim", max_seq_len: Optional[int] = None, encoder_device: str = "auto"):
@@ -200,36 +203,52 @@ class MeshPadWrapper(MeshModelWrapper):
             return MeshPadAdd(self._args())
 
     # ------------------------------------------------------------------ loading
+    def checkpoint_file(self) -> Path:
+        return WEIGHTS / "addition.pth"
+
+    def keep_fp32(self, key: str, t: torch.Tensor) -> bool:
+        """Decoder tensors kept in fp32 when the decoder runs in fp16."""
+        return "layer_norm" in key or key.endswith(".bias")  # as the demo does
+
+    def _target(self, key: str, t: torch.Tensor, enc_dev: str) -> tuple[str, torch.dtype]:
+        half = self.device.startswith("cuda") and self.precision != "fp32"
+        enc_half = enc_dev.startswith("cuda") and self.precision != "fp32"
+        if key.startswith("vision_tower."):
+            if not t.is_floating_point():
+                return enc_dev, t.dtype
+            if enc_half or (enc_dev == "cpu" and ".model.blocks." in key):
+                return enc_dev, torch.float16  # on the CPU: fp16 storage, fp32 compute (hooks below)
+            return enc_dev, torch.float32
+        if not t.is_floating_point():
+            return self.device, t.dtype
+        return self.device, torch.float16 if half and not self.keep_fp32(key, t) else torch.float32
+
+    def load_speculator(self, args) -> Optional[torch.nn.Module]:
+        from fms_extras.models.speculator import MLPSpeculator  # on sys.path since instantiate_meta()
+
+        half = self.device.startswith("cuda") and self.precision != "fp32"
+        speculator = MLPSpeculator(emb_dim=1024 * 4, inner_dim=0, vocab_size=args.n_discrete_size + 4, n_predict=2,
+                                   tie_weights=False, scale_input=False)
+        speculator.load_state_dict(torch.load(WEIGHTS / "speculator.pth", map_location="cpu", weights_only=True))
+        return speculator.to(self.device, dtype=torch.float16 if half else torch.float32).eval()
+
     def load(self) -> dict:
         from accelerate.utils import set_module_tensor_to_device
 
-        MeshPadAdd, MLPSpeculator = self._import_upstream()
         model = self.instantiate_meta()
         args = model.args
         enc_dev = self.resolved_encoder_device()
-        half = self.device.startswith("cuda") and self.precision != "fp32"
-        enc_half = enc_dev.startswith("cuda") and self.precision != "fp32"
-
-        def target(key: str, t: torch.Tensor) -> tuple[str, torch.dtype]:
-            if key.startswith("vision_tower."):
-                if not t.is_floating_point():
-                    return enc_dev, t.dtype
-                if enc_half or (enc_dev == "cpu" and ".model.blocks." in key):
-                    return enc_dev, torch.float16  # on the CPU: fp16 storage, fp32 compute (hooks below)
-                return enc_dev, torch.float32
-            if not t.is_floating_point():
-                return self.device, t.dtype
-            keep_fp32 = "layer_norm" in key or key.endswith(".bias")  # as the demo does
-            return self.device, torch.float16 if half and not keep_fp32 else torch.float32
 
         expected = set(model.state_dict().keys())
-        state = torch.load(WEIGHTS / "addition.pth", map_location="cpu", mmap=True, weights_only=True)
+        state = torch.load(self.checkpoint_file(), map_location="cpu", mmap=True, weights_only=True)
         loaded, unexpected = set(), []
         for key, t in state.items():
             if key not in expected:
                 unexpected.append(key)
                 continue
-            dev, dtype = target(key, t)
+            dev, dtype = self._target(key, t, enc_dev)
+            if self.round_fp16 and t.is_floating_point():
+                t = t.to(torch.float16)
             # copy=True on the CPU: a parameter must not keep the memory-mapped file alive (its pages count as RAM)
             value = t.to(dtype=dtype, copy=True) if dev == "cpu" else t.to(dtype)
             set_module_tensor_to_device(model, key, dev, value=value, dtype=dtype)
@@ -240,10 +259,13 @@ class MeshPadWrapper(MeshModelWrapper):
             dev = enc_dev if name.startswith("vision_tower") else self.device
             for bname, buf in list(module._buffers.items()):
                 if buf is not None and buf.device.type != "meta":
+                    if self.round_fp16 and buf.is_floating_point():
+                        buf = buf.to(torch.float16).to(buf.dtype)
                     module._buffers[bname] = buf.to(dev)
         leftovers = [n for n, p in model.named_parameters() if p.device.type == "meta"]
         if leftovers:
-            raise RuntimeError(f"MeshPad: parameters not in addition.pth: {leftovers[:10]}")
+            raise RuntimeError(f"{self.display_name}: parameters not in {self.checkpoint_file().name}: "
+                               f"{leftovers[:10]}")
 
         radio = model.vision_tower
         if enc_dev == "cpu":  # the checkpoint is fp16 anyway: nothing is lost by storing it so
@@ -252,14 +274,13 @@ class MeshPadWrapper(MeshModelWrapper):
         model.vision_tower = _Encoder(radio, enc_dev, self.device)
         model.eval()
 
-        speculator = MLPSpeculator(emb_dim=1024 * 4, inner_dim=0, vocab_size=args.n_discrete_size + 4, n_predict=2,
-                                   tie_weights=False, scale_input=False)
-        speculator.load_state_dict(torch.load(WEIGHTS / "speculator.pth", map_location="cpu", weights_only=True))
-        self.speculator = speculator.to(self.device, dtype=torch.float16 if half else torch.float32).eval()
+        self.speculator = self.load_speculator(args)
         self.model = model
-        return {"loaded": len(loaded), "missing": missing, "unexpected": unexpected, "encoder_device": enc_dev,
-                "params_encoder": count_parameters(radio), "params_decoder": count_parameters(model.transformer),
-                "params_speculator": count_parameters(self.speculator)}
+        info = {"loaded": len(loaded), "missing": missing, "unexpected": unexpected, "encoder_device": enc_dev,
+                "params_encoder": count_parameters(radio), "params_decoder": count_parameters(model.transformer)}
+        if self.speculator is not None:
+            info["params_speculator"] = count_parameters(self.speculator)
+        return info
 
     def stage_targets(self):
         m = self.model
@@ -272,19 +293,27 @@ class MeshPadWrapper(MeshModelWrapper):
         m = self.model
         return int(m.args.gen_n_max_triangles * m.face_per_token * m.max_seq_ratio + 3)
 
+    def sketch_image(self, strokes: np.ndarray) -> torch.Tensor:
+        return sketch_tensor(strokes)  # black strokes, as the 18 Nov integration measured (the demo suggests red)
+
+    def generate_kwargs(self, sampling: bool) -> dict:
+        return {"speculator": self.speculator, **(SAMPLING if sampling else GREEDY)}
+
     def generate_sketch(self, strokes: np.ndarray, max_new_tokens: Optional[int] = None, seed: int = 0,
-                        sampling: bool = True) -> GenerationResult:
-        """strokes: (224, 224) bool, True = black stroke (sketch.load_sketch / sketch.render_sketch)."""
+                        sampling: Optional[bool] = None) -> GenerationResult:
+        """strokes: (224, 224) bool, True = black stroke (sketch.load_sketch / sketch.render_sketch).
+        sampling: None = the model's own way (MeshPad: the demo's sampling; MeshInPainting: greedy)."""
         m = self.model
+        sampling = self.default_sampling if sampling is None else sampling
         full = self.max_new_tokens_full()
         limit = full if not max_new_tokens else min(full, int(max_new_tokens))
         m.max_generation_length = m.cond_length + limit
         torch.manual_seed(seed)
         cond = torch.tensor([[-1]], device=self.device)  # empty mesh: generation from scratch
-        data = {"image": sketch_tensor(strokes).to(self.device), "conditional_sequence": cond,
+        data = {"image": self.sketch_image(strokes).to(self.device), "conditional_sequence": cond,
                 "conditional_id_sequence": cond.clone()}
         with self.autocast():
-            out = m.generate(data, speculator=self.speculator, **(SAMPLING if sampling else GREEDY))
+            out = m.generate(data, **self.generate_kwargs(sampling))
         tri = out[0].float().cpu().numpy()  # (F, 3, 3), NaN rows = padding
         n_tokens = int((data["gen_sequence"][0] != m.pad_id).sum())
         failed = bool(np.isfinite(tri[-1, -1, -1]) and tri[-1, -1, -1] == 0)  # loop_detokenize's error mark

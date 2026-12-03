@@ -50,8 +50,9 @@ def put_upstream_on_path(repo_dir: Path, top_level_packages: tuple[str, ...] = (
     drop such stale entries before importing upstream code.
     """
     repo = str(repo_dir)
-    if repo not in sys.path:
-        sys.path.insert(0, repo)
+    if repo in sys.path:  # moved to the front: MeshPad and MeshInPainting both have a top-level "meshpad" package
+        sys.path.remove(repo)
+    sys.path.insert(0, repo)
     for pkg in top_level_packages:
         mod = sys.modules.get(pkg)
         if mod is not None:
