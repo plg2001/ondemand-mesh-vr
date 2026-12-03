@@ -856,7 +856,7 @@ and MeshPad, one per step (no speculator), and decodes **greedily**: the same sk
 reference weights are `ss_ctrl` (her README).
 
 ```powershell
-python models/setup_models.py --models meshinpainting      # her code (pinned) + ss_ctrl weights (3.1 GB) + RADIO
+python models/setup_models.py --models meshinpainting      # her code (pinned) + spec_long and ss_ctrl weights + RADIO
 python models/check_meshinpainting.py                      # our wrapper vs her own pipeline, box and chair
 python models/test_meshpad.py --model meshinpainting --scene   # the six objects of demo_room, on the GPU if any
 python -m edge.server --backend model --model meshinpainting --time-budget-s 240
@@ -903,6 +903,16 @@ On simple objects (3 December, as the model's author suggested) it is close to M
 round table come out wrong (`benchmarks/results/meshinpainting_semplici_20261203/` and `meshpad_semplici_20261203/`).
 `demo_room` gained those six simple objects on an outer ring (cylinder, microwave, trash can, monitor, laptop, round
 table); the first six are unchanged.
+
+**The `spec_long` weights** (3 December; **the default variant**, `--variant ss_ctrl` for the reference weights;
+EdgeControl: advanced options, variant): the same network
+trained together with its speculator, which adds y and z to every x the decoder writes, so it must be run with
+`speculator.pth` (IBM's `MLPSpeculator`, from fms-extras and foundation-model-stack at the commits of her README, cloned
+by `setup_models.py`). Checked against her pipeline: the same tokens (box 42, laptop 884). On the GT 1030 it needs about
+2.7x fewer decoder passes and makes 28-42 tokens/s instead of 13-17 (MeshPad: 36-38): the same sequence takes half the
+time (lamp 16.6 → 8.4 s, microwave 32 → 15 s), but it sometimes writes longer ones (laptop 139 → 884 tokens). Eight
+simple objects took 129 s instead of 210, the six scene objects 104 s instead of 133; the accuracy is about the same
+(better on the trash can, the tables and the chair, worse on the laptop, the box and the monitor).
 
 **Flat shading of the Edge meshes (2 December, all generative models).** The server's `.glb` used to carry positions
 only; glTFast then computes the normals with `Mesh.RecalculateNormals()`, averaging them over the triangles that share a

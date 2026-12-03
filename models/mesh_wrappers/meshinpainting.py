@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import os
 import sys
 import types
 from pathlib import Path
@@ -32,14 +33,20 @@ from typing import Optional
 import numpy as np
 import torch
 
-from .loading import CHECKPOINTS, THIRD_PARTY, put_upstream_on_path
+from .loading import CHECKPOINTS, THIRD_PARTY, bare_package, put_upstream_on_path
 from .meshpad import RADIO_CHECKPOINT, MeshPadWrapper, _quiet_build
 from .sketch import sketch_tensor
 
-WEIGHTS = CHECKPOINTS / "meshinpainting" / "ss_ctrl"
+WEIGHTS_ROOT = CHECKPOINTS / "meshinpainting"
+WEIGHTS = WEIGHTS_ROOT / "ss_ctrl"  # the reference model (her README)
+# spec_long (3 Dec): the same network trained with --joint_speculator (500 epochs, sequences up to 1800 tokens): the
+# decoder head was never trained on y and z, which come from its speculator (her validate_checkpoint.py and
+# profile_resources.py set MESHPAD_SPECULATOR=1 and pass speculator.pth for such runs).
+VARIANTS = ("spec_long", "ss_ctrl")  # the first is the default (3 Dec: spec_long, as fast again at the same accuracy)
 # generate_meshes.py --sample (not used by default: her reference decoding is greedy)
 SAMPLING = {"do_sample": True, "temperature": 0.8, "top_k": 50, "top_p": 0.95}
 _ALIAS = "third_party.MeshAnythingV2"
+_FMS_ALIAS = "third_party.fms_extras"  # her load_speculator: third_party.fms_extras.fms_extras...
 
 
 def _alias_meshanything() -> None:
@@ -55,6 +62,36 @@ def _alias_meshanything() -> None:
         sys.modules[f"{_ALIAS}.{sub}"] = sys.modules[sub]
 
 
+FMS_EXTRAS = THIRD_PARTY / "fms-extras-upstream"  # IBM's fms-extras at her README's commit (MeshPad uses a fork)
+FMS = THIRD_PARTY / "foundation-model-stack-upstream"  # IBM's foundation-model-stack at her README's commit
+
+
+def _alias_fms_extras():
+    """IBM's MLPSpeculator at the commits of her README (the fork MeshPad uses has another projection layout), also
+    under her import path ``third_party.fms_extras.fms_extras.models.speculator``.
+
+    speculator.py ends by registering an "hf" checkpoint adapter with fms's older interface (a function), which
+    foundation-model-stack at the README's commit no longer accepts (it wants a list of step names): that registration
+    only serves fms's model loader, never used here, so it is skipped while the module is imported."""
+    bare_package("fms", FMS / "fms")  # skip fms/__init__.py (it needs an installed ibm-fms package)
+    put_upstream_on_path(FMS_EXTRAS, ("fms_extras",))
+    if "fms_extras.models.speculator" not in sys.modules:
+        serialization = importlib.import_module("fms.utils.serialization")
+        real = serialization.register_adapter
+        serialization.register_adapter = lambda architecture, source, steps: (
+            None if callable(steps) else real(architecture, source, steps))
+        try:
+            importlib.import_module("fms_extras.models.speculator")
+        finally:
+            serialization.register_adapter = real
+    pkg = types.ModuleType(_FMS_ALIAS)
+    pkg.__path__ = [str(FMS_EXTRAS)]
+    sys.modules[_FMS_ALIAS] = pkg
+    for sub in ("fms_extras", "fms_extras.models", "fms_extras.models.speculator"):
+        sys.modules[f"{_FMS_ALIAS}.{sub}"] = sys.modules[sub]
+    return sys.modules["fms_extras.models.speculator"].MLPSpeculator
+
+
 class MeshInPaintingWrapper(MeshPadWrapper):
     name = "meshinpainting"
     display_name = "MeshInPainting"
@@ -62,20 +99,36 @@ class MeshInPaintingWrapper(MeshPadWrapper):
     default_sampling = False  # greedy, her reference decoding
     sketch_attempts = 1       # greedy: another attempt would give the same tokens
     round_fp16 = True
+    variants = VARIANTS
+
+    @property
+    def weights_dir(self) -> Path:
+        return WEIGHTS_ROOT / self.variant
+
+    @property
+    def uses_speculator(self) -> bool:
+        import yaml
+
+        path = self.weights_dir / "args.yaml"
+        return path.exists() and bool((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("joint_speculator"))
 
     # ------------------------------------------------------------------ metadata
     def weights_available(self):
-        files = [WEIGHTS / "addition.pth", WEIGHTS / "args.yaml", RADIO_CHECKPOINT]
+        w = self.weights_dir
+        files = [w / "addition.pth", w / "args.yaml", RADIO_CHECKPOINT] + ([w / "speculator.pth"] if self.uses_speculator else [])
         missing = [str(p) for p in files if not p.exists()]
         if missing:
-            return False, "missing " + ", ".join(missing) + " (run models/setup_models.py --models meshinpainting)"
-        return True, str(WEIGHTS)
+            return False, ("missing " + ", ".join(missing) + " (run models/setup_models.py --models meshinpainting "
+                           f"--meshinpainting-variants {self.variant})")
+        return True, str(self.weights_dir)
 
     def repo_available(self) -> bool:
-        return all((THIRD_PARTY / d).is_dir() for d in ("MeshInPainting", "MeshAnythingV2", "RADIO"))
+        need = ("MeshInPainting", "MeshAnythingV2", "RADIO") + (("fms-extras-upstream", "foundation-model-stack-upstream")
+                                                                if self.uses_speculator else ())
+        return all((THIRD_PARTY / d).is_dir() for d in need)
 
     def checkpoint_file(self) -> Path:
-        return WEIGHTS / "addition.pth"
+        return self.weights_dir / "addition.pth"
 
     def keep_fp32(self, key: str, t: torch.Tensor) -> bool:
         return t.dim() <= 1 or "embed" in key  # norms, biases, token / face-id embeddings
@@ -91,7 +144,7 @@ class MeshInPaintingWrapper(MeshPadWrapper):
     def _args(self):
         from meshpad.utils.checkpoint_config import read_args_file  # her reader (legacy field names)
 
-        return read_args_file(WEIGHTS / "args.yaml")
+        return read_args_file(self.weights_dir / "args.yaml")
 
     def instantiate_meta(self) -> torch.nn.Module:
         from accelerate import init_empty_weights
@@ -102,7 +155,14 @@ class MeshInPaintingWrapper(MeshPadWrapper):
             return MeshPadAdd(args)
 
     def load_speculator(self, args) -> Optional[torch.nn.Module]:
-        return None  # her reference model decodes without it (MESHPAD_SPECULATOR is off by default)
+        """ss_ctrl decodes without it; a --joint_speculator model needs it (her load_speculator: fp32 values)."""
+        if not self.uses_speculator:
+            return None
+        MLPSpeculator = _alias_fms_extras()
+        spec = MLPSpeculator(emb_dim=getattr(args, "hidden_size", 768) * 4, inner_dim=0,
+                             vocab_size=args.n_discrete_size + 4, n_predict=2, tie_weights=False, scale_input=False)
+        spec.load_state_dict(torch.load(self.weights_dir / "speculator.pth", map_location="cpu", weights_only=True))
+        return spec.to(self.device, torch.float32).eval()
 
     def stage_targets(self):
         m = self.model
@@ -115,7 +175,20 @@ class MeshInPaintingWrapper(MeshPadWrapper):
         return sketch_tensor(strokes, red=True)
 
     def generate_kwargs(self, sampling: bool) -> dict:
-        return dict(SAMPLING) if sampling else {}  # no kwargs = her greedy branch of MeshPadAdd.generate
+        # no extra kwargs = her greedy branch of MeshPadAdd.generate; speculator is its own parameter
+        return {"speculator": self.speculator, **(dict(SAMPLING) if sampling else {})}
+
+    def generate_sketch(self, strokes, max_new_tokens=None, seed=0, sampling=None):
+        """Her _sample uses a speculator only with MESHPAD_SPECULATOR=1 (read at every call)."""
+        old = os.environ.get("MESHPAD_SPECULATOR")
+        os.environ["MESHPAD_SPECULATOR"] = "1" if self.speculator is not None else "0"
+        try:
+            return super().generate_sketch(strokes, max_new_tokens, seed, sampling)
+        finally:
+            if old is None:
+                os.environ.pop("MESHPAD_SPECULATOR", None)
+            else:
+                os.environ["MESHPAD_SPECULATOR"] = old
 
 
 @contextlib.contextmanager

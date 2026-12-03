@@ -278,6 +278,7 @@ sealed class ServerPage : Page
         cbVariant.Items.Add(new Choice("", "predefinita"));
         if (model == "fastmesh") cbVariant.Items.AddRange(new object[] { new Choice("V1K", "V1K"), new Choice("V4K", "V4K") });
         if (model == "treemeshgpt") cbVariant.Items.AddRange(new object[] { new Choice("7bit", "7bit"), new Choice("9bit", "9bit") });
+        if (model == "meshinpainting") cbVariant.Items.AddRange(new object[] { new Choice("spec_long", "spec_long"), new Choice("ss_ctrl", "ss_ctrl") });
         SelectValue(cbVariant, current);
     }
 

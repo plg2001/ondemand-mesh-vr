@@ -57,9 +57,26 @@ def put_upstream_on_path(repo_dir: Path, top_level_packages: tuple[str, ...] = (
         mod = sys.modules.get(pkg)
         if mod is not None:
             origin = getattr(mod, "__file__", None) or ""
-            if not origin.startswith(repo):
+            if not origin.startswith(repo + os.sep):  # the whole folder: fms-extras is a prefix of fms-extras-upstream
                 for name in [n for n in sys.modules if n == pkg or n.startswith(pkg + ".")]:
                     del sys.modules[name]
+
+
+def bare_package(name: str, path: Path) -> None:
+    """Register ``name`` as a package over ``path`` without running its __init__.py (fms's wants an installed ibm-fms
+    package). MeshPad and MeshInPainting pin different foundation-model-stack commits: a package registered over
+    another folder is dropped with its submodules first."""
+    folder = str(path)
+    current = sys.modules.get(name)
+    if current is not None and list(getattr(current, "__path__", [])) == [folder]:
+        return
+    for mod in [n for n in sys.modules if n == name or n.startswith(name + ".")]:
+        del sys.modules[mod]
+    import types
+
+    pkg = types.ModuleType(name)
+    pkg.__path__ = [folder]
+    sys.modules[name] = pkg
 
 
 def sha256_file(path: Path, chunk: int = 1 << 22) -> str:

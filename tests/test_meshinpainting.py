@@ -12,11 +12,13 @@ from mesh_wrappers.loading import LOCK_FILE, count_parameters
 
 def test_meshinpainting_repositories_are_known_and_pinned():
     needed = setup_models.MODEL_REPOS["meshinpainting"]
-    assert set(needed) == {"meshinpainting", "meshanything", "radio"}
+    assert set(needed) == {"meshinpainting", "meshanything", "radio", "fms_mip", "fms_extras_mip"}
     lock = json.loads(LOCK_FILE.read_text(encoding="utf-8"))
     for key in needed:
         assert len(lock["repos"][key]["commit"]) == 40
-    assert set(setup_models.MESHINPAINTING_GDRIVE) == {"addition.pth", "args.yaml"}  # her speculator is unused
+    files = setup_models.MESHINPAINTING_GDRIVE
+    assert set(files["ss_ctrl"]) == {"addition.pth", "args.yaml"}  # greedy, no speculator
+    assert set(files["spec_long"]) == {"addition.pth", "args.yaml", "speculator.pth"}  # joint speculator
 
 
 def test_registry_knows_meshinpainting():
@@ -118,3 +120,39 @@ def test_meshpad_and_meshinpainting_in_one_process():
     kinds = [type(w().instantiate_meta().transformer).__name__
              for w in (MeshInPaintingWrapper, MeshPadWrapper, MeshInPaintingWrapper)]
     assert kinds[0] == kinds[2] == "ShapeLlama" and kinds[1] != "ShapeLlama"
+
+
+def test_spec_long_uses_ibm_speculator():
+    """spec_long was trained with --joint_speculator: its speculator comes from IBM's fms-extras at her README's
+    commit (MeshPad's fork stores the projections differently), and loads strictly."""
+    from mesh_wrappers.meshinpainting import FMS, FMS_EXTRAS, MeshInPaintingWrapper
+
+    w = MeshInPaintingWrapper(variant="spec_long")
+    if not (w.weights_available()[0] and FMS.is_dir() and FMS_EXTRAS.is_dir()):
+        pytest.skip("spec_long not installed (python models/setup_models.py --models meshinpainting)")
+    assert w.uses_speculator and not MeshInPaintingWrapper(variant="ss_ctrl").uses_speculator
+    import argparse
+
+    spec = w.load_speculator(argparse.Namespace(hidden_size=768, n_discrete_size=128))
+    assert 20e6 < sum(p.numel() for p in spec.parameters()) < 21e6
+
+
+def test_each_model_gets_its_own_speculator_class():
+    """MeshInPainting's MLPSpeculator is IBM's (third_party/fms-extras-upstream), MeshPad's the authors' fork
+    (third_party/fms-extras): loaded in one process, each wrapper must import its own (the folder names share a
+    prefix, which once kept the wrong one)."""
+    from mesh_wrappers.loading import THIRD_PARTY
+    from mesh_wrappers.meshinpainting import FMS, FMS_EXTRAS, _alias_fms_extras
+    from mesh_wrappers.meshpad import MeshPadWrapper
+
+    if not (FMS.is_dir() and FMS_EXTRAS.is_dir() and (THIRD_PARTY / "fms-extras").is_dir()
+            and MeshPadWrapper().repo_available()):
+        pytest.skip("MeshPad's and MeshInPainting's fms-extras not both cloned")
+    import inspect
+    from pathlib import Path
+
+    ibm = _alias_fms_extras()
+    assert Path(inspect.getfile(ibm)).is_relative_to(FMS_EXTRAS)
+    _, fork = MeshPadWrapper()._import_upstream()
+    assert Path(inspect.getfile(fork)).is_relative_to(THIRD_PARTY / "fms-extras")
+    assert Path(inspect.getfile(_alias_fms_extras())).is_relative_to(FMS_EXTRAS)

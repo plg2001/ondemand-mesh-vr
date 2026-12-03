@@ -148,6 +148,7 @@ def write_summary(out: Path, meta: dict, rows: list[dict]) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="meshpad", choices=["meshpad", "meshinpainting"])
+    ap.add_argument("--variant", default=None, help="MeshInPainting: spec_long (default, with its speculator) | ss_ctrl")
     ap.add_argument("--shapes", nargs="*", default=None, help=f"default: {' '.join(DEFAULT_SHAPES)} (if no --images)")
     ap.add_argument("--scene", action="store_true", help=f"the shapes of demo_room: {' '.join(SCENE_SHAPES)}")
     ap.add_argument("--images", nargs="*", default=None, help="sketch images (any size; strokes dark on light)")
@@ -175,13 +176,14 @@ def main(argv=None) -> int:
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
     precision = ("fp16-full" if device.startswith("cuda") else "fp32") if args.precision == "auto" else args.precision
     items = build_inputs(args)
-    out = args.out or ROOT / "benchmarks" / "results" / f"{args.model}_{dt.datetime.now():%Y%m%d_%H%M%S}"
+    out = args.out or ROOT / "benchmarks" / "results" / f"{args.model}{'_' + args.variant if args.variant else ''}_{dt.datetime.now():%Y%m%d_%H%M%S}"
     (out / "sketches").mkdir(parents=True, exist_ok=True)
     for item in items:
         (out / "sketches" / f"{item['name']}.png").write_bytes(sketch_to_png(item["strokes"]))
 
     attn = flash_shim.setup_attention(args.attn, device)
-    w = get_wrapper_class(args.model)(device=device, precision=precision, encoder_device=args.encoder_device)
+    w = get_wrapper_class(args.model)(variant=args.variant, device=device, precision=precision,
+                                      encoder_device=args.encoder_device)
     if not w.repo_available():
         raise SystemExit(f"{w.display_name} code not found: run python models/setup_models.py --models {args.model}")
     ok, msg = w.weights_available()
@@ -203,7 +205,8 @@ def main(argv=None) -> int:
     cuda_mem = CudaMemory(device)
 
     meta = {"started": dt.datetime.now().isoformat(timespec="seconds"), "model": args.model,
-            "model_display": w.display_name, "decoding": decoding, "device": device,
+            "model_display": w.display_name + (f" {w.variant}" if args.variant else ""), "variant": w.variant,
+            "speculator": getattr(w, "speculator", None) is not None, "decoding": decoding, "device": device,
             "device_name": torch.cuda.get_device_name(device) if device.startswith("cuda") else "cpu",
             "encoder_device": w.resolved_encoder_device(), "precision": precision, "attn": attn,
             "azimuth": args.azimuth, "elevation": args.elevation, "greedy": not sampling, "seeds": args.seeds,

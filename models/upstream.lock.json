@@ -39,6 +39,16 @@
       "dir": "third_party/MeshInPainting",
       "url": "https://github.com/Allyjuke96/MeshInPainting.git",
       "commit": "e061b8cb6a72df53ce199bfa96bdf4c17df9d248"
+    },
+    "fms_mip": {
+      "dir": "third_party/foundation-model-stack-upstream",
+      "url": "https://github.com/foundation-model-stack/foundation-model-stack.git",
+      "commit": "48001ac8a578072801ea3626dad8b649e733e797"
+    },
+    "fms_extras_mip": {
+      "dir": "third_party/fms-extras-upstream",
+      "url": "https://github.com/foundation-model-stack/fms-extras.git",
+      "commit": "16339f7c82255983d20dabf4807d124133be1d1c"
     }
   },
   "weights": {
@@ -110,6 +120,24 @@
       "path": "checkpoints/meshinpainting/ss_ctrl/args.yaml",
       "bytes": 1383,
       "sha256": "e13e7d7c1b27e0009a5b14eba2f2d06a4daa1fdf6d113013c0a3806d2deab336"
+    },
+    "meshinpainting/spec_long/addition.pth": {
+      "source": "gdrive://1DOHM38z_yMN6mnitJSQa9m8UgkQvThSP",
+      "path": "checkpoints/meshinpainting/spec_long/addition.pth",
+      "bytes": 3218181637,
+      "sha256": "65237cb32b6b082c36b94e101c89e35e86033034ddf9f4f248fbcaa87cf91d38"
+    },
+    "meshinpainting/spec_long/args.yaml": {
+      "source": "gdrive://1Ct7i1Y0yjmxW93OvMdzZ1vb_Ad_eITdr",
+      "path": "checkpoints/meshinpainting/spec_long/args.yaml",
+      "bytes": 1704,
+      "sha256": "44d455aede05bb35f8fc5fa94a178f26cd1ee13ac83884310d6af9c0f792f437"
+    },
+    "meshinpainting/spec_long/speculator.pth": {
+      "source": "gdrive://12_YCwRCckP_7aajMt5MDcEvujWwSTvoP",
+      "path": "checkpoints/meshinpainting/spec_long/speculator.pth",
+      "bytes": 82038690,
+      "sha256": "ab13568298e72772d1153fe98cf177504c2128a94c357611e35e5215f82ddd9c"
     }
   }
 }

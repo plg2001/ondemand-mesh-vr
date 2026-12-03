@@ -37,7 +37,7 @@ import torch
 import yaml
 
 from .base import GenerationResult, MeshModelWrapper
-from .loading import CHECKPOINTS, THIRD_PARTY, count_parameters, hf_file, put_upstream_on_path
+from .loading import CHECKPOINTS, THIRD_PARTY, bare_package, count_parameters, hf_file, put_upstream_on_path
 from .sketch import sketch_tensor
 
 WEIGHTS = CHECKPOINTS / "meshpad" / "addition"
@@ -148,11 +148,8 @@ class MeshPadWrapper(MeshModelWrapper):
 
     # ------------------------------------------------------------------ upstream code
     def _import_upstream(self):
-        if "fms" not in sys.modules:  # skip fms/__init__.py (it needs an installed ibm-fms package)
-            pkg = types.ModuleType("fms")
-            pkg.__path__ = [str(THIRD_PARTY / "foundation-model-stack" / "fms")]
-            sys.modules["fms"] = pkg
-        put_upstream_on_path(THIRD_PARTY / "fms-extras")
+        bare_package("fms", THIRD_PARTY / "foundation-model-stack" / "fms")  # skip fms/__init__.py (ibm-fms)
+        put_upstream_on_path(THIRD_PARTY / "fms-extras", ("fms_extras",))  # MeshInPainting's is IBM's original
         put_upstream_on_path(THIRD_PARTY / "MeshAnythingV2")  # meshanything_train (coordinate discretisation)
         put_upstream_on_path(self.repo_dir, ("meshpad",))
         from fms_extras.models.speculator import MLPSpeculator

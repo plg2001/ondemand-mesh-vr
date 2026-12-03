@@ -361,7 +361,8 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="meshanything | fastmesh | treemeshgpt (point clouds) | meshpad | meshinpainting (sketch images)")
     p.add_argument("--encoder-device", default="auto",
                    help="MeshPad, MeshInPainting: device of the RADIO image encoder; auto = CPU when the GPU has less than 6 GB")
-    p.add_argument("--variant", default=None, help="FastMesh: V1K | V4K; TreeMeshGPT: 7bit | 9bit")
+    p.add_argument("--variant", default=None,
+                   help="FastMesh: V1K | V4K; TreeMeshGPT: 7bit | 9bit; MeshInPainting: spec_long (default, with its speculator) | ss_ctrl")
     p.add_argument("--device", default="auto", help="auto | cpu | cuda")
     p.add_argument("--precision", default="auto",
                    choices=("auto", "fp32", "fp16", "bf16", "fp16-full", "bf16-full"),

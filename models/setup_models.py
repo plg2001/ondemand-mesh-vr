@@ -18,9 +18,10 @@ for interactive editing and is not downloaded) and RADIO v2.5-H from Hugging Fac
 (checkpoints/torch/hub/checkpoints).
 
 MeshInPainting (Allyjuke96/MeshInPainting, Claudia's MeshPad fork: same RADIO, a Llama decoder) needs its own code,
-MeshAnythingV2 (meshanything_train) and RADIO; weights: the reference model `ss_ctrl` (addition.pth, which holds RADIO's
-weights too, and args.yaml; its speculator is not used by greedy generation) from the author's Google Drive, and RADIO's
-torch.hub file as for MeshPad (its hub code reads the architecture from it).
+MeshAnythingV2 (meshanything_train), RADIO and, for the speculator of `spec_long`, IBM's foundation-model-stack and
+fms-extras at the commits of its README; weights from the author's Google Drive: `ss_ctrl` (the reference model:
+addition.pth, which holds RADIO's weights too, and args.yaml) and `spec_long` (trained with its speculator: + speculator.pth),
+and RADIO's torch.hub file as for MeshPad (its hub code reads the architecture from it).
 """
 from __future__ import annotations
 
@@ -42,6 +43,9 @@ REPOS = {
     "meshinpainting": ("MeshInPainting", "https://github.com/Allyjuke96/MeshInPainting.git"),
     "fms":("foundation-model-stack", "https://github.com/foundation-model-stack/foundation-model-stack.git"),
     "fms_extras": ("fms-extras", "https://github.com/DerKleineLi/fms-extras.git"),
+    # MeshInPainting's speculator: IBM's originals at the commits of its README (MeshPad uses the fork above)
+    "fms_mip": ("foundation-model-stack-upstream", "https://github.com/foundation-model-stack/foundation-model-stack.git"),
+    "fms_extras_mip": ("fms-extras-upstream", "https://github.com/foundation-model-stack/fms-extras.git"),
     "radio": ("RADIO", "https://github.com/NVlabs/RADIO.git"),
 }
 MODEL_REPOS = {  # --models choice -> repositories it needs
@@ -49,7 +53,7 @@ MODEL_REPOS = {  # --models choice -> repositories it needs
     "fastmesh": ["fastmesh"],
     "treemeshgpt": ["treemeshgpt"],
     "meshpad": ["meshpad", "meshanything", "fms", "fms_extras", "radio"],
-    "meshinpainting": ["meshinpainting", "meshanything", "radio"],
+    "meshinpainting": ["meshinpainting", "meshanything", "radio", "fms_mip", "fms_extras_mip"],
 }
 HF_WEIGHTS = {
     "meshanything": [("Yiwen-ntu/meshanythingv2", ["config.json", "model.safetensors"]),
@@ -65,8 +69,12 @@ MESHPAD_GDRIVE = {"addition.pth": "1wLK6kvgcXQof8dQXm4KVEJb2op9bhTxc",
                   "args.yaml": "1ffEswu6GWwYQw5YSy1m5beSjTgLF-IHU",
                   "speculator.pth": "1XKmjkAaEY3mbHZ1anD0MjcfQQkCXVod0"}
 # MeshInPainting's reference model: the ss_ctrl folder of the README's Google Drive link (speculator.pth not needed)
-MESHINPAINTING_GDRIVE = {"addition.pth": "11K5SHEG0QprgUsKgt-ewqVpQIbB3Aq_Q",
-                         "args.yaml": "1HAMK3_jHPcLQl-icRJZRreYfYs1e-Dmq"}
+MESHINPAINTING_GDRIVE = {
+    "ss_ctrl": {"addition.pth": "11K5SHEG0QprgUsKgt-ewqVpQIbB3Aq_Q", "args.yaml": "1HAMK3_jHPcLQl-icRJZRreYfYs1e-Dmq"},
+    # 3 Dec: trained with --joint_speculator, so generated with its speculator
+    "spec_long": {"addition.pth": "1DOHM38z_yMN6mnitJSQa9m8UgkQvThSP", "args.yaml": "1Ct7i1Y0yjmxW93OvMdzZ1vb_Ad_eITdr",
+                  "speculator.pth": "12_YCwRCckP_7aajMt5MDcEvujWwSTvoP"},
+}
 RADIO_URL = "https://huggingface.co/nvidia/RADIO/resolve/main/radio_v2.5-h.pth.tar"  # RESOURCE_MAP["radio_v2.5-h"]
 
 
@@ -188,8 +196,9 @@ def download_meshpad(lock: dict) -> None:
     download_radio(lock)
 
 
-def download_meshinpainting(lock: dict) -> None:
-    download_gdrive_folder(CHECKPOINTS / "meshinpainting" / "ss_ctrl", MESHINPAINTING_GDRIVE, lock)
+def download_meshinpainting(lock: dict, variants=("ss_ctrl",)) -> None:
+    for variant in variants:
+        download_gdrive_folder(CHECKPOINTS / "meshinpainting" / variant, MESHINPAINTING_GDRIVE[variant], lock)
     download_radio(lock)
 
 
@@ -220,6 +229,8 @@ def main() -> None:
     ap.add_argument("--update", action="store_true", help="move repos to latest upstream HEAD and re-pin")
     ap.add_argument("--tmg-variants", nargs="+", default=["7bit"], choices=list(TMG_GDRIVE))
     ap.add_argument("--fastmesh-variants", nargs="+", default=["V1K"], choices=["V1K", "V4K"])
+    ap.add_argument("--meshinpainting-variants", nargs="+", default=list(MESHINPAINTING_GDRIVE),
+                    choices=list(MESHINPAINTING_GDRIVE))
     args = ap.parse_args()
 
     THIRD_PARTY.mkdir(exist_ok=True)
@@ -241,7 +252,7 @@ def main() -> None:
             download_hf("meshpad", lock, args.update)
             download_meshpad(lock)
         elif key == "meshinpainting":
-            download_meshinpainting(lock)
+            download_meshinpainting(lock, args.meshinpainting_variants)
         else:
             for v in args.tmg_variants:
                 download_tmg(v, lock)
