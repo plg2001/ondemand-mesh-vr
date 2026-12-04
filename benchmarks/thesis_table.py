@@ -38,7 +38,7 @@ RUNS = (
     ("MeshPad", "Quest GPU fp16", "20261125_111956_device"),
     ("MeshInPainting", "Edge", "20261203_162048_wifi"),
     ("MeshInPainting", "Quest CPU fp32", "20261204_152416_device"),
-    ("MeshInPainting", "Quest GPU fp32", "20261203_174056_device"),
+    ("MeshInPainting", "Quest GPU fp32", "20261204_170827_device"),
     ("MeshAnything V2", "Edge", "20261111_160430_wifi"),
     ("MeshAnything V2", "Quest CPU fp32", "20261130_113012_device"),
     ("FastMesh", "Quest CPU fp32", "20261204_161423_device"),
