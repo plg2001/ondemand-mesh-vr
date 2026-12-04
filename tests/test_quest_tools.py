@@ -265,3 +265,31 @@ def test_device_session_copies_only_what_is_missing_and_writes_its_own_settings(
     assert json.loads(headset.files[ONDEVICE_JSON]) == settings == quest.ondevice_settings(args)
     assert (settings["backend"], settings["precision"], settings["speculator"], settings["objects"]) == \
         ("cpu", "fp32", False, ["box_01", "lamp_01"])
+
+
+def test_progress_lines_of_the_app_log():
+    parse = quest.ProgressPrinter.parse
+    assert parse("12-04 15:24:44.126 I/Unity   ( 1234): [Progress] box_01: requested on the headset") == \
+        "15:24:44  box_01: requested on the headset"
+    assert parse("12-04 15:24:47.900 I/Unity   ( 1234): [Progress] box_01: done in 3.3 s, 12 triangles\n") == \
+        "15:24:47  box_01: done in 3.3 s, 12 triangles"
+    assert parse("12-04 15:24:47.900 I/Unity   ( 1234): [PointCloudScene] box_01: in view -> mesh") is None
+    old = ("12-04 15:26:13.113 I/Unity   ( 1234): [PointCloudScene] box_01: in view -> mesh shown in 22300 ms "
+           "(waited 19000 ms before its request) | generated on the headset (x) | meshes shown 3/6")
+    assert parse(old) == "15:26:13  box_01: done (mesh 22.3 s after it came into view)"
+    assert parse(old.replace("generated on the headset (x)", "from the cache, no request")) is None
+
+
+def test_session_turns_the_wear_sensor_off_and_back_on():
+    calls = []
+
+    class FakeAdb:
+        def shell(self, *args):
+            calls.append(args)
+            return ""
+
+    quest.set_wear_sensor(FakeAdb(), on=False)
+    quest.set_wear_sensor(FakeAdb(), on=True)
+    assert calls == [("input", "keyevent", "KEYCODE_WAKEUP"),
+                     ("am", "broadcast", "-a", "com.oculus.vrpowermanager.prox_close"),
+                     ("am", "broadcast", "-a", "com.oculus.vrpowermanager.automation_disable")]

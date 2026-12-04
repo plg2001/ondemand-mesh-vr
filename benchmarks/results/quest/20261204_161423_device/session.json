@@ -1,0 +1,39 @@
+{
+  "link": "device",
+  "server_url": null,
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1796397263.3014758,
+  "ended_pc": 1796398651.8700876,
+  "clock_offset_s": {
+    "start": 3.498,
+    "end": 3.542
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "(no server)",
+  "app_restarted": true,
+  "fps_rows": 1373,
+  "ondevice": {
+    "model": "fastmesh",
+    "package": "ondevice/fastmesh",
+    "backend": "cpu",
+    "precision": "fp32",
+    "encoder": "start",
+    "speculator": false,
+    "sync_readback": false,
+    "max_new_tokens": 4000,
+    "time_budget_s": 2000.0,
+    "attempts": 1,
+    "seed": 0,
+    "scene": "demo_room",
+    "objects": [
+      "box_01",
+      "chair_01",
+      "table_01",
+      "bookcase_01",
+      "lamp_01",
+      "bench_01"
+    ],
+    "all_objects": true
+  }
+}

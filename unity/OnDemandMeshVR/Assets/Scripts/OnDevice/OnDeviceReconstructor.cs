@@ -35,6 +35,7 @@ namespace OnDevice
         public string scene = "demo_room";
         public string conditions = "";               // encoder pc: cond_<scene>.safetensors in the package
         public string[] objects;                     // only these object ids (empty = all), as the server's --objects
+        public bool all_objects;                     // generate every object one after the other, in view or not (quest.py --all-objects)
 
         /// <summary>The object is one of those to generate (all, if the list is empty).</summary>
         public bool Serves(string objectId) => objects == null || objects.Length == 0 || Array.IndexOf(objects, objectId) >= 0;
@@ -60,7 +61,8 @@ namespace OnDevice
                 var s = JsonUtility.FromJson<OnDeviceSettings>(File.ReadAllText(path));
                 Debug.Log($"[OnDevice] {path}: {s.model}, {s.backend}, {s.precision}, encoder {s.encoder}, " +
                           $"speculator {s.speculator}, at most {s.max_new_tokens} tokens / {s.time_budget_s:F0} s, " +
-                          $"objects {(s.objects == null || s.objects.Length == 0 ? "all" : string.Join(", ", s.objects))}");
+                          $"objects {(s.objects == null || s.objects.Length == 0 ? "all" : string.Join(", ", s.objects))}" +
+                          (s.all_objects ? ", all of them one after the other, in view or not" : ""));
                 return s;
             }
             catch (Exception e)

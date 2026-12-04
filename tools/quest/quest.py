@@ -417,7 +417,8 @@ def ondevice_settings(args) -> dict:
             "precision": args.precision, "encoder": args.encoder, "speculator": speculator,
             "sync_readback": args.sync_readback, "max_new_tokens": args.max_new_tokens,
             "time_budget_s": args.time_budget_s, "attempts": args.attempts if meshpad else 1, "seed": args.seed,
-            "scene": args.scene, "objects": [o for o in (args.objects or "").split(",") if o]}
+            "scene": args.scene, "objects": [o for o in (args.objects or "").split(",") if o],
+            "all_objects": bool(getattr(args, "all_objects", False))}
 
 
 def remote_text(adb: Adb, path: str) -> str:
@@ -507,7 +508,8 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
           + (f", speculator {'on' if settings['speculator'] else 'off'}" if args.model == "meshpad" else
              ", greedy" if args.model == "meshanything" else
              f", {manifest.get('variant', '')}, greedy" if args.model == "meshinpainting" else f", sampled (seed {args.seed})")
-          + f", objects {', '.join(settings['objects']) or 'all'}.")
+          + f", objects {', '.join(settings['objects']) or 'all'}"
+          + (", all of them one after the other, in view or not" if settings["all_objects"] else "") + ".")
     return settings
 
 
@@ -672,6 +674,67 @@ class FpsRecorder:
             self.thread.join(timeout=5)
 
 
+class ProgressPrinter:
+    """Follows the app's Unity log and prints its "[Progress]" lines (an object requested, done or failed) in this
+    console while the session runs: `[session] 15:24:44  box_01: requested on the headset`."""
+
+    MARK = "[Progress] "
+
+    def __init__(self, adb: Adb):
+        self.adb = adb
+        self.proc: Optional[subprocess.Popen] = None
+        self.thread: Optional[threading.Thread] = None
+        self.done: set[str] = set()
+
+    @classmethod
+    def parse(cls, line: str) -> Optional[str]:
+        """'12-04 15:24:44.126 I/Unity   ( 1234): [Progress] box_01: done in 3.3 s' -> '15:24:44  box_01: done in 3.3 s'."""
+        m = re.match(r"\s*\d\d-\d\d\s+(\d\d:\d\d:\d\d)", line)
+        when = m.group(1) + "  " if m else ""
+        i = line.find(cls.MARK)
+        if i >= 0:
+            return when + line[i + len(cls.MARK):].strip()
+        # an APK older than the "[Progress]" lines logs only the mesh shown (not from the cache)
+        old = re.search(r"\[PointCloudScene\] (\S+): in view -> mesh shown in (\d+) ms [^|]*\| (?!from the cache)", line)
+        return f"{when}{old.group(1)}: done (mesh {int(old.group(2)) / 1000:.1f} s after it came into view)" if old else None
+
+    def start(self) -> None:
+        self.proc = subprocess.Popen([self.adb.path, "logcat", "-T", "1", "-v", "time", "-s", "Unity:I"],
+                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                     encoding="utf-8", errors="replace")
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        for line in self.proc.stdout:
+            text = self.parse(line)
+            if not text:
+                continue
+            m = re.match(r"(?:\d\d:\d\d:\d\d  )?(\S+): done", text)
+            if m:
+                self.done.add(m.group(1))
+                text += f"  [{len(self.done)} done]"
+            print(f"[session] {text}", flush=True)
+
+    def stop(self) -> None:
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+        if self.thread:
+            self.thread.join(timeout=5)
+
+
+WEAR_SENSOR_OFF = "com.oculus.vrpowermanager.prox_close"     # the headset behaves as worn: no pause when put down
+WEAR_SENSOR_ON = "com.oculus.vrpowermanager.automation_disable"  # back to normal (a reboot does it too)
+
+
+def set_wear_sensor(adb: Adb, on: bool) -> None:
+    """The Quest pauses the app when its proximity sensor says nobody wears it. During a session it is turned off,
+    so the headset can rest on a table facing the objects while they are generated."""
+    if not on:
+        adb.shell("input", "keyevent", "KEYCODE_WAKEUP")  # turning the sensor off does not wake a headset in standby
+    adb.shell("am", "broadcast", "-a", WEAR_SENSOR_ON if on else WEAR_SENSOR_OFF)
+
+
 def wait_for_server(url: str, seconds: float = 30) -> bool:
     deadline = time.time() + seconds
     while time.time() < deadline:
@@ -814,6 +877,11 @@ def cmd_session(adb: Adb, args) -> int:
     started = time.time()
     fps = FpsRecorder(adb, dest / "fps.csv", package)
     fps.start()
+    progress = ProgressPrinter(adb)  # objects requested / done / failed, printed as they happen
+    progress.start()
+    set_wear_sensor(adb, on=False)
+    print("Wear sensor off until the end of the session: the headset keeps running when put down "
+          "(leave it facing the objects).")
     if not args.no_restart:
         start_app(adb, package, restart=True)
         print("App restarted on the headset.")
@@ -830,7 +898,9 @@ def cmd_session(adb: Adb, args) -> int:
                       flush=True)
             else:
                 print(f"[session] {time.time() - started:4.0f} s, no fps line from the app yet "
-                      f"({fps.rows} from other processes)", flush=True)
+                      f"({fps.rows} from other processes)"
+                      + (": the headset is probably in standby, press its power button or put it on"
+                         if time.time() - started > 30 else ""), flush=True)
 
     threading.Thread(target=report_fps, daemon=True).start()
     try:
@@ -840,6 +910,9 @@ def cmd_session(adb: Adb, args) -> int:
     ended = time.time()
     stop.set()
     fps.stop()
+    progress.stop()
+    set_wear_sensor(adb, on=True)
+    print("Wear sensor back on.")
 
     # 4. results
     offset_end = clock_offset(adb)
@@ -891,6 +964,8 @@ def add_ondevice_options(p) -> None:
                    help="meshpad or meshinpainting (from the objects' sketches), meshanything (MeshAnything V2) or "
                         "fastmesh (FastMesh), from their points")
     p.add_argument("--backend", default="gpu", choices=("gpu", "cpu"), help="Sentis backend on the headset")
+    p.add_argument("--all-objects", action="store_true",
+                   help="generate every object one after the other, in view or not (no need to look at them)")
     p.add_argument("--precision", default="fp16", choices=("fp16", "fp32"),
                    help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32")
     p.add_argument("--encoder", default="start", choices=("start", "demand", "pc"),

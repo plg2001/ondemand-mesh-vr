@@ -33,7 +33,7 @@ sealed class DevicePage : Page
     readonly ToolTip tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 400 };
     readonly Dictionary<string, Label> values = new Dictionary<string, Label>();
     ComboBox cbModel, cbBackend, cbPrecision, cbEncoder;
-    CheckBox chkSpeculator, chkSync;
+    CheckBox chkSpeculator, chkSync, chkUnseen;
     Label lblInput;
     RadioButton rbAll, rbOnly;
     readonly List<CheckBox> objectChecks = new List<CheckBox>();
@@ -98,7 +98,11 @@ sealed class DevicePage : Page
             objectChecks.Add(check);
             objectsGrid.Controls.Add(check);
         }
-        var which = Make.Section("Quali oggetti", rbAll, rbOnly, objectsGrid);
+        chkUnseen = Make.Check("anche senza guardarli");
+        chkUnseen.Margin = new Padding(0, Theme.S(6), 0, 0);
+        tips.SetToolTip(chkUnseen, "--all-objects: l'app li genera tutti uno dopo l'altro, ovunque guardi il visore " +
+                                   "(si può appoggiare); altrimenti solo quelli inquadrati, come nella tesi.");
+        var which = Make.Section("Quali oggetti", rbAll, rbOnly, objectsGrid, chkUnseen);
         tips.SetToolTip(rbOnly, "--objects: l'app genera solo questi (e all'avvio codifica solo i loro schizzi); gli altri restano schizzi.");
 
         // the package here and on the headset
@@ -150,7 +154,7 @@ sealed class DevicePage : Page
         cbModel.SelectedIndexChanged += (s, e) => ApplyModel();
         foreach (var combo in new[] { cbModel, cbBackend, cbPrecision, cbEncoder })
             combo.SelectedIndexChanged += (s, e) => Changed();
-        foreach (var check in new[] { chkSpeculator, chkSync })
+        foreach (var check in new[] { chkSpeculator, chkSync, chkUnseen })
             check.CheckedChanged += (s, e) => Changed();
         foreach (var number in new[] { nBudget, nTokens })
             number.ValueChanged += (s, e) => Changed();
@@ -242,6 +246,7 @@ sealed class DevicePage : Page
                            "--time-budget-s", Cmd.Num(nBudget.Value), "--export" });
         if (IsMeshPad && !chkSpeculator.Checked) a.Add("--no-speculator");
         if (chkSync.Checked) a.Add("--sync-readback");
+        if (chkUnseen.Checked) a.Add("--all-objects");
         if (rbOnly.Checked && SelectedObjects().Count > 0) a.AddRange(new[] { "--objects", string.Join(",", SelectedObjects()) });
         return a;
     }
@@ -353,6 +358,7 @@ sealed class DevicePage : Page
         SelectValue(cbEncoder, s.Get("od_encoder", "start"));
         chkSpeculator.Checked = s.GetBool("od_speculator", true);
         chkSync.Checked = s.GetBool("od_sync", false);
+        chkUnseen.Checked = s.GetBool("od_all_objects", true);
         nBudget.Value = Math.Max(nBudget.Minimum, Math.Min(nBudget.Maximum, s.GetDecimal("od_budget", 300)));
         nTokens.Value = Math.Max(nTokens.Minimum, Math.Min(nTokens.Maximum, s.GetDecimal("od_tokens", 4000)));
         var chosen = new HashSet<string>(s.Get("od_objects", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
@@ -371,6 +377,7 @@ sealed class DevicePage : Page
         s.Set("od_encoder", Value(cbEncoder));
         s.Set("od_speculator", chkSpeculator.Checked);
         s.Set("od_sync", chkSync.Checked);
+        s.Set("od_all_objects", chkUnseen.Checked);
         s.Set("od_budget", nBudget.Value);
         s.Set("od_tokens", nTokens.Value);
         s.Set("od_objects_mode", rbOnly.Checked ? "only" : "all");

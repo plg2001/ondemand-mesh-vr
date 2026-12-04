@@ -352,13 +352,18 @@ def summarize(folder: Path) -> str:
     return "\n".join(lines)
 
 
+STARTUP_MAX_S = 15  # one sample per second; launches measured so far: 1-2 s
+
+
 def split_startup(app_fps: list[dict], target: float) -> tuple[list[dict], list[dict]]:
     """Leading samples of the app's launch (black frames, system shell handing over, a first App time of minutes)
-    up to the first second at >= 90% of the target with no stale frame."""
-    for i, r in enumerate(app_fps):
+    up to the first second at >= 90% of the target with no stale frame, at most STARTUP_MAX_S samples: an app that
+    starts generating at once on the headset (all_objects) never reaches the target until the end."""
+    for i, r in enumerate(app_fps[:STARTUP_MAX_S]):
         if (_f(r, "fps") or 0) >= 0.9 * target and not (_f(r, "stale") or 0):
             return app_fps[:i], app_fps[i:]
-    return app_fps, []
+    n = min(len(app_fps), STARTUP_MAX_S)
+    return app_fps[:n], app_fps[n:]
 
 
 def accuracy_lines(server: list[dict]) -> list[str]:

@@ -489,6 +489,10 @@ public class PointCloudScene : MonoBehaviour
         }
     }
 
+    /// <summary>ondevice.json all_objects: every object counts as in view, so the headset generates them all one after
+    /// the other wherever it looks (a measured run nobody watches; the visible-to-mesh times then mean nothing).</summary>
+    bool AllObjects => _onDevice != null && _onDevice.Settings.all_objects;
+
     void OnDemandStep()
     {
         var cam = CurrentCamera();
@@ -504,7 +508,8 @@ public class PointCloudScene : MonoBehaviour
                 continue;
             var b = o.WorldBounds;
             b.Expand(2f * viewMargin);
-            var visible = Vector3.Distance(camPos, b.center) <= maxDistance && GeometryUtility.TestPlanesAABB(_planes, b);
+            var visible = (AllObjects && _onDevice.Settings.Serves(o.objectId)) ||  // not the objects left out
+                          (Vector3.Distance(camPos, b.center) <= maxDistance && GeometryUtility.TestPlanesAABB(_planes, b));
             if (visible)
             {
                 // A waiting period starts when the object enters the view with none pending, or after it was away
@@ -597,6 +602,8 @@ public class PointCloudScene : MonoBehaviour
     {
         var request = new InFlightRequest { Object = o, Since = Time.realtimeSinceStartupAsDouble };
         _inFlight.Add(request);
+        // "[Progress]" lines: quest.py session prints them in the PC's console (requested / done / failed)
+        Debug.Log($"[Progress] {o.objectId}: requested {(_onDevice != null ? "on the headset" : "to the Edge")}");
         var durationKey = DurationKey(o);  // fixed now: the server's model cannot change during the request
         try
         {
@@ -619,6 +626,8 @@ public class PointCloudScene : MonoBehaviour
                 if (o.NotServedByChoice)
                     return;  // the server serves only some objects (--objects): counted as "not served", no alarm
                 var next = o.WillRetry ? $"retry in {RetryPause(o):F0} s" : $"{o.LastFailure}, not retried";
+                Debug.Log($"[Progress] {o.objectId}: failed after {(Time.realtimeSinceStartupAsDouble - request.Since):F1} s, " +
+                          $"{o.LastError.Split('\n')[0]} ({next})");
                 _lastEvent = $"<color=#ff6060>{o.objectId}: {o.LastError.Split('\n')[0]}</color> ({next})";
                 return;
             }
@@ -647,6 +656,8 @@ public class PointCloudScene : MonoBehaviour
         {
             if (o.NotServedByChoice)
                 return;  // not one of ondevice.json's objects: counted as "not served", no alarm
+            Debug.Log($"[Progress] {o.objectId}: failed after {r.TotalMs / 1000:F1} s, {r.Error} " +
+                      $"({o.LastFailure}{(o.WillRetry ? $", retry in {RetryPause(o):F0} s" : ", not retried")})");
             _lastEvent = $"<color=#ff6060>{o.objectId}: {r.Error}</color> ({o.LastFailure}" +
                          $"{(o.WillRetry ? $", retry in {RetryPause(o):F0} s" : ", not retried")})";
             return;
@@ -695,6 +706,9 @@ public class PointCloudScene : MonoBehaviour
         o.VisibleSince = -1;  // served: the next waiting period starts the next time it needs a mesh
         var inView = _objects.Count(x => x != null && x.inView);
         var shown = _objects.Count(x => x != null && x.state == SceneObject.State.MeshReady);
+        if (source != "cache")
+            Debug.Log($"[Progress] {o.objectId}: done in {roundTripMs / 1000:F1} s, {o.MeshTriangles} triangles " +
+                      $"(in view -> mesh {visibleToMeshMs / 1000:F1} s)");
         Debug.Log($"[PointCloudScene] {o.objectId}: in view -> mesh shown in {visibleToMeshMs:F0} ms " +
                   $"(waited {waitedMs:F0} ms before its request) | {how} | meshes shown {shown}/{_objects.Count}");
         _lastEvent = panelLine == null ? $"{o.objectId}: {visibleToMeshMs:F0} ms (cache)"
@@ -715,7 +729,7 @@ public class PointCloudScene : MonoBehaviour
     {
         var sb = new StringBuilder();
         sb.Append($"<b>On-demand mesh</b>   {_fps:F0} fps   mode {mode}   input {(_sketchesInUse ? "sketch" : "points")}   " +
-                  $"sticks {(_locomotionOff >= 0 ? "off" : "on")}\n");
+                  $"sticks {(_locomotionOff >= 0 ? "off" : "on")}{(AllObjects ? "   all objects" : "")}\n");
         if (_onDevice != null)
             sb.Append(_onDevice.State switch
             {

@@ -26,6 +26,7 @@ Documentation (the documents in `docs/` are in Italian):
 - [`docs/requisiti_calcolo.md`](docs/requisiti_calcolo.md): analysis of VRAM/RAM, bandwidth, FLOPs and energy, and incompatibilities with ARM64/Horizon OS.
 - [`docs/metodologia_benchmark.md`](docs/metodologia_benchmark.md): how measurements are taken, the estimation formulas and their limits.
 - [`docs/risultati_benchmark.md`](docs/risultati_benchmark.md): tables generated from the reports in `benchmarks/results/final_*`.
+- [`docs/tabella_tesi.md`](docs/tabella_tesi.md): Edge against the headset (CPU and GPU) for every model tried on the Quest 2, generated from the sessions by `python -m benchmarks.thesis_table`.
 
 **In short (Phase 1):**
 - **Cost independent of density.** The cost is dominated by autoregressive decoding, which is
@@ -452,6 +453,13 @@ Practical notes for sessions:
 - to finish, **always «Termina e salva»** (end and save; from a terminal: Enter), never «Interrompi» (stop) or the X:
   this is the only way the results are saved. Taking the headset off first is also fine: only the fps of the last
   seconds are lost (in standby nothing is drawn);
+- during a session the headset's wear sensor is off (`adb shell am broadcast -a com.oculus.vrpowermanager.prox_close`):
+  put down facing the objects, it keeps running and generating; «Termina e salva» turns it back on (`automation_disable`;
+  after «Termina senza salvare» a reboot of the headset does it). The console prints every object completed, with a
+  count (`[3 done]`);
+- «anche senza guardarli» (Sul visore; `quest.py ondevice push|session device --all-objects`, ondevice.json
+  `all_objects`): the headset generates every object one after the other, in view or not, so it can rest on a table;
+  the times «from entering the view» then mean nothing, the generation times are the same;
 - for a real model: «Modello generativo» (generative model), MeshAnything V2, give up after 300 s, the box only. On the
   GT 1030 MeshAnything V2 reconstructs the box in about 70 s and does not finish the other shapes in 5 minutes;
   `--objects` («Solo questi», only these) refuses the other objects at once, instead of spending 5 minutes on each
@@ -832,7 +840,15 @@ OnDeviceSelfTest.ReconstructFromCommandLine -ondeviceModel fastmesh -ondeviceObj
 159 ms per step, refiner 0.55 s, faces 0.96 s): 1623 triangles, F-score 0.519 (0.144 with the old 1.9 scale,
 below). FastMesh
 generates only the vertices: 421 tokens for the box against MeshAnything V2's 1441 (294.5 s on the same GPU). New APK built on
-1 December (88 MB): FastMesh has not been tried on the Quest yet.
+1 December (88 MB).
+
+**On the Quest 2** (4 December, Sentis CPU, fp32 weights, «anche senza guardarli»;
+`benchmarks/results/quest/20261204_161423_device`): ready 75.6 s after start; **six meshes out of six**, 181-194 ms per
+step (as MeshAnything V2's decoder on the same CPU), 5.2-5.6 tokens/s, refiner 4.7-13.3 s, faces 10.1-31.4 s: box 96.8 s
+(the same 421 tokens and mesh as on the PC with seed 0), bookcase 107.5 s, chair 228.8 s, bench 243.8 s, lamp 271.1 s,
+table 342.4 s (1514 tokens, the package's limit). **F-score 0.52-0.68, the best of the models tried on the headset.**
+But 6 fps while generating, the app at 3.3 GB and the headset's free memory down to 0-782 MB (median 184): fp16
+weights would halve the 2.1 GB of decoder, refiner and face network.
 
 **The output scale, corrected on 1 December (on the Edge too).** Until then the server mapped FastMesh's vertices
 back with `output_scale` 1.9 (`FastMeshWrapper`), assuming they fill [-0.5, 0.5] like MeshAnything V2's. They come out
