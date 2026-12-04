@@ -114,6 +114,8 @@ namespace OnDevice
                 Functional.MatMul(summary, w["cond_head_proj.weight"]) + w["cond_head_proj.bias"],
                 Functional.MatMul(feats, w["cond_proj.weight"]) + w["cond_proj.bias"]
             }, 0);
+            if (f.Has("vision_norm.weight"))  // MeshInPainting: a LayerNorm after the projections
+                cond = Functional.LayerNorm(cond, w["vision_norm.weight"], w["vision_norm.bias"], f.MetaFloat("vision_norm_eps"));
             g.AddOutput(cond, "cond");
             return new Built { Model = g.Compile(), Weights = w };
         }
@@ -252,19 +254,24 @@ namespace OnDevice
         }
 
         // ------------------------------------------------------------------ speculator
-        /// <summary>Inputs: state (1, emb_dim) float, token (1) int. Output "tokens" (n_predict) int: greedy guesses.</summary>
+        /// <summary>Inputs: state (1, emb_dim) float, token (1) int. Output "tokens" (n_predict) int: greedy guesses.
+        /// Head i reads head i - 1's guess (MLPSpeculator.generate_suffixes, MeshPad), or, with metadata inds
+        /// "label_pad" (MeshInPainting's speculator_append: forward with the label [x, pad, pad]), the token pad.</summary>
         public static Built Speculator(SafetensorsFile f, bool asFloat)
         {
             var g = new FunctionalGraph();
             var w = new GraphWeights(g, f, asFloat);
             int nPredict = f.MetaInt("n_predict"), embDim = f.MetaInt("emb_dim");
             float alpha = f.MetaFloat("alpha"), eps = f.MetaFloat("eps");
+            var labelPad = f.Metadata.TryGetValue("inds", out var inds) && inds == "label_pad";
             var x = g.AddInput(DataType.Float, new TensorShape(1, embDim), "state");
             var ind = g.AddInput(DataType.Int, new TensorShape(1), "token");
+            var pad = Functional.Constant(new[] { MeshPadSampling.Pad });
             var preds = new List<FunctionalTensor>();
             for (var i = 0; i < nPredict; i++)
             {
-                x = Functional.MatMul(x, w[$"proj.{i}.weight"]) + w[$"emb.{i}"].IndexSelect(0, ind) * alpha;
+                var read = i > 0 && labelPad ? pad : ind;
+                x = Functional.MatMul(x, w[$"proj.{i}.weight"]) + w[$"emb.{i}"].IndexSelect(0, read) * alpha;
                 // fms LayerNormParameterized without mean: x * rsqrt(mean(x^2) + eps) * weight + bias
                 x = x * Functional.RSqrt(Functional.ReduceMean(x * x, 1, true) + eps) * w[$"ln.{i}.weight"] + w[$"ln.{i}.bias"];
                 x = Functional.Gelu(x);

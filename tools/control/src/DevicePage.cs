@@ -19,7 +19,8 @@ sealed class DevicePage : Page
 
     static readonly Choice[] Models =
     {
-        new Choice("meshpad", "MeshPad"), new Choice("meshanything", "MeshAnything V2"), new Choice("fastmesh", "FastMesh"),
+        new Choice("meshpad", "MeshPad"), new Choice("meshinpainting", "MeshInPainting"),
+        new Choice("meshanything", "MeshAnything V2"), new Choice("fastmesh", "FastMesh"),
     };
     static readonly Choice[] Backends = { new Choice("gpu", "GPU"), new Choice("cpu", "CPU") };
     static readonly Choice[] Precisions = { new Choice("fp16", "fp16"), new Choice("fp32", "fp32") };
@@ -37,7 +38,7 @@ sealed class DevicePage : Page
     RadioButton rbAll, rbOnly;
     readonly List<CheckBox> objectChecks = new List<CheckBox>();
     NumericUpDown nBudget, nTokens;
-    FlatButton btnExport, btnPush, btnClear, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
+    FlatButton btnClear, btnSessionStart, btnSessionEnd, btnSessionDiscard, btnSessionResults;
     Label lblSession;
     bool loading = true;
 
@@ -114,19 +115,12 @@ sealed class DevicePage : Page
             grid.Controls.Add(name);
             grid.Controls.Add(value);
         }
-        btnExport = new FlatButton("Prepara sul PC");
-        btnPush = new FlatButton("Copia e attiva", Look.Start);
         btnClear = new FlatButton("Togli dal visore");
-        btnExport.Click += (s, e) => Export();
-        btnPush.Click += (s, e) => Push();
         btnClear.Click += (s, e) => Clear();
-        tips.SetToolTip(btnPush, "quest.py ondevice push: copia sul visore i file che mancano o sono cambiati e le impostazioni qui a sinistra; " +
-                                 "al prossimo avvio l'app genera le mesh da sola, finché non la si collega di nuovo a un server " +
-                                 "(pagine Server e Visore: lo fanno da sole).");
-        tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella dal visore i file di tutti i modelli copiati (MeshPad 1,9 GB, MeshAnything V2 1 GB, FastMesh 1,7 GB).");
-        var buttons = Make.Row(btnExport, btnPush);
+        tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella dal visore i file di tutti i modelli copiati (MeshPad 1,9 GB, MeshInPainting 1,5 GB, MeshAnything V2 1 GB, FastMesh 1,7 GB).");
+        var buttons = Make.Row(btnClear);
         buttons.Margin = new Padding(0, Theme.S(10), 0, 0);
-        var state = Make.Section("Pacchetto", grid, buttons, Make.Row(btnClear));
+        var state = Make.Section("Pacchetto", grid, buttons);
 
         // the measured session
         btnSessionStart = new FlatButton("Sessione sul visore", Look.Start);
@@ -141,7 +135,7 @@ sealed class DevicePage : Page
             App.ShowPage(App.ResultsPage);
             App.ResultsPage.Reload(App.ServerPage.LastSessionDir);
         };
-        tips.SetToolTip(btnSessionStart, "quest.py session device: copia sul visore quello che manca del modello, scrive le impostazioni " +
+        tips.SetToolTip(btnSessionStart, "quest.py session device --export: prepara il pacchetto su questo PC se manca (un minuto), copia sul visore quello che manca del modello, scrive le impostazioni " +
                                          "qui a sinistra, riavvia l'app e registra gli fps attraverso il cavo; con «Termina e salva» " +
                                          @"copia tempi e mesh generate in benchmarks\results\quest\ e scrive summary.md con l'accuratezza.");
         lblSession = Make.Inline("", Theme.Muted);
@@ -192,6 +186,7 @@ sealed class DevicePage : Page
 
     string Model => Value(cbModel);
     bool IsMeshPad => Model == "meshpad";
+    bool FromSketches => Model == "meshpad" || Model == "meshinpainting";
     string PackageDir => App.Repo.At("checkpoints", "ondevice", Model);
 
     static string ModelName(string model) => Models.FirstOrDefault(m => m.Value == model)?.ToString() ?? model;
@@ -200,15 +195,19 @@ sealed class DevicePage : Page
     void ApplyModel()
     {
         var meshpad = IsMeshPad;
-        lblInput.Text = meshpad ? "Schizzi" : "Nuvole";
-        chkSpeculator.Visible = meshpad;
+        var mip = Model == "meshinpainting";
+        lblInput.Text = FromSketches ? "Schizzi" : "Nuvole";
+        chkSpeculator.Visible = meshpad;  // MeshInPainting spec_long: always on (its decoder never learnt y and z)
         var fastmesh = Model == "fastmesh";
         tips.SetToolTip(cbPrecision, (fastmesh
                                          ? "Pesi del decoder, della rifinitura e della rete delle facce in memoria: fp16 (1,1 GB, convertiti a ogni uso) o fp32 (2,2 GB). " +
                                            "I due encoder restano in fp16 (0,7 GB)."
+                                         : mip
+                                         ? "Pesi del decoder Llama e dello speculatore in memoria: fp16 (0,35 GB, convertiti a ogni uso) o fp32 (0,7 GB). " +
+                                           "L'encoder resta in fp16 (in fp32 sarebbe 2,5 GB)."
                                          : "Pesi del decoder in memoria: fp16 (0,6 GB, convertiti a ogni uso) o fp32 (1,3 GB, più veloci). " +
                                            (meshpad ? "L'encoder resta in fp16 (in fp32 sarebbe 2,5 GB)." : "L'encoder resta in fp16 (0,35 GB).")));
-        tips.SetToolTip(cbEncoder, meshpad
+        tips.SetToolTip(cbEncoder, FromSketches
             ? "All'avvio: l'encoder RADIO (1,3 GB) codifica gli schizzi di tutti gli oggetti, poi viene liberato. " +
               "A ogni richiesta: resta in memoria con il decoder e il tempo per oggetto lo comprende. " +
               "Sul PC: i token degli schizzi della scena calcolati qui e copiati sul visore, nessun encoder sul visore."
@@ -216,8 +215,6 @@ sealed class DevicePage : Page
               (fastmesh ? "i due encoder (0,7 GB) li codificano, poi vengono liberati. " : "l'encoder (0,35 GB) li codifica, poi viene liberato. ") +
               "A ogni richiesta: lo stesso quando l'oggetto è chiesto, con " + (fastmesh ? "gli encoder" : "l'encoder") + " in memoria. " +
               "Sul PC: i token calcolati qui dall'ingresso che prepara il server (normali di Open3D), nessun encoder sul visore.");
-        tips.SetToolTip(btnExport, $@"models\export_ondevice.py: scrive checkpoints\ondevice\{Model}\ dai pesi del modello " +
-                                   (meshpad ? "(circa 1,9 GB, un minuto)." : fastmesh ? "(circa 1,7 GB, un minuto)." : "(circa 1 GB, un minuto)."));
     }
 
     /// <summary>The package written by export_ondevice.py on this PC: (id, GB, written at), or null.</summary>
@@ -254,27 +251,9 @@ sealed class DevicePage : Page
         App.RunPython(ConsoleKind.Commands, title, new[] { @"tools\quest\quest.py", "ondevice", action }, done => App.Monitors.KickHeadset());
     }
 
-    void Export()
-    {
-        var args = new List<string> { @"models\export_ondevice.py", "--model", Model };
-        if (Value(cbEncoder) == "pc") args.AddRange(new[] { "--scene", "demo_room" });
-        App.RunPython(ConsoleKind.Commands, "Pacchetto del modello per il visore", args, done => StatusChanged());
-    }
-
-    void Push()
-    {
-        if (rbOnly.Checked && SelectedObjects().Count == 0)
-        {
-            MessageBox.Show(App, "Scegli almeno un oggetto, oppure «Tutti».", "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            return;
-        }
-        SaveSettings();
-        App.RunPython(ConsoleKind.Commands, CopyTitle, SettingsArgs("ondevice", "push"), done => App.Monitors.KickHeadset());
-    }
-
     void Clear()
     {
-        if (MessageBox.Show(App, "Cancellare dal visore i file dei modelli copiati (MeshPad 1,9 GB, MeshAnything V2 1 GB, FastMesh 1,7 GB)?\n\nL'app torna " +
+        if (MessageBox.Show(App, "Cancellare dal visore i file dei modelli copiati (MeshPad 1,9 GB, MeshInPainting 1,5 GB, MeshAnything V2 1 GB, FastMesh 1,7 GB)?\n\nL'app torna " +
                                  "al server Edge; per usare di nuovo un modello sul visore vanno ricopiati.", "EdgeControl", MessageBoxButtons.YesNo,
                             MessageBoxIcon.Question) != DialogResult.Yes)
             return;
@@ -332,10 +311,8 @@ sealed class DevicePage : Page
         }
         Set("Sul visore", onHeadset, onHeadset.StartsWith("copiato, diverso") ? Theme.AmberInk : (Color?)null);
         Set("App", appText, active != null ? Theme.Go : (Color?)null);
-        btnExport.Enabled = commandsFree;
-        btnPush.Enabled = device && commandsFree && !session;
         btnClear.Enabled = device && commandsFree && !session && h.OnDevicePackages.Count > 0;
-        btnSessionStart.Enabled = !session && device && !Copying;
+        btnSessionStart.Enabled = !session && device;
         btnSessionEnd.Enabled = btnSessionDiscard.Enabled = session && App.ServerPage.DeviceSession && !App.ServerPage.SessionEnding;
         btnSessionResults.Visible = !session && App.ServerPage.LastSessionDir != null && Directory.Exists(App.ServerPage.LastSessionDir) &&
                                     App.ServerPage.LastSessionDir.EndsWith("_device", StringComparison.OrdinalIgnoreCase);
@@ -355,17 +332,10 @@ sealed class DevicePage : Page
         label.ForeColor = color ?? Theme.Ink;
     }
 
-    const string CopyTitle = "Copia del modello sul visore";
-
-    /// <summary>«Copia e attiva» is copying the model (a session would copy the same files).</summary>
-    bool Copying => App.TaskOf(ConsoleKind.Commands)?.Title == CopyTitle && App.IsRunning(ConsoleKind.Commands);
-
     /// <summary>The rail entry: lamp and lines of the model on the headset.</summary>
     public (Color Lamp, bool Blink, string[] Lines) Rail()
     {
         var h = App.Headset;
-        if (Copying)
-            return (Theme.LampAmber, Theme.Blinks, new[] { $"copia in corso da {Format.Duration(App.TaskOf(ConsoleKind.Commands).Elapsed)}", "" });
         if (h.State != "device") return (Color.Empty, false, new[] { "cavo non collegato", "" });
         var active = Json.Parse(h.OnDevice ?? "");
         if (active == null)

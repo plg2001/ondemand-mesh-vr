@@ -21,7 +21,7 @@ namespace OnDevice
     {
         public const string FileName = "ondevice.json";
 
-        public string model = "meshpad";             // meshpad (from the sketches) | meshanything (MeshAnything V2) | fastmesh: from the points
+        public string model = "meshpad";             // meshpad | meshinpainting (from the sketches) | meshanything (MeshAnything V2) | fastmesh: from the points
         public string package = "ondevice/meshpad";  // relative to persistentDataPath, or an absolute folder (Editor)
         public string backend = "gpu";               // gpu | cpu
         public string precision = "fp16";            // decoder weights in memory: fp16 | fp32
@@ -43,9 +43,10 @@ namespace OnDevice
         public BackendType Backend => backend == "cpu" ? BackendType.CPU : BackendType.GPUCompute;
 
         /// <summary>What the model generates from: "sketch" (MeshPad) or "points" (MeshAnything V2, FastMesh).</summary>
-        public string InputKind => model == "meshpad" ? "sketch" : "points";
+        public string InputKind => model == "meshpad" || model == "meshinpainting" ? "sketch" : "points";
 
-        public string Display => model == "meshanything" ? "MeshAnything V2" : model == "fastmesh" ? "FastMesh" : "MeshPad";
+        public string Display => model == "meshanything" ? "MeshAnything V2" : model == "fastmesh" ? "FastMesh"
+                               : model == "meshinpainting" ? "MeshInPainting" : "MeshPad";
         public string Label => $"{Display} {backend.ToUpperInvariant()} {precision}";
 
         /// <summary>The file on the headset, or null: the app then uses the edge server.</summary>
@@ -153,10 +154,10 @@ namespace OnDevice
                 var dir = s.PackageDir;
                 if (!File.Exists(Path.Combine(dir, "manifest.json")))
                     throw new FileNotFoundException($"no model in {dir}: EdgeControl, Sul visore, «Copia e attiva»");
-                if (s.model != "meshpad" && s.model != "meshanything" && s.model != "fastmesh")
+                if (s.model != "meshpad" && s.model != "meshanything" && s.model != "fastmesh" && s.model != "meshinpainting")
                     throw new NotSupportedException($"model '{s.model}' has no on-device version");
                 _rt = new MeshPadRuntime(dir, s.Backend, s.precision == "fp32");
-                if (_rt.Input != s.InputKind || (_rt.IsFastMesh != (s.model == "fastmesh")))
+                if (_rt.Input != s.InputKind || _rt.Kind != s.model)
                     throw new InvalidDataException($"{dir} holds {_rt.Kind}, not {s.model}");
                 ReadGeneration();
                 foreach (var o in wanted)  // where a points model's output goes back: the cloud's normalisation
@@ -478,7 +479,7 @@ namespace OnDevice
                    "cache_positions,triangles,detokenize_error,truncated,timed_out,shown,total_ms,rss_mb,mesh_file," +
                    "vertices,refine_ms,faces_ms",
                    string.Join(",", Now, objectId, s.model, s.backend, s.precision, s.encoder,
-                               B(s.speculator && s.model == "meshpad"), B(s.sync_readback), attempt.ToString(Inv),
+                               B(g.SpeculatorUsed), B(s.sync_readback), attempt.ToString(Inv),
                                g.Seed.ToString(Inv), F(prepareMs), F(encoderMs), F(g.PrefillMs), F(g.DecodeMs),
                                F(g.SpeculatorMs), g.Steps.ToString(Inv), g.Tokens.Count.ToString(Inv),
                                g.MeshTokens.ToString(Inv), F(g.TokensPerSecond, "F2"), F(g.StepPercentile(0.5)),

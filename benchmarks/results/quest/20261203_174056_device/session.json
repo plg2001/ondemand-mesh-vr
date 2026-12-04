@@ -1,0 +1,38 @@
+{
+  "link": "device",
+  "server_url": null,
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1796316056.2948449,
+  "ended_pc": 1796316454.0438354,
+  "clock_offset_s": {
+    "start": 2.064,
+    "end": 2.077
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "(no server)",
+  "app_restarted": true,
+  "fps_rows": 371,
+  "ondevice": {
+    "model": "meshinpainting",
+    "package": "ondevice/meshinpainting",
+    "backend": "gpu",
+    "precision": "fp32",
+    "encoder": "start",
+    "speculator": true,
+    "sync_readback": false,
+    "max_new_tokens": 4000,
+    "time_budget_s": 2000.0,
+    "attempts": 1,
+    "seed": 0,
+    "scene": "demo_room",
+    "objects": [
+      "box_01",
+      "chair_01",
+      "table_01",
+      "bookcase_01",
+      "lamp_01",
+      "bench_01"
+    ]
+  }
+}

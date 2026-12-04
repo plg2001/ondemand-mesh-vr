@@ -22,7 +22,9 @@ using UnityEngine;
 ///  - FastMesh (kind "fastmesh"): the same input with its normalisation, both encoders' three outputs, the greedy
 ///    vertex tokens with the logits at every step (block embedding, clamped positions), then on the reference's sampled
 ///    sequence the vertices, the refiner, the pair logits, the triangles, the clean-up and the object's frame, and a
-///    sequence sampled here with seed 0 (reported: a near-tie can choose another token).
+///    sequence sampled here with seed 0 (reported: a near-tie can choose another token);
+///  - MeshInPainting (kind "meshinpainting"): as MeshPad (its sketch red, the Llama decoder, her speculator), greedy
+///    only: her decoding has no seed.
 /// Menu Tools > On-device, or in batch mode (Unity closed; exit code 0 = passed):
 ///   Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod OnDeviceSelfTest.RunFromCommandLine
 ///     -logFile selftest.log [-ondevicePackage DIR] [-ondeviceBackend gpu|cpu] [-ondevicePrecision fp16|fp32]
@@ -55,6 +57,12 @@ public static class OnDeviceSelfTest
 
     [MenuItem("Tools/On-device/Self-test FastMesh (GPU)")]
     static void MenuFastMeshGpu() => Start(PackageOf("fastmesh"), BackendType.GPUCompute, false, "encoder,decoder", null);
+
+    [MenuItem("Tools/On-device/Self-test MeshInPainting (GPU)")]
+    static void MenuMipGpu() => Start(PackageOf("meshinpainting"), BackendType.GPUCompute, false, "encoder,decoder", null);
+
+    [MenuItem("Tools/On-device/Self-test MeshInPainting (CPU)")]
+    static void MenuMipCpu() => Start(PackageOf("meshinpainting"), BackendType.CPU, false, "encoder,decoder", null);
 
     public static void RunFromCommandLine()
     {
@@ -114,10 +122,10 @@ public static class OnDeviceSelfTest
     /// <summary>
     /// The app's whole path without Play mode: OnDeviceReconstructor loads the package as on the headset (here
     /// encoder at start, then freed), generates the given objects of the Unity scene from their StreamingAssets
-    /// sketches (MeshPad) or clouds (MeshAnything V2) with the app's decoding and attempts, and writes
+    /// sketches (MeshPad, MeshInPainting) or clouds (MeshAnything V2, FastMesh) with the app's decoding and attempts, and writes
     /// ondevice_timings.csv, ondevice_load.csv and the OBJ meshes in Application.persistentDataPath (printed), for
     /// benchmarks/quest_report.py's accuracy.
-    ///   -executeMethod OnDeviceSelfTest.ReconstructFromCommandLine [-ondeviceModel meshpad|meshanything|fastmesh]
+    ///   -executeMethod OnDeviceSelfTest.ReconstructFromCommandLine [-ondeviceModel meshpad|meshinpainting|meshanything|fastmesh]
     ///   [-ondevicePackage DIR] [-ondeviceObjects box_01,lamp_01] [-ondeviceBackend gpu|cpu]
     ///   [-ondevicePrecision fp16|fp32] [-ondeviceEncoder start|demand|pc] [-ondeviceMaxTokens 4000] [-ondeviceBudget 300]
     ///   [-ondeviceOnly box_01] (ondevice.json's objects: the others must come back "not served")
@@ -139,7 +147,8 @@ public static class OnDeviceSelfTest
             {
                 model = model, package = Arg("-ondevicePackage", PackageOf(model)), backend = Arg("-ondeviceBackend", "gpu"),
                 precision = Arg("-ondevicePrecision", "fp16"), encoder = Arg("-ondeviceEncoder", "start"),
-                conditions = "cond_demo_room.safetensors", sync_readback = true, speculator = model == "meshpad",
+                conditions = "cond_demo_room.safetensors", sync_readback = true,
+                speculator = model == "meshpad" || model == "meshinpainting",
                 max_new_tokens = int.Parse(Arg("-ondeviceMaxTokens", "4000"), CultureInfo.InvariantCulture),
                 time_budget_s = float.Parse(Arg("-ondeviceBudget", "300"), CultureInfo.InvariantCulture),
                 objects = Arg("-ondeviceOnly", "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
@@ -297,9 +306,11 @@ public static class OnDeviceSelfTest
                 ok &= sameTokens && maxLogit < 5e-2 && specDiff == 0 && sameTri;
 
                 // the cache growing in place (a copy into a bigger one) and released at the next sequence: with chunks of
-                // 32 positions the box's sequence grows it 3 times, and the tokens must not change
+                // 32 positions the box's sequence grows it 3 times (MeshInPainting's box, 43 tokens: chunks of 4, 5 times), and the
+                // tokens must not change
                 var chunk = KvCache.Chunk;
-                KvCache.Chunk = 32;
+                var testChunk = g.Tokens.Count < 150 ? 4 : 32;
+                KvCache.Chunk = testChunk;
                 try
                 {
                     var grows0 = runtime.CacheGrows;
@@ -309,7 +320,7 @@ public static class OnDeviceSelfTest
                     for (var s = 0; s < Math.Min(small.Logits.Count, g.Logits.Count); s++)
                         for (var v = 0; v < vocab; v++)
                             maxSmall = Math.Max(maxSmall, Math.Abs(small.Logits[s][v] - g.Logits[s][v]));
-                    Line($"cache in chunks of 32: grown {runtime.CacheGrows - grows0} times, tokens " +
+                    Line($"cache in chunks of {testChunk}: grown {runtime.CacheGrows - grows0} times, tokens " +
                          (sameSmall ? "identical" : "DIFFERENT") + $", logits max |diff| {maxSmall.ToString("E2", inv)} from the first run");
                     ok &= sameSmall && maxSmall < 1e-3 && runtime.CacheGrows - grows0 >= 3;
                 }
@@ -318,6 +329,8 @@ public static class OnDeviceSelfTest
                     KvCache.Chunk = chunk;
                 }
 
+                if (!expected.Has("seed0_tokens"))  // MeshInPainting: greedy only
+                    return ok;
                 var seeded = await runtime.GenerateAsync(cond, new GenerateOptions
                 {
                     Seed = 0, MaxNewTokens = maxNew, Speculator = true, SyncReadback = !asyncReadback, TopK = 10, TopP = 0.8,

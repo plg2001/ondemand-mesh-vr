@@ -41,6 +41,7 @@ namespace OnDevice
         public double RefineMs, FacesMs;                              // FastMesh: the refiner, the face network + triangles
         public double PrefillMs, DecodeMs, SpeculatorMs, TotalMs;
         public int CachePositions;
+        public bool SpeculatorUsed;
         public double Elapsed => _clock.Elapsed.TotalSeconds;
         internal readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -69,17 +70,21 @@ namespace OnDevice
     /// "sketch": RADIO on the sketch, decoder with the speculator) or MeshAnything V2 (input "points": the point encoder
     /// of MeshAnythingNetworks on PointInput's features, the same decoder without speculator) or FastMesh (input
     /// "points", kind "fastmesh": two point encoders, the decoder generating vertices only, with its block embedding and
-    /// clamped positions, then FastMeshNetworks' refiner and face network). Encoder and decoder are loaded separately, so
-    /// the encoder (MeshPad: 1.3 GB in fp16) can be freed before the decoder is loaded.
+    /// clamped positions, then FastMeshNetworks' refiner and face network) or MeshInPainting (kind "meshinpainting":
+    /// MeshPad's RADIO with red strokes and a vision_norm, a Llama decoder from LlamaNetworks (metadata arch "llama"),
+    /// her speculator). Encoder and decoder are loaded separately, so the encoder (MeshPad: 1.3 GB in fp16) can be freed
+    /// before the decoder is loaded.
     /// </summary>
     public sealed class MeshPadRuntime : IDisposable
     {
         public readonly string Folder;
         public readonly BackendType Backend;
         public readonly bool Fp32;  // weights converted to float at load (2x memory, no cast at every use)
-        public readonly string Input;  // what the encoder takes: "sketch" (MeshPad) or "points" (MeshAnything V2, FastMesh)
-        public readonly string Kind;   // meshpad | meshanything | fastmesh
+        public readonly string Input;  // what the encoder takes: "sketch" (MeshPad, MeshInPainting) or "points" (MeshAnything V2, FastMesh)
+        public readonly string Kind;   // meshpad | meshanything | fastmesh | meshinpainting
         public readonly PointInput.Frame PointsFrame;  // the points models' normalisation (manifest "points")
+        public readonly bool RedStrokes;               // MeshInPainting: the sketch's strokes red (manifest sketch.red)
+        public readonly bool SpeculatorRequired;       // MeshInPainting spec_long: its decoder never learnt y and z
         public bool IsFastMesh => Kind == "fastmesh";
 
         /// <summary>Give frames back to the player loop while loading and generating (Task.Yield). Off for the
@@ -105,7 +110,9 @@ namespace OnDevice
         public int PrefixLength { get; private set; }
         public int PosOffset { get; private set; }     // embed_positions row = index in the sequence + this
         public int PosClamp { get; private set; } = int.MaxValue;  // FastMesh: index clamped at max_position_embeddings - 2
-        public string FaceRule { get; private set; } = "loop";     // MeshPad's face ids, or FastMesh's "block:515"
+        public string FaceRule { get; private set; } = "loop";     // MeshPad's face ids, FastMesh's "block:515", MeshInPainting's "llama16"
+        public string Arch { get; private set; } = "opt";          // the decoder: ShapeOPT, or MeshInPainting's "llama"
+        public bool RefeedBos { get; private set; }                // MeshInPainting: the first step feeds the bos again
         public float FaceThreshold { get; private set; } = 0.5f;   // FastMesh: sigmoid(pair logit) above it = an edge
         public int MaxNewTokens { get; private set; }              // the package's own limit (manifest)
         public bool HasSpeculator => _speculator != null;
@@ -125,6 +132,8 @@ namespace OnDevice
             Input = (string)_manifest["input"] ?? "sketch";
             Kind = (string)_manifest["kind"] ?? (string)_manifest["model"] ?? "meshpad";
             PointsFrame = PointInput.Frame.FromManifest(_manifest["points"]);
+            RedStrokes = _manifest["sketch"]?["red"] != null && (bool)_manifest["sketch"]["red"];
+            SpeculatorRequired = _manifest["speculator_required"] != null && (bool)_manifest["speculator_required"];
             var limit = _manifest["generation"]?["max_new_tokens"];
             MaxNewTokens = limit != null ? (int)limit : int.MaxValue;
         }
@@ -199,7 +208,7 @@ namespace OnDevice
         {
             if (_encoder == null || _image == null)
                 throw new InvalidOperationException("sketch encoder not loaded");
-            _image.Upload(SketchImage.ToImage(strokes));
+            _image.Upload(SketchImage.ToImage(strokes, RedStrokes));
             _encoder.Schedule();
             return await ReadFloats(_encoder.PeekOutput("cond"), syncReadback);
         }
@@ -234,14 +243,18 @@ namespace OnDevice
             _decFile = new SafetensorsFile(FileOf("decoder"));
             CondLength = _decFile.MetaInt("cond_length");
             Hidden = _decFile.MetaInt("hidden");
-            PrefixLength = CondLength + _decFile.MetaInts("cond_ids").Length;
+            Arch = _decFile.Metadata.TryGetValue("arch", out var arch) ? arch : "opt";
+            var llama = Arch == "llama";
+            // MeshInPainting's prefix ends with a bos after the condition ids
+            PrefixLength = CondLength + _decFile.MetaInts("cond_ids").Length + (llama ? 1 : 0);
             PosOffset = _decFile.MetaInt("pos_offset", 0);
             PosClamp = _decFile.MetaInt("pos_clamp", int.MaxValue);
             FaceRule = _decFile.Metadata.TryGetValue("face_rule", out var rule) ? rule : "loop";
+            RefeedBos = _decFile.MetaInt("refeed_bos", 0) == 1;
             _decW = new WeightSet(_decFile, Fp32, Backend);
 
-            var prefillNet = MeshPadNetworks.Prefill(_decFile, Fp32);
-            _stepNet = MeshPadNetworks.Step(_decFile, Fp32);
+            var prefillNet = llama ? LlamaNetworks.Prefill(_decFile, Fp32) : MeshPadNetworks.Prefill(_decFile, Fp32);
+            _stepNet = llama ? LlamaNetworks.Step(_decFile, Fp32) : MeshPadNetworks.Step(_decFile, Fp32);
             _prefill = new Worker(prefillNet.Model, Backend);
             _step = new Worker(_stepNet.Model, Backend);
             _cond = new Tensor<float>(new TensorShape(CondLength, Hidden));
@@ -260,7 +273,9 @@ namespace OnDevice
                 _specFile.Dispose();
             }
             int heads = _decFile.MetaInt("heads");
-            _cache = new KvCache(_decFile.MetaInt("layers"), heads, Hidden / heads, Backend);
+            _cache = llama  // the key/value heads only, as the graphs read them
+                ? new KvCache(_decFile.MetaInt("layers"), _decFile.MetaInt("kv_heads"), _decFile.MetaInt("head_dim"), Backend)
+                : new KvCache(_decFile.MetaInt("layers"), heads, Hidden / heads, Backend);
             _decFile.Dispose();
             if (IsFastMesh)
                 await LoadMeshNetworksAsync(ct);
@@ -409,7 +424,8 @@ namespace OnDevice
                 BindCache();
             _cache.Append(i => _prefill.PeekOutput($"k.{i}"), i => _prefill.PeekOutput($"v.{i}"), PrefixLength);
             var logits = await ReadFloats(_prefill.PeekOutput("logits"), o.SyncReadback);
-            var speculate = o.Speculator && HasSpeculator;
+            var speculate = (o.Speculator || SpeculatorRequired) && HasSpeculator;
+            g.SpeculatorUsed = speculate;
             var state = speculate ? _prefill.PeekOutput("state") : null;
             g.PrefillMs = clock.Elapsed.TotalMilliseconds;
 
@@ -419,8 +435,11 @@ namespace OnDevice
                 var limit = FaceRule.Contains(":") ? int.Parse(FaceRule.Substring(FaceRule.IndexOf(':') + 1)) : 515;
                 faceOf = t => t < limit ? 1 : 0;
             }
+            else if (FaceRule == "llama16")
+                faceOf = new MeshPadSampling.FaceIds16().Next;
             else
                 faceOf = new MeshPadSampling.FaceIds().Next;
+            var bosPending = RefeedBos;
             var fresh = new List<int>(3);
             var decode = Stopwatch.StartNew();
             while (true)
@@ -458,8 +477,18 @@ namespace OnDevice
                     break;
                 }
 
+                var first = PrefixLength + g.Tokens.Count - fresh.Count;
+                if (RefeedBos)  // MeshInPainting: [bos] + the first tokens from the prefix's end, then one position further
+                {
+                    if (bosPending)
+                    {
+                        fresh.Insert(0, MeshPadSampling.Bos);
+                        bosPending = false;
+                    }
+                    else
+                        first++;
+                }
                 var count = fresh.Count;
-                var first = PrefixLength + g.Tokens.Count - count;
                 var inputs = StepInputs(count);
                 var ids = fresh.ToArray();
                 var faceIds = new int[count];
@@ -498,12 +527,16 @@ namespace OnDevice
             }
             g.DecodeMs = decode.Elapsed.TotalMilliseconds;
             g.CachePositions = _cache.Length;
-            var meshTokens = MeshPadSampling.MeshTokens(g.Tokens, o.MaxNewTokens);
+            // MeshInPainting: her generate returns input_ids, which start with the bos (dropped by the first slot)
+            var sequence = RefeedBos ? new List<int>(g.Tokens.Count + 1) { MeshPadSampling.Bos } : g.Tokens;
+            if (RefeedBos)
+                sequence.AddRange(g.Tokens);
+            var meshTokens = MeshPadSampling.MeshTokens(sequence, o.MaxNewTokens);
             foreach (var t in meshTokens)
                 if (t != -1)
                     g.MeshTokens++;
             g.MeshTokenIds = meshTokens;
-            if (FaceRule == "loop")  // MeshPad's / MeshAnything V2's triangles; FastMesh's tokens are vertices only
+            if (!FaceRule.StartsWith("block"))  // MeshPad's / MeshAnything V2's / MeshInPainting's triangles; FastMesh's tokens are vertices only
             {
                 var tri = MeshPadSampling.Detokenize(meshTokens, out g.DetokenizeError);
                 g.Triangles = tri.Length >= 18 ? tri : null;
@@ -585,13 +618,17 @@ namespace OnDevice
             }
         }
 
-        /// <summary>(1, 3, 224, 224) floats, white 1, stroke 0, the three channels equal (MeshPad's pil_to_tensor).</summary>
-        public static float[] ToImage(bool[] strokes)
+        /// <summary>(1, 3, 224, 224) floats, white 1, stroke 0, the three channels equal (MeshPad's pil_to_tensor); red:
+        /// the red channel all 1, the strokes red (MeshInPainting's training data for a generation from scratch).</summary>
+        public static float[] ToImage(bool[] strokes, bool red = false)
         {
             var n = Size * Size;
             var img = new float[3 * n];
             for (var i = 0; i < n; i++)
-                img[i] = img[n + i] = img[2 * n + i] = strokes[i] ? 0f : 1f;
+            {
+                img[n + i] = img[2 * n + i] = strokes[i] ? 0f : 1f;
+                img[i] = red ? 1f : img[n + i];
+            }
             return img;
         }
     }

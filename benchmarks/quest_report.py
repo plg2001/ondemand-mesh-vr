@@ -461,13 +461,14 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
     model = cfg.get("model") or first.get("model") or (load[0].get("model") if load else None) or "?"
     points = model in ("meshanything", "fastmesh")  # from the points, no speculator, one attempt
     fastmesh = model == "fastmesh"
+    mip = model == "meshinpainting"  # from the sketches, greedy, its speculator always on (spec_long)
     backend = (cfg.get("backend") or first.get("backend", "?")).upper()
     lines.append(f"- {model}, Sentis {backend}, pesi del decoder in {cfg.get('precision') or first.get('precision', '?')}, "
                  f"encoder {ENCODER_MODES.get(cfg.get('encoder') or first.get('encoder'), '?')}, "
                  + ("ingresso: le nuvole degli oggetti (normali e 8192 punti come il server), "
                     + ("vertici campionati (temperatura 1,2, top-k 100, top-p 0,9), poi rifinitura e facce" if fastmesh
                        else "decodifica greedy")
-                    if points else "speculatore "
+                    if points else ("decodifica greedy, " if mip else "") + "speculatore "
                     f"{'sì' if str(cfg.get('speculator', first.get('speculator', '1'))).lower() in ('true', '1') else 'no'}")
                  + (f", limite {cfg['max_new_tokens']} token, rinuncia dopo {cfg['time_budget_s']:.0f} s"
                     if cfg.get("max_new_tokens") and cfg.get("time_budget_s") else "")
@@ -499,7 +500,7 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
     quality = ondevice_quality(folder, cfg.get("scene") or "demo_room")
     if rows:
         lines += ["", ("Un tentativo per oggetto, come sul server." if fastmesh else
-                       "Un tentativo per riga (greedy: uno per oggetto, come sul server)." if points else
+                       "Un tentativo per riga (greedy: uno per oggetto, come sul server)." if points or mip else
                        "Un tentativo per riga (una sequenza che non si decodifica viene ricampionata con il seme "
                        "successivo, come sul server).") + " F-score calcolato su questo PC dalla mesh scaricata dal "
                   "visore, come fa il server.", "",

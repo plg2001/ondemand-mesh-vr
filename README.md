@@ -18,7 +18,8 @@ autoregressive model that generates the mesh from a sketch (an image of the obje
 models and into the Edge server. The work of phases 1 and 2 is archived on the external disk
 (`docs/stato_progetto.md`, section 0). Since 24 November MeshPad can also run **on the headset itself**, with no server,
 to measure how much performance drops (section 9.2). Since 2 December the Edge server also runs **MeshInPainting**,
-Claudia's own sketch-to-mesh model, a MeshPad fork with a smaller decoder (section 9.6).
+Claudia's own sketch-to-mesh model, a MeshPad fork with a smaller decoder (section 9.6), and since 3 December it runs
+on the headset itself too (section 9.7).
 
 Documentation (the documents in `docs/` are in Italian):
 - [`docs/stato_progetto.md`](docs/stato_progetto.md): **read this first**. Where the project stands, what was measured, what is not verified, what is left to do.
@@ -55,8 +56,8 @@ models/                     model wrappers (NOT a Python package: see the note b
   test_inference.py         inference / profiling CLI (mode real | mock | auto)
   test_meshpad.py           MeshPad / MeshInPainting on sketches: times, memory, accuracy (sections 9, 9.6)
   check_meshinpainting.py   MeshInPainting wrapper vs its author's own pipeline (section 9.6)
-  export_ondevice.py        MeshPad / MeshAnything V2 / FastMesh packages for the headset (Sentis), checked
-                            against the originals (sections 9.2, 9.4, 9.5)
+  export_ondevice.py        MeshPad / MeshInPainting / MeshAnything V2 / FastMesh packages for the headset (Sentis),
+                            checked against the originals (sections 9.2, 9.4, 9.5, 9.7)
   specs/*.yaml              architectural hyperparameters (read from the official sources) for mock and estimator
   mesh_wrappers/            one wrapper per model, FlashAttention-2→SDPA shim, point cloud I/O, mesh export
 data/inputs/                generate_pointclouds.py → .ply/.xyz/.npy clouds from 100 to 8192 points + manifest.json
@@ -73,7 +74,7 @@ EdgeControl.exe             Windows control panel (double click): server, headse
 tools/quest/quest.py        command-line tools for the Quest: check, install, measured sessions,
                             server over cable or Wi-Fi, logs (see section 8); EdgeControl uses them
 unity/OnDemandMeshVR/       Unity 6.3 project (VR template): client that asks the server for meshes and shows them,
-                            or generates them by itself on the headset (Assets/Scripts/OnDevice, sections 9.2-9.5)
+                            or generates them by itself on the headset (Assets/Scripts/OnDevice, sections 9.2-9.7)
 tests/                      unit tests (pytest)
 third_party/, checkpoints/  upstream code and weights (downloaded, not versioned)
                             checkpoints/huggingface/  = MeshAnything V2, FastMesh, OPT weights (HF cache moved here)
@@ -498,11 +499,11 @@ and shows their output in the console at the bottom.
   the Enter, then «Riassunto» (summary) opens the session's `summary.md`; «Termina senza salvare» (end without saving;
   or «Interrompi» in the Sessione tab), after a confirmation, stops the session and the server and deletes the
   session's folder. Closing the app during a session asks whether to end and save it first.
-- **Sul visore** (on the headset): MeshPad run by the headset itself, with no server (section 9.2): how (GPU or CPU,
+- **Sul visore** (on the headset): a model run by the headset itself, with no server (MeshPad, MeshInPainting,
+  MeshAnything V2, FastMesh: sections 9.2, 9.7, 9.4, 9.5): how (GPU or CPU,
   fp16 or fp32 weights, where the sketches are encoded, speculator, synchronous readback, limits, which objects), the
-  package on this PC and on the headset, «Prepara sul PC» (prepare on the PC), «Copia e attiva» (copy and activate),
-  «Togli dal visore» (remove from the headset) and the «Sessione sul visore» (session on the headset: copies what is
-  missing and uses the page's settings; same end-of-session buttons as the Server page). Afterwards nothing has to be
+  package on this PC and on the headset, «Togli dal visore» (remove from the headset) and the «Sessione sul visore»
+  (session on the headset: packages the model on this PC if needed, copies what is missing and uses the page's settings; same end-of-session buttons as the Server page). Afterwards nothing has to be
   switched back: the «Sessione di misura», the server started for the Quest and the links on the Visore page bring the
   app back to the Edge server by themselves.
 - **Visore** (headset): state (model, Android, battery, app installed and when, server address used by the app, USB
@@ -636,7 +637,7 @@ the Quest 2**: the sessions are in `benchmarks/results/quest/*_device`, each wit
 
 **From EdgeControl**, page **Sul visore**: choose how to run it, then «Sessione sul visore» (it copies what is missing,
 the first time a couple of minutes for 1.9 GB over the cable, and writes the page's settings), look at the objects,
-«Termina e salva». «Copia e attiva» copies in advance and makes the app generate by itself even without a session. To
+«Termina e salva». (`quest.py ondevice push` copies in advance and makes the app generate by itself without a session.) To
 go back to the Edge nothing is needed: the «Sessione di misura» or the server started for the Quest (Server page) bring
 the app back to the server by themselves (the files stay on the headset); «Togli dal visore» deletes them. The new APK
 is required (section 9.1, point 2).
@@ -921,6 +922,78 @@ folder simulates it). The backends of the generative models now send every trian
 normal (`export_glb(mesh, flat=True)`; the mock and the classical methods are unchanged): no new APK is needed, the
 `.glb` grows about 2-4x (box 1.1 → 1.9 KB, a 127-triangle chair 3.2 → 11.6 KB). The meshes generated on the headset
 itself were already flat.
+
+### 9.7 MeshInPainting running *on* the headset
+
+Since 3 December the app can also run **MeshInPainting** with the `spec_long` weights (section 9.6) by itself on the
+Quest (EdgeControl, page **Sul visore**, «Modello» MeshInPainting). It reuses MeshPad's machinery (section 9.2): the
+same RADIO encoder (MeshInPainting's is identical, plus her `vision_norm`), the same sketches, the same cache and
+runtime. What is new is the decoder, written for Sentis in `Assets/Scripts/OnDevice/LlamaNetworks.cs`: Llama layers
+(RMSNorm, rotary positions, 12 query heads sharing 3 key/value heads, SwiGLU MLP, biases), so the cache keeps only the 3
+key/value heads, about 45 KB per token against MeshPad's 192 KB. The details of her pipeline that change the result are
+reproduced: the strokes are red, every weight goes through fp16 as her loader does, the face-id embedding has her 16
+categories, the first decoder step feeds the start token again (her `generate` does), and the speculator (IBM's
+`MLPSpeculator`) reads the decoder's last four hidden states and adds y and z to every x. Decoding is greedy, one
+attempt per object, as on the server; the speculator is always on (the page hides its box: `spec_long` was trained
+with it).
+
+The package, `checkpoints/ondevice/meshinpainting/`, is 1.5 GB in fp16: encoder 1.18 GB, decoder 0.28 GB, speculator
+0.04 GB (+ 3.5 MB for the sketches of `demo_room` computed on the PC). Python reference:
+`models/mesh_wrappers/ondevice_meshinpainting.py`.
+
+```powershell
+python models\export_ondevice.py --model meshinpainting                     # package (spec_long), ~1.5 GB
+python models\export_ondevice.py --model meshinpainting --scene demo_room   # + the scene's tokens, for "computed on the PC"
+python models\export_ondevice.py --model meshinpainting --check --fixtures  # reference vs her own pipeline; Unity self-test files
+python tools\quest\quest.py session device --model meshinpainting --backend cpu --precision fp32 --objects box_01
+```
+
+**Checks.** On a tiny ShapeLlama built from her classes the reference gives her logits with the cache and the repeated
+start token, her face ids and her speculator's choices (`tests/test_ondevice_meshinpainting.py`). With the real weights
+(`--check`) the reference writes the same tokens as her own pipeline on the box (42) and on the laptop (884 tokens,
+342 steps). In Unity batch mode (3 December, GT 1030) the C# self-test (menu Tools > On-device > Self-test
+MeshInPainting) matches the reference at every step: the sketch's pixels (0 different), the encoder within a relative
+6e-5, **the same 43 greedy tokens** with the logits within 3e-5 and the speculator equal at every step, the same 12
+triangles, also while the cache grows (5 times, bit for bit) and on Sentis' CPU backend (logits within 1.2e-5). The app's
+whole path (`-executeMethod OnDeviceSelfTest.ReconstructFromCommandLine -ondeviceModel meshinpainting`) is ready 13 s
+after start (encoder at start, then freed; decoder and speculator 329 MB) and gives **the same triangles as the
+server** on four simple objects:
+
+| Object | Tokens | Steps | In Unity, GT 1030 (Sentis GPU fp16) | Tokens/s | Server, GT 1030 (PyTorch, section 9.6) |
+|---|---|---|---|---|---|
+| box | 43 | 14 | 1.8 s | 36.6 | 5.7 s |
+| lamp | 223 | 82 | 6.7 s | 34.4 | 8.4 s |
+| microwave | 480 | 173 | 14.2 s | 34.5 | 14.9 s |
+| laptop | 885 | 342 | 27.7 s | 32.2 | 27.1 s |
+
+The server's times include the sketch's encoding on the CPU (1.8-2.6 s), done at start in the app; the steps are the
+same (same sequences). On the same GPU Sentis is only 1.1-1.2 times slower than PyTorch here (81-84 ms per step against
+65-73), while for MeshPad it was 1.5-2.3 times slower: the decoder is half the size and its cache a quarter. With Sentis' CPU backend on this PC (i5-9400) it makes 8.1 tokens/s (MeshPad:
+3.5).
+
+**First try on the Quest 2** (3 December, new APK, Sentis GPU, fp32 weights, encoder at start;
+`benchmarks/results/quest/20261203_174056_device`): ready 56.7 s after start (six sketches encoded on the headset's
+GPU, 7.5 s each); **the lamp in 51.8 s and the bench in 139.0 s** (670-684 ms per step, 4.3-4.5 tokens/s), **the same
+meshes as the server**, triangle by triangle; 14 fps while generating, GPU at 81%. Per step that is 1.7 times faster
+than MeshPad on the same GPU (1.13 s), but slower than MeshPad on the Quest's CPU (212-306 ms per step, section 9.2) and
+6.5-8 times slower than the Edge server (lamp 7.6-8.0 s, bench 16.9-18.2 s).
+
+**Second try, Sentis CPU, fp32 weights** (4 December, `benchmarks/results/quest/20261204_152416_device`, the same six
+objects): ready 62.8 s after start; **six meshes out of six**, 107-111 ms per step, 25-28 tokens/s: **6.2 times faster
+than the headset's GPU** (lamp 10.4 s instead of 51.8) and only 1.1-1.4 times slower than the Edge server on the GT 1030:
+
+| Object | Tokens | Quest 2 CPU | Quest 2 GPU | Edge server (GT 1030) |
+|---|---|---|---|---|
+| box | 43 | 3.3 s | – | 5.2 s |
+| lamp | 223 | 10.4 s | 51.8 s | 8.0 s |
+| table | 350 | 15.5 s | – | 11.1 s |
+| bench | 591 | 25.4 s | 139.0 s | 18.2 s |
+| bookcase | 856 | 36.5 s | – | 33.2 s (1043 tokens) |
+| chair | 873 | 36.7 s | – | 28.0 s |
+
+The same meshes as the server, triangle by triangle, except the bookcase: there the server's fp16 flips a near-tie of
+the greedy decoding (the Python reference in fp32 writes the headset's 856 tokens). 19 fps while generating (CPU at
+79%), the app's memory 1.4 GB.
 
 ## Notes and known limits
 

@@ -30,10 +30,10 @@ of this session are fetched over HTTP (GET /requests, /meshes). The clocks of he
 all measured, so the summary lines them up even if the three differ or sit in different time zones.
 
 `ondevice push` copies a model packaged by models/export_ondevice.py (checkpoints/ondevice/<model>/: ~1.9 GB for
-MeshPad, ~1 GB for MeshAnything V2, ~1.7 GB for FastMesh; only the files that changed) to <app data>/ondevice/<model>/
+MeshPad, ~1.5 GB for MeshInPainting, ~1 GB for MeshAnything V2, ~1.7 GB for FastMesh; only the files that changed) to <app data>/ondevice/<model>/
 and writes ondevice.json with how to run it (model, backend, precision, encoder, speculator, limits): at its next start
-the app generates the meshes by itself with Unity Sentis, without any server (MeshPad from the objects' sketches,
-MeshAnything V2 and FastMesh from their points). A package exported with random weights (export_ondevice.py --random-weights) is never copied. `session device` does the same with its own options (what is already there is not copied
+the app generates the meshes by itself with Unity Sentis, without any server (MeshPad and MeshInPainting from the objects'
+sketches, MeshAnything V2 and FastMesh from their points). A package exported with random weights (export_ondevice.py --random-weights) is never copied. `session device` does the same with its own options (what is already there is not copied
 again), restarts the app and measures the run: fps, the app's CSVs (ondevice_timings.csv, ondevice_load.csv) and the
 OBJ meshes it generated, whose accuracy the summary computes here on the PC. Nothing has to be switched back by hand:
 every command that points the app at a server (usb, wifi, session usb|wifi) removes ondevice.json (the model files
@@ -73,7 +73,7 @@ ONDEVICE_FILE = "ondevice.json"  # must match OnDevice.OnDeviceSettings.FileName
 ONDEVICE_DIR = "ondevice"  # packages on the headset: <files>/ondevice/<model>/ (models/export_ondevice.py)
 ONDEVICE_MESHES = "ondevice_meshes"  # meshes the app generated (OBJ), for the accuracy on the PC
 ONDEVICE_MODELS = {"meshpad": "MeshPad", "meshanything": "MeshAnything V2",
-                   "fastmesh": "FastMesh"}  # OnDeviceSettings.model
+                   "fastmesh": "FastMesh", "meshinpainting": "MeshInPainting"}  # OnDeviceSettings.model
 ONDEVICE_RESULTS = ("ondevice_timings.csv", "ondevice_load.csv")
 ONDEVICE_PACKAGES = ROOT / "checkpoints" / "ondevice"
 RESULT_FILES = ("edge_timings.csv", "ondemand_events.csv")
@@ -409,10 +409,12 @@ def cmd_pull(adb: Adb, args) -> int:
 def ondevice_settings(args) -> dict:
     """What the app reads from ondevice.json (OnDevice.OnDeviceSettings): which package, and how to run it.
     MeshAnything V2 and FastMesh have no speculator and make one attempt, as the edge server (MeshAnything V2 is greedy,
-    FastMesh samples with the seed); the seed also picks the server's repeated points."""
+    FastMesh samples with the seed); the seed also picks the server's repeated points. MeshInPainting is greedy (one
+    attempt) and its spec_long package always uses its speculator (the app reads speculator_required)."""
     meshpad = args.model == "meshpad"
+    speculator = (meshpad and not args.no_speculator) or args.model == "meshinpainting"
     return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend,
-            "precision": args.precision, "encoder": args.encoder, "speculator": meshpad and not args.no_speculator,
+            "precision": args.precision, "encoder": args.encoder, "speculator": speculator,
             "sync_readback": args.sync_readback, "max_new_tokens": args.max_new_tokens,
             "time_budget_s": args.time_budget_s, "attempts": args.attempts if meshpad else 1, "seed": args.seed,
             "scene": args.scene, "objects": [o for o in (args.objects or "").split(",") if o]}
@@ -503,7 +505,8 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
     print(f"{manifest.get('display', args.model)} on the headset ({pushed} files copied): {args.backend.upper()}, "
           f"{args.precision}, encoder {args.encoder}"
           + (f", speculator {'on' if settings['speculator'] else 'off'}" if args.model == "meshpad" else
-             ", greedy" if args.model == "meshanything" else f", sampled (seed {args.seed})")
+             ", greedy" if args.model == "meshanything" else
+             f", {manifest.get('variant', '')}, greedy" if args.model == "meshinpainting" else f", sampled (seed {args.seed})")
           + f", objects {', '.join(settings['objects']) or 'all'}.")
     return settings
 
@@ -885,8 +888,8 @@ def cmd_session(adb: Adb, args) -> int:
 def add_ondevice_options(p) -> None:
     """How the model runs on the headset: the options of `ondevice push`, taken by `session device` too."""
     p.add_argument("--model", default="meshpad", choices=tuple(ONDEVICE_MODELS),
-                   help="meshpad (from the objects' sketches), meshanything (MeshAnything V2) or fastmesh (FastMesh), "
-                        "from their points")
+                   help="meshpad or meshinpainting (from the objects' sketches), meshanything (MeshAnything V2) or "
+                        "fastmesh (FastMesh), from their points")
     p.add_argument("--backend", default="gpu", choices=("gpu", "cpu"), help="Sentis backend on the headset")
     p.add_argument("--precision", default="fp16", choices=("fp16", "fp32"),
                    help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32")

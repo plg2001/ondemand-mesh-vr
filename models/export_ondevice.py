@@ -10,6 +10,8 @@
     python models/export_ondevice.py --model meshanything --random-weights --check --fixtures
                                                           # the same steps without the real weights (see below)
     python models/export_ondevice.py --model fastmesh [--scene demo_room] [--check] [--fixtures]
+    python models/export_ondevice.py --model meshinpainting [--variant spec_long|ss_ctrl] [--scene demo_room] [--check]
+                                                          # Claudia's model -> checkpoints/ondevice/meshinpainting/
                                                           # FastMesh V1K -> checkpoints/ondevice/fastmesh/ (~2.2 GB)
 
 What a package holds and how the app uses it: models/mesh_wrappers/ondevice.py (MeshPad), ondevice_meshanything.py
@@ -483,9 +485,99 @@ def main_fastmesh(args) -> int:
     return 0 if ok else 1
 
 
+# ----------------------------------------------------------------------------- MeshInPainting
+def check_meshinpainting(folder: Path, sketch: Path, max_new_tokens: int, variant, log=print) -> bool:
+    """Reference vs her pipeline (our wrapper on the CPU in fp32, bit for bit her generate): encoder output, mesh
+    tokens, triangles."""
+    from mesh_wrappers import ondevice_meshinpainting as mip
+    from mesh_wrappers.sketch import load_sketch
+
+    strokes = load_sketch(sketch)
+    up = mip.upstream_greedy(variant, strokes, max_new_tokens, log)
+    gc.collect()
+    ref = mip.MeshInPaintingReference(folder)
+    t0 = time.perf_counter()
+    cond = ref.encode(up["image"])
+    d = (cond - up["cond"]).abs()
+    enc_rel = float(d.max() / up["cond"].abs().max())
+    log(f"encoder: reference {time.perf_counter() - t0:.1f} s, max |diff| {float(d.max()):.2e} (relative {enc_rel:.2e})")
+    gen = ref.generate(up["cond"], seed=None, max_new_tokens=max_new_tokens)
+    toks = ondevice.mesh_tokens([ondevice.BOS] + gen.tokens, max_new_tokens)  # her input_ids start with the bos
+    same = next((i for i, (a, b) in enumerate(zip(toks, up["mesh_tokens"])) if a != b), None)
+    log(f"decoder: reference {len(gen.tokens)} tokens in {gen.seconds:.1f} s ({gen.steps} steps after the prefill), "
+        f"{gen.n_mesh_tokens} mesh tokens; upstream {sum(1 for t in up['mesh_tokens'] if t != -1)}: "
+        + ("identical" if same is None and len(toks) == len(up["mesh_tokens"]) else f"first difference at {same}"))
+    tri_ok = gen.triangles is not None and len(gen.triangles) == len(up["triangles"]) and \
+        np.allclose(gen.triangles.reshape(-1, 9), up["triangles"].reshape(-1, 9))
+    log(f"triangles: reference {0 if gen.triangles is None else len(gen.triangles)}, upstream {len(up['triangles'])}"
+        f"{', identical' if tri_ok else ''}")
+    ok = enc_rel < 1e-3 and same is None and len(toks) == len(up["mesh_tokens"]) and tri_ok
+    log("CHECK " + ("PASSED" if ok else "FAILED"))
+    return ok
+
+
+def fixtures_meshinpainting(folder: Path, sketch: Path, max_new_tokens: int, log=print) -> Path:
+    """selftest/: the sketch and what the reference computes from it (greedy: her decoding), as fixtures()."""
+    from mesh_wrappers import ondevice_meshinpainting as mip
+    from mesh_wrappers.sketch import load_sketch, sketch_tensor
+
+    ref = mip.MeshInPaintingReference(folder)
+    image = sketch_tensor(load_sketch(sketch), red=True)[0]
+    t0 = time.perf_counter()
+    cond = ref.encode(image)
+    log(f"encoder: {time.perf_counter() - t0:.1f} s")
+    greedy = ref.generate(cond, seed=None, max_new_tokens=max_new_tokens, keep_logits=True)
+    log(f"greedy: {len(greedy.tokens)} tokens, {greedy.steps} steps, {greedy.seconds:.1f} s")
+    out = folder / "selftest"
+    out.mkdir(exist_ok=True)
+    (out / "sketch.png").write_bytes(Path(sketch).read_bytes())
+    spec = np.array([s if s else [-1, -1] for s in greedy.spec], dtype=np.int32)
+    tri = greedy.triangles if greedy.triangles is not None else np.zeros((0, 3, 3), np.float32)
+    # "image": a channel holding the strokes (green: the red one is all white), as MeshPad's fixtures hold red
+    arrays = {"image": image[1].numpy().astype(np.float32), "cond": cond.numpy().astype(np.float32),
+              "greedy_tokens": np.array(greedy.tokens, np.int32), "greedy_logits": np.stack(greedy.logits).astype(np.float32),
+              "greedy_spec": spec, "greedy_triangles": tri.reshape(-1, 9).astype(np.float32)}
+    specs = [ondevice.TensorSpec(k, ondevice._NAMES[np.dtype(a.dtype)], a.shape, lambda a=a: a) for k, a in arrays.items()]
+    ondevice.write_safetensors(out / "expected.safetensors", specs,
+                               {"max_new_tokens": max_new_tokens, "sketch": Path(sketch).name, "model": "meshinpainting",
+                                "greedy_steps": greedy.steps, "greedy_error": int(greedy.detokenize_error)})
+    log(f"fixtures written to {out}")
+    return out
+
+
+def main_meshinpainting(args) -> int:
+    from mesh_wrappers import ondevice_meshinpainting as mip
+
+    if args.random_weights:
+        print("--random-weights is for --model meshanything (MeshInPainting's checks without weights: "
+              "tests/test_ondevice_meshinpainting.py, on a tiny ShapeLlama)")
+        return 2
+    folder = Path(args.out) if args.out else mip.DEFAULT
+    m = ondevice.read_manifest(folder) if (folder / ondevice.MANIFEST).exists() else None
+    if args.force or m is None or (args.variant and m.get("variant") != args.variant):
+        try:
+            mip.export_meshinpainting(folder, args.variant)
+        except FileNotFoundError as e:
+            print(f"{e}\nDownload them first: python models/setup_models.py --models meshinpainting")
+            return 2
+    else:
+        print(f"package already in {folder} ({m.get('variant')}, id {m['id']}, {m['created']}): --force writes it again")
+    variant = ondevice.read_manifest(folder).get("variant")
+    for scene in args.scene:
+        print(f"condition tokens for {scene}:")
+        info = ondevice.export_conditions(folder, SCENES / scene, mip.MeshInPaintingReference(folder, parts=("encoder",)))
+        print(f"  {info['name']}: {info['tensors']} objects, {info['bytes'] / 1024:.0f} KB")
+    ok = True
+    if args.check:
+        ok = check_meshinpainting(folder, Path(args.sketch), args.max_new_tokens, variant)
+    if args.fixtures:
+        fixtures_meshinpainting(folder, Path(args.sketch), args.max_new_tokens)
+    return 0 if ok else 1
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model", default="meshpad", choices=["meshpad", "meshanything", "fastmesh"],
+    ap.add_argument("--model", default="meshpad", choices=["meshpad", "meshanything", "fastmesh", "meshinpainting"],
                     help="model to package")
     ap.add_argument("--out", default=None, help="package folder (default checkpoints/ondevice/<model>)")
     ap.add_argument("--force", action="store_true", help="write the package again even if it exists")
@@ -502,6 +594,7 @@ def main(argv=None) -> int:
     ap.add_argument("--original-weights", action="store_true",
                     help="FastMesh --check on the CPU: the checkpoint's fp32 values instead of the package's fp16 ones "
                          "(shows what the fp16 storage changes)")
+    ap.add_argument("--variant", default=None, help="MeshInPainting: spec_long (default) | ss_ctrl")
     ap.add_argument("--check-device", default="auto", choices=["auto", "cpu", "cuda"],
                     help="MeshAnything V2, FastMesh --check: where the model runs (auto: the GPU in fp16, as the "
                          "server; cpu: fp32, the exact comparison)")
@@ -510,6 +603,8 @@ def main(argv=None) -> int:
         return main_meshanything(args)
     if args.model == "fastmesh":
         return main_fastmesh(args)
+    if args.model == "meshinpainting":
+        return main_meshinpainting(args)
     if args.random_weights:
         ap.error("--random-weights is for --model meshanything")
 

@@ -149,6 +149,34 @@ namespace OnDevice
 
         /// <summary>MeshPadAdd.generate's post-processing: buffer of maxNewTokens (padded with eos), first and last slot
         /// dropped, specials -> -1, coordinates shifted to 0..127 (128 = the strip separator).</summary>
+        /// <summary>MeshInPainting's face_ids_from_sequence one token at a time: 0-2 the specials, 3 the strip separator,
+        /// 4 + 3 * min(vertex in the strip, 3) + coordinate (16 rows).</summary>
+        public sealed class FaceIds16
+        {
+            int _vertex, _coord;
+
+            public int Next(int token)
+            {
+                if (token == Bos || token == Eos || token == Pad)
+                {
+                    _vertex = _coord = 0;
+                    return token;
+                }
+                if (token == Sep)
+                {
+                    _vertex = _coord = 0;
+                    return 3;
+                }
+                var face = 4 + 3 * Math.Min(_vertex, 3) + _coord;
+                if (++_coord == 3)
+                {
+                    _coord = 0;
+                    _vertex++;
+                }
+                return face;
+            }
+        }
+
         public static int[] MeshTokens(List<int> generated, int maxNewTokens)
         {
             var r = new int[Math.Max(0, maxNewTokens - 2)];

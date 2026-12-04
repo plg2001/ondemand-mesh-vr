@@ -249,42 +249,12 @@ def export_meshpad(out: Path = PACKAGES / "meshpad", log=print) -> dict:
     out.mkdir(parents=True, exist_ok=True)
 
     # ---- encoder: RADIO + MeshPad's projections of its summary and spatial tokens
-    v = "vision_tower."
-    summary_idxs = [int(i) for i in sd[v + "summary_idxs"].tolist()]
-    prefix = sd[v + "model.patch_generator.cls_token.token"]
-    num_skip = int(prefix.shape[0])
-    assert num_skip == pg.num_skip and max(summary_idxs) < pg.num_cls_tokens
-
-    def pos_224() -> np.ndarray:  # RADIO's own eval-mode code path, with the real grid
-        pg.pos_embed = torch.nn.Parameter(sd[v + "model.patch_generator.pos_embed"].float(), requires_grad=False)
-        pg.eval()
-        with torch.no_grad():
-            pe = pg.get_pos_enc(1, None, (224, 224))
-        return _t(pe[0].float())
-
-    patch_w = sd[v + "model.patch_generator.embedder.weight"]  # (1280, 768), no bias
-    enc_specs = [
-        _vec("mean", sd[v + "input_conditioner.norm_mean"].reshape(-1)),
-        _vec("std", sd[v + "input_conditioner.norm_std"].reshape(-1)),
-        *_linear("patch", patch_w),
-        TensorSpec("pos", "F32", (196, patch_w.shape[0]), pos_224),
-        _table("prefix", prefix),
-    ]
-    for i in range(depth):
-        b = f"{v}model.blocks.{i}."
-        enc_specs += [_vec(f"blocks.{i}.norm1.weight", sd[b + "norm1.weight"]), _vec(f"blocks.{i}.norm1.bias", sd[b + "norm1.bias"]),
-                      *_linear(f"blocks.{i}.qkv", sd[b + "attn.qkv.weight"], sd[b + "attn.qkv.bias"]),
-                      *_linear(f"blocks.{i}.proj", sd[b + "attn.proj.weight"], sd[b + "attn.proj.bias"]),
-                      _vec(f"blocks.{i}.norm2.weight", sd[b + "norm2.weight"]), _vec(f"blocks.{i}.norm2.bias", sd[b + "norm2.bias"]),
-                      *_linear(f"blocks.{i}.fc1", sd[b + "mlp.fc1.weight"], sd[b + "mlp.fc1.bias"]),
-                      *_linear(f"blocks.{i}.fc2", sd[b + "mlp.fc2.weight"], sd[b + "mlp.fc2.bias"])]
+    enc_specs, enc_meta = radio_parts(sd, "vision_tower.", radio)
     enc_specs += [*_linear("cond_head_proj", sd["cond_head_proj.weight"], sd["cond_head_proj.bias"]),
                   *_linear("cond_proj", sd["cond_proj.weight"], sd["cond_proj.bias"])]
-    dim = int(patch_w.shape[0])
-    enc_meta = {"depth": depth, "heads": heads, "dim": dim, "patch": 16, "image": 224, "grid": 14,
-                "num_skip": num_skip, "summary_idxs": ",".join(map(str, summary_idxs)), "ln_eps": repr(enc_eps),
-                "out_tokens": len(summary_idxs) + 196, "out_dim": int(sd["cond_proj.weight"].shape[0])}
-    log(f"encoder: RADIO v2.5-H, {depth} blocks, {heads} heads, dim {dim}, {num_skip} prefix tokens ...")
+    enc_meta["out_dim"] = int(sd["cond_proj.weight"].shape[0])
+    log(f"encoder: RADIO v2.5-H, {depth} blocks, {heads} heads, dim {enc_meta['dim']}, {enc_meta['num_skip']} prefix "
+        f"tokens ...")
     files = {"encoder": write_safetensors(out / "encoder.safetensors", enc_specs, enc_meta)}
 
     # ---- decoder: OPT-350M (post layer norm) with MeshAnything V2's embeddings, and the speculator
@@ -308,6 +278,53 @@ def export_meshpad(out: Path = PACKAGES / "meshpad", log=print) -> dict:
     log(f"package written to {out} in {time.perf_counter() - t0:.0f} s "
         f"({sum(f['bytes'] for f in files.values()) / 2**30:.2f} GB)")
     return manifest
+
+
+def radio_parts(sd, v: str, radio, round16: bool = False) -> tuple[list[TensorSpec], dict]:
+    """RADIO v2.5-H's tensors (``v`` = "vision_tower." in MeshPad's and MeshInPainting's state dicts; ``radio`` = the
+    meta model's vision_tower.model, for its architecture) and metadata, without the projections. Matrices are stored
+    in fp16 as always; round16 also takes vectors and buffers through fp16, as MeshInPainting's loader does
+    (model.half()); MeshPad's package keeps them as its checkpoint stores them."""
+    import torch
+
+    pg = radio.patch_generator
+    depth, heads = len(radio.blocks), radio.blocks[0].attn.num_heads
+    eps = float(radio.blocks[0].norm1.eps)
+    r16 = (lambda t: t.to(torch.float16).float()) if round16 else (lambda t: t)  # noqa: E731
+    summary_idxs = [int(i) for i in sd[v + "summary_idxs"].tolist()]
+    prefix = sd[v + "model.patch_generator.cls_token.token"]
+    num_skip = int(prefix.shape[0])
+    assert num_skip == pg.num_skip and max(summary_idxs) < pg.num_cls_tokens
+
+    def pos_224() -> np.ndarray:  # RADIO's own eval-mode code path, with the real grid
+        pg.pos_embed = torch.nn.Parameter(r16(sd[v + "model.patch_generator.pos_embed"]).float(), requires_grad=False)
+        pg.eval()
+        with torch.no_grad():
+            pe = pg.get_pos_enc(1, None, (224, 224))
+        return _t(pe[0].float())
+
+    patch_w = sd[v + "model.patch_generator.embedder.weight"]  # (1280, 768), no bias
+    specs = [
+        _vec("mean", r16(sd[v + "input_conditioner.norm_mean"].reshape(-1))),
+        _vec("std", r16(sd[v + "input_conditioner.norm_std"].reshape(-1))),
+        *_linear("patch", patch_w),
+        TensorSpec("pos", "F32", (196, patch_w.shape[0]), pos_224),
+        _table("prefix", prefix),
+    ]
+    for i in range(depth):
+        b = f"{v}model.blocks.{i}."
+        specs += [_vec(f"blocks.{i}.norm1.weight", r16(sd[b + "norm1.weight"])),
+                  _vec(f"blocks.{i}.norm1.bias", r16(sd[b + "norm1.bias"])),
+                  *_linear(f"blocks.{i}.qkv", sd[b + "attn.qkv.weight"], r16(sd[b + "attn.qkv.bias"])),
+                  *_linear(f"blocks.{i}.proj", sd[b + "attn.proj.weight"], r16(sd[b + "attn.proj.bias"])),
+                  _vec(f"blocks.{i}.norm2.weight", r16(sd[b + "norm2.weight"])),
+                  _vec(f"blocks.{i}.norm2.bias", r16(sd[b + "norm2.bias"])),
+                  *_linear(f"blocks.{i}.fc1", sd[b + "mlp.fc1.weight"], r16(sd[b + "mlp.fc1.bias"])),
+                  *_linear(f"blocks.{i}.fc2", sd[b + "mlp.fc2.weight"], r16(sd[b + "mlp.fc2.bias"]))]
+    dim = int(patch_w.shape[0])
+    meta = {"depth": depth, "heads": heads, "dim": dim, "patch": 16, "image": 224, "grid": 14, "num_skip": num_skip,
+            "summary_idxs": ",".join(map(str, summary_idxs)), "ln_eps": repr(eps), "out_tokens": len(summary_idxs) + 196}
+    return specs, meta
 
 
 def decoder_parts(sd, prefix: str, cfg, cond_length: int, cond_ids: Sequence[int] = COND_IDS, pos_offset: int = 0,
@@ -362,15 +379,18 @@ def decoder_parts(sd, prefix: str, cfg, cond_length: int, cond_ids: Sequence[int
 
 
 def speculator_parts(spec_sd) -> tuple[list[TensorSpec], dict]:
-    """fms-extras' MLPSpeculator (n_predict 2, no input scaling, untied weights, one projection per head)."""
+    """fms-extras' MLPSpeculator (n_predict 2, no input scaling, untied weights, one projection per head). MeshPad's
+    fork stores each projection as proj.i.0 (a Sequential), IBM's original (MeshInPainting) as proj.i."""
     n_predict = sum(1 for k in spec_sd if k.startswith("emb.") and k.endswith(".weight"))
-    emb_dim = int(spec_sd["proj.0.0.weight"].shape[1])
-    inner = int(spec_sd["proj.0.0.weight"].shape[0])
+    proj = (lambda i: spec_sd[f"proj.{i}.0.weight"] if f"proj.{i}.0.weight" in spec_sd  # noqa: E731
+            else spec_sd[f"proj.{i}.weight"])
+    emb_dim = int(proj(0).shape[1])
+    inner = int(proj(0).shape[0])
     state_weight = 0.5 ** (0.5 / n_predict)
     emb_weight = math.sqrt((1 - state_weight ** 2) * (inner / 2))
     specs = []
     for i in range(n_predict):
-        specs += [_table(f"emb.{i}", spec_sd[f"emb.{i}.weight"]), *_linear(f"proj.{i}", spec_sd[f"proj.{i}.0.weight"]),
+        specs += [_table(f"emb.{i}", spec_sd[f"emb.{i}.weight"]), *_linear(f"proj.{i}", proj(i)),
                   *_linear(f"head.{i}", spec_sd[f"head.{i}.weight"]),
                   _vec(f"ln.{i}.weight", spec_sd[f"ln.{i}.weight"]), _vec(f"ln.{i}.bias", spec_sd[f"ln.{i}.bias"])]
     return specs, {"n_predict": n_predict, "emb_dim": emb_dim, "alpha": repr(emb_weight / state_weight), "eps": "1e-06"}
@@ -412,11 +432,12 @@ def export_conditions(folder: Path, scene_dir: Path, ref: Optional["MeshPadRefer
     if not sketches:
         raise FileNotFoundError(f"no *_sketch.png in {scene_dir}: python data/scenes/build_scene.py")
     ref = ref or MeshPadReference(folder, parts=("encoder",))
+    red = bool(read_manifest(folder).get("sketch", {}).get("red"))  # MeshInPainting: the strokes red, as trained
     values = {}
     for png in sketches:
         oid = png.name[: -len("_sketch.png")]
         t0 = time.perf_counter()
-        values[oid] = ref.encode(sketch_tensor(load_sketch(png))[0]).numpy().astype(np.float16)
+        values[oid] = ref.encode(sketch_tensor(load_sketch(png), red=red)[0]).numpy().astype(np.float16)
         log(f"  {oid}: encoded in {time.perf_counter() - t0:.1f} s")
     shape = next(iter(values.values())).shape
     name = f"cond_{scene_dir.name}.safetensors"
@@ -788,5 +809,9 @@ class MeshPadReference(DecoderReference):
                 h = h + F.gelu(a @ e(b + "fc1.weight") + e(b + "fc1.bias")) @ e(b + "fc2.weight") + e(b + "fc2.bias")
             summary = h[m.meta_ints("summary_idxs")]
             feats = h[m.meta_int("num_skip"):]
-            return torch.cat([summary @ e("cond_head_proj.weight") + e("cond_head_proj.bias"),
-                              feats @ e("cond_proj.weight") + e("cond_proj.bias")])
+            out = torch.cat([summary @ e("cond_head_proj.weight") + e("cond_head_proj.bias"),
+                             feats @ e("cond_proj.weight") + e("cond_proj.bias")])
+            if "vision_norm.weight" in m:  # MeshInPainting: a LayerNorm after the projections
+                out = F.layer_norm(out, (out.shape[1],), e("vision_norm.weight"), e("vision_norm.bias"),
+                                   m.meta_float("vision_norm_eps"))
+            return out
