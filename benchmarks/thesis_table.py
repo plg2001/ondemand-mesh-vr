@@ -34,7 +34,7 @@ NAMES = {"box_01": "scatola", "lamp_01": "lampada", "table_01": "tavolo", "bench
 RUNS = (
     ("MeshPad", "Edge", "20261126_111010_wifi"),
     ("MeshPad", "Quest CPU fp32", "20261204_165340_device"),
-    ("MeshPad", "Quest GPU fp32", "20261125_112803_device"),
+    ("MeshPad", "Quest GPU fp32", "20261204_173014_device"),
     ("MeshPad", "Quest GPU fp16", "20261125_111956_device"),
     ("MeshInPainting", "Edge", "20261203_162048_wifi"),
     ("MeshInPainting", "Quest CPU fp32", "20261204_152416_device"),

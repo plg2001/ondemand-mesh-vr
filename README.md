@@ -1010,7 +1010,8 @@ than the headset's GPU** (lamp 10.4 s instead of 51.8) and only 1.1-1.4 times sl
 The same meshes as the server, triangle by triangle, except the bookcase: there the server's fp16 flips a near-tie of
 the greedy decoding (the Python reference in fp32 writes the headset's 856 tokens). 19 fps while generating (CPU at
 79%), the app's memory 1.4 GB. On 4 December the GPU (fp32) on the same six objects (`quest/20261204_170827_device`) gave the same meshes as the
-CPU, each 3.5-5.6 times slower (box 11.6 s, lamp 52.2 s, table 81.5 s, bench 138.9 s, bookcase 201.5 s, chair 206.2 s).
+CPU, each 3.5-5.6 times slower (box 11.6 s, lamp 52.2 s, table 81.5 s, bench 138.9 s, bookcase 201.5 s, chair 206.2 s). MeshPad on the GPU (fp32, same day, `quest/20261204_173014_device`) also gave the CPU's meshes, 4.0-4.8 times
+slower (box 79.9 s, chair 505.7 s).
 
 ## Notes and known limits
 
