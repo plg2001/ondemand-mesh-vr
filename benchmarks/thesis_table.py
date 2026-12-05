@@ -142,9 +142,23 @@ def build() -> str:
             o = data[(m, p)]["objects"].get(oid)
             cells.append("–" if o is None else f"{fmt(o['s'])} s" + (f", F {fmt(o['f'], '{:.2f}')}" if "f" in o else ""))
         out.append(f"| {NAMES[oid]} | " + " | ".join(cells) + " |")
-    out += ["", "Celle vuote: oggetto non chiesto in quella sessione (MeshAnything V2 e le prove GPU di MeshPad solo "
-            "sulla scatola; MeshInPainting sulla GPU del visore: "
-            "solo due oggetti finiti). FastMesh: solo sul visore (sul server Edge servono i suoi pesi, ora solo sul disco D:).", ""]
+    out += ["", "Celle vuote: oggetto non chiesto in quella sessione (MeshAnything V2 e la prova GPU fp16 di MeshPad "
+            "solo sulla scatola). FastMesh: solo sulla CPU del visore (per l'Edge vedi sotto).", "",
+            "## FastMesh sull'Edge di questo PC: non rappresentativo", "",
+            "Prova singola del 5 dicembre, fuori sessione (server sulla GT 1030, PyTorch fp16, scatola): **331 s**, 972 "
+            "passi, **0,34 s a passo**, 3588 triangoli. Sul visore, CPU fp32, la scatola richiede 97 s, **0,18 s a passo**: "
+            "per passo il visore è quasi due volte più veloce di questo Edge. Il motivo probabile (non misurato) è la "
+            "memoria: FastMesh in fp16 supera i 2 GB della GT 1030 e Windows sposta il resto nella RAM del PC; la stessa "
+            "GT 1030 con Sentis, i pesi organizzati diversamente, fa 0,16 s a passo. Per FastMesh (e MeshAnything V2, "
+            "stesso decoder) questo PC non è un Edge rappresentativo: il confronto va fatto su una GPU con più memoria "
+            "(il PC del laboratorio). La sessione con il visore non è stata fatta, per scelta.", "",
+            "## MeshAnything V2: solo la scatola", "",
+            "Sulla GT 1030 le forme diverse dalla scatola non finivano in tempi utili: a novembre (fase delle nuvole di "
+            "punti) la sfera e la bacchetta superavano i 5 minuti (il server rinunciava dopo 300 s, 2971 token per la "
+            "bacchetta) e anche la scatola della Fase 1, con le normali stimate, superava i 240 s. Dal 18 novembre la "
+            "scena è passata ai mobili di Kenney e agli schizzi, e MeshAnything V2 non è stato provato su questi oggetti. "
+            "Sul visore la sola scatola richiede 262 s (CPU fp32). Risultato: con questo hardware MeshAnything V2 non è "
+            "adatto all'on-demand, né sull'Edge debole né sul visore; serve una GPU più grande (il PC del laboratorio).", ""]
     return "\n".join(out)
 
 
