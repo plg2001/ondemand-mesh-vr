@@ -1,0 +1,29 @@
+{
+    // LaTeX Workshop: Overleaf-like editing of thesis/ (build on save, PDF in a tab, SyncTeX)
+    "latex-workshop.latex.tools": [
+        {
+            "name": "latexmk",
+            // MiKTeX's latexmk.exe needs a Perl on the Windows PATH; Git for Windows' Perl runs its script directly
+            "command": "C:\\Program Files\\Git\\usr\\bin\\perl.exe",
+            "args": ["C:\\Users\\Pierluca\\AppData\\Local\\Programs\\MiKTeX\\scripts\\latexmk\\latexmk.pl", "%DOC%"]
+        }
+    ],
+    "latex-workshop.latex.recipes": [
+        { "name": "latexmk (thesis/latexmkrc)", "tools": ["latexmk"] }
+    ],
+    "latex-workshop.latex.recipe.default": "first",
+    "latex-workshop.latex.outDir": "%DIR%/build",
+    "latex-workshop.latex.autoBuild.run": "onSave",
+    "latex-workshop.latex.autoClean.run": "never",
+    "latex-workshop.view.pdf.viewer": "tab",
+    "latex-workshop.view.pdf.tab.editorGroup": "right",
+    "latex-workshop.synctex.afterBuild.enabled": true,
+    "latex-workshop.latex.rootFile.useSubFile": false,
+    "[latex]": {
+        "editor.wordWrap": "on",
+        "editor.formatOnSave": false
+    },
+    "[bibtex]": {
+        "editor.formatOnSave": false
+    }
+}

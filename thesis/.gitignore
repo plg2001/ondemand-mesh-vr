@@ -1,0 +1,13 @@
+build/
+main.pdf
+*.aux
+*.log
+*.bbl
+*.bcf
+*.blg
+*.run.xml
+*.toc
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz

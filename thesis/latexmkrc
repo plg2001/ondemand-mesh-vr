@@ -1,0 +1,6 @@
+# latexmk from thesis/: pdflatex + biber; everything (PDF included) in build/
+# Same output as VS Code's LaTeX Workshop (.vscode/settings.json, outDir %DIR%/build).
+$pdf_mode = 1;
+$pdflatex = 'pdflatex -interaction=nonstopmode -file-line-error -synctex=1 %O %S';
+$out_dir = 'build';
+@default_files = ('main.tex');

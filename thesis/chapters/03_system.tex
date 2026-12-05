@@ -1,0 +1,18 @@
+% !TEX root = ../main.tex
+\chapter{System architecture}
+\label{chap:system}
+
+\section{Overview}
+\todo{Figure: scene (objects as points or sketches) $\rightarrow$ headset $\rightarrow$ Edge or Sentis $\rightarrow$ glTF mesh.}
+
+\section{The scene and the object format}
+\todo{build\_scene: glTF pose, canonical local frame, dense reference for accuracy, PNG sketches.}
+
+\section{The Edge server}
+\todo{FastAPI, wire format, backends, per-phase timings (X-*-Ms headers), continuous batching, flat shading.}
+
+\section{The Unity client}
+\todo{On demand: frustum test, queue (centre of view), retries, release; status panel; CSV logs.}
+
+\section{Measurement tools}
+\todo{Measured sessions (quest.py), clock alignment, quest\_report, EdgeControl.}

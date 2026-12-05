@@ -1,0 +1,87 @@
+% Master's thesis - Sapienza University of Rome
+% Class: sapthesis (CTAN, v5.1: the class Sapienza's "Thesis layout and logo" page points to for LaTeX)
+% Build:  latexmk            (from thesis/, uses latexmkrc: pdflatex + biber)
+%
+% Language: English. Sapienza requires the Italian title too for a thesis written in English (\alttitle).
+\documentclass[english,a4paper,twoside]{sapthesis}
+
+% ---------------------------------------------------------------- packages
+\usepackage[english]{babel}
+\usepackage[utf8]{inputenc}            % (pdflatex: already the default, explicit for clarity)
+\usepackage{microtype}
+\usepackage[autostyle]{csquotes}       % \enquote{...}
+\usepackage{xcolor}
+\usepackage{subcaption}                % side-by-side figures
+\usepackage{tabularx}
+\usepackage{multirow}
+\usepackage{siunitx}                   % \SI{62}{\milli\second}, \num{0.59}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\small, columns=fullflexible, breaklines=true, frame=single,
+        framerule=0.3pt, rulecolor=\color{black!40}}
+\usepackage{hyperref}                  % sapthesis loads it later: it must come before cleveref
+\usepackage[nameinlink,noabbrev]{cleveref}  % \cref{fig:x} -> "Figure 3.1"
+
+\usepackage[backend=biber, style=numeric-comp, sorting=none, maxbibnames=6,
+            giveninits=true, url=false, doi=true, eprint=true]{biblatex}
+\addbibresource{bibliography.bib}
+
+\hypersetup{pdftitle={On-demand 3D mesh generation for virtual reality},
+            pdfauthor={Pierluca Grasso}, hidelinks}
+
+\graphicspath{{figures/}}
+
+% project names (always use these: a name changes in one place only)
+\newcommand{\meshpad}{MeshPad}
+\newcommand{\mip}{MeshInPainting}
+\newcommand{\mav}{MeshAnything~V2}
+\newcommand{\fastmesh}{FastMesh}
+\newcommand{\tmg}{TreeMeshGPT}
+\newcommand{\quest}{Meta Quest~2}
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO:} #1\textbf{]}}}
+
+
+\title{On-Demand 3D Mesh Generation with Autoregressive Models for Virtual Reality: Standalone Headset versus Edge Node}
+\alttitle{Generazione on demand di mesh 3D con modelli autoregressivi per la realtà virtuale: visore stand-alone e nodo Edge a confronto}
+\author{Pierluca Grasso}
+\IDnumber{1950186}                                      
+\course{Master's Degree in Computer Science}                      
+\courseorganizer{Faculty of Information Engineering, Informatics and Statistics}                       
+\AcademicYear{2026/2027}
+\copyyear{2027}                                         % required by sapthesis: year of the thesis (© line)
+\advisor{Prof. Roberto Beraldi}                                    
+\coadvisor{Claudia Mellis}                                
+\authoremail{grasso.1950186@studenti.uniroma1.it}               
+% \examdate{...} \examiner[Chairman]{...} \examiner{...}  after the defence
+% \versiondate{\today}                                  % handy on drafts
+
+\begin{document}
+
+\frontmatter
+\maketitle
+% \dedication{...}
+\input{frontmatter/abstract}
+\input{frontmatter/acknowledgments}
+\tableofcontents
+% \listoffigures
+% \listoftables
+
+\mainmatter
+\input{chapters/01_introduction}
+\input{chapters/02_related_work}
+\input{chapters/03_system}
+\input{chapters/04_point_clouds}
+\input{chapters/05_sketches}
+\input{chapters/06_on_device}
+\input{chapters/07_evaluation}
+\input{chapters/08_conclusions}
+
+\appendix
+\input{appendices/a_reproducibility}
+
+\backmatter
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{\bibname}
+\printbibliography
+
+\end{document}
