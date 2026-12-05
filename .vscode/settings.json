@@ -18,6 +18,8 @@
     "latex-workshop.view.pdf.viewer": "tab",
     "latex-workshop.view.pdf.tab.editorGroup": "right",
     "latex-workshop.synctex.afterBuild.enabled": true,
+    // PDF -> source: double-click in the PDF tab (default is Ctrl+click); source -> PDF: Ctrl+Alt+J
+    "latex-workshop.view.pdf.internal.synctex.keybinding": "double-click",
     "latex-workshop.latex.rootFile.useSubFile": false,
     "[latex]": {
         "editor.wordWrap": "on",

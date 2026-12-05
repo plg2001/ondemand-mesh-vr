@@ -2,7 +2,7 @@
 
 Class **sapthesis** 5.1 (CTAN, Francesco Biccari), the class Sapienza's page "Thesis layout and logo" points
 to for LaTeX; it ships with MiKTeX, Sapienza logo included. Manual: `texdoc sapthesis`.
-The thesis is written in English, so the title page also carries the Italian title (`\alttitle` in `main.tex`).
+The thesis is written in English; the title page carries the English title only.
 
 ## Build
 
