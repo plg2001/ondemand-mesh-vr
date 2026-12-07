@@ -301,6 +301,8 @@ sealed class DevicePage : Page
         Set("Su questo PC", local == null ? "da preparare (pesi del modello in checkpoints)"
             : $"{local.Value.Gb:0.00} GB del {local.Value.When:dd/MM HH:mm}" + (local.Value.HasScene ? ", con i token della scena" : ""));
         var active = Json.Parse(h.OnDevice ?? "");
+        if (device && !session && active != null && h.OnDevice != alignedTo)
+            AlignToHeadset(active, h.OnDevice);
         string onHeadset, appText;
         if (!device) onHeadset = appText = "–";
         else
@@ -323,6 +325,42 @@ sealed class DevicePage : Page
                                     App.ServerPage.LastSessionDir.EndsWith("_device", StringComparison.OrdinalIgnoreCase);
         var text = session && App.ServerPage.DeviceSession ? App.ServerPage.SessionText : "";
         if (lblSession.Text != text) lblSession.Text = text;
+    }
+
+    string alignedTo;  // the headset's ondevice.json the page was last aligned to
+
+    /// <summary>The page shows what the headset runs: when its ondevice.json changes (a session, quest.py ondevice
+    /// push from elsewhere), the page's choices follow it, so starting a session keeps the same configuration.</summary>
+    void AlignToHeadset(Dictionary<string, object> active, string raw)
+    {
+        alignedTo = raw;
+        loading = true;
+        try
+        {
+            string Str(string key, string fallback) => Json.Str(active, key) ?? fallback;
+            bool Bool(string key, bool fallback) => active.ContainsKey(key) ? Str(key, "").ToLowerInvariant() == "true" : fallback;
+            SelectValue(cbModel, Str("model", Model));
+            SelectValue(cbBackend, Str("backend", Value(cbBackend)));
+            SelectValue(cbPrecision, Str("precision", Value(cbPrecision)));
+            SelectValue(cbEncoder, Str("encoder", Value(cbEncoder)));
+            chkSpeculator.Checked = Bool("speculator", chkSpeculator.Checked);
+            chkSync.Checked = Bool("sync_readback", chkSync.Checked);
+            chkUnseen.Checked = Bool("all_objects", false);
+            var budget = Json.Num(active, "time_budget_s");
+            if (budget != null) nBudget.Value = Math.Max(nBudget.Minimum, Math.Min(nBudget.Maximum, (decimal)budget.Value));
+            var tokens = Json.Num(active, "max_new_tokens");
+            if (tokens != null) nTokens.Value = Math.Max(nTokens.Minimum, Math.Min(nTokens.Maximum, (decimal)tokens.Value));
+            var chosen = new HashSet<string>(active.TryGetValue("objects", out var o) && o is object[] list
+                ? list.Select(x => x?.ToString()) : Enumerable.Empty<string>());
+            foreach (var check in objectChecks) check.Checked = chosen.Contains(((SceneObject)check.Tag).Id);
+            (chosen.Count > 0 ? rbOnly : rbAll).Checked = true;
+            ApplyModel();
+        }
+        finally
+        {
+            loading = false;
+        }
+        SaveSettings();
     }
 
     /// <summary>", solo box_01, lamp_01" when ondevice.json names some objects.</summary>

@@ -28,3 +28,6 @@ docs/stato_progetto.md
 
 # adb copied into the project for PCs without Unity (Android platform-tools, not ours to version)
 tools/platform-tools/
+
+# meeting notes, kept on this PC only
+docs/incontro/
