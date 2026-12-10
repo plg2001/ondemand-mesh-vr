@@ -28,6 +28,7 @@ import statistics
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 FPS_FIELDS = ["headset_time", "pid", "process", "fps", "fps_target", "stale", "app_ms", "cpu_gpu_ms",
@@ -188,7 +189,9 @@ def link_of(client: str) -> str:
     return "cavo USB o editor" if client.startswith("127.") or client == "::1" else "Wi-Fi"
 
 
-def summarize(folder: Path) -> str:
+def _load(folder: Path) -> SimpleNamespace:
+    """A session folder's files, cut to the session's own time window (the app's CSVs are cumulative) and lined up on
+    one clock: what summarize and session_data both read."""
     folder = Path(folder)
     session = json.loads((folder / "session.json").read_text(encoding="utf-8")) \
         if (folder / "session.json").exists() else {}
@@ -196,6 +199,8 @@ def summarize(folder: Path) -> str:
     events = _read_csv(folder / "ondemand_events.csv")
     server = _read_csv(folder / "edge_requests.csv")
     fps = _read_csv(folder / "fps.csv")
+    device_rows = _read_csv(folder / "ondevice_timings.csv")
+    device_load = _read_csv(folder / "ondevice_load.csv")
 
     clocks = clocks_of(session)
     offset = _session_offset(session)
@@ -208,6 +213,33 @@ def summarize(folder: Path) -> str:
     if start and end and offset is not None:  # the app CSVs are cumulative: keep this session only
         app = [r for r in app if start + offset <= clocks.app(r["timestamp"]) <= end + offset + 5]
         events = [r for r in events if start + offset <= clocks.app(r["timestamp"]) <= end + offset + 5]
+        device_rows = [r for r in device_rows if start + offset <= clocks.app(r["timestamp"]) <= end + offset + 5]
+        device_load = [r for r in device_load if start + offset - 5 <= clocks.app(r["timestamp"]) <= end + offset + 5]
+
+    package = session.get("package")
+    app_fps = [r for r in fps if not package or r.get("process") == package]
+    if start and end and offset is not None:
+        app_fps = [r for r in app_fps if start + offset <= float(r["headset_time"]) <= end + offset]
+    target = (_median([_f(r, "fps_target") for r in app_fps]) or 72) if app_fps else 72
+    startup, steady = split_startup(app_fps, target) if app_fps else ([], [])
+    # the seconds in which the headset was generating a mesh (headset clock)
+    spans = [(clocks.app(r["timestamp"]) - (_f(r, "total_ms") or 0) / 1e3, clocks.app(r["timestamp"]))
+             for r in device_rows]
+    return SimpleNamespace(folder=folder, session=session, app=app, events=events, server=server, fps=fps,
+                           device_rows=device_rows, device_load=device_load, clocks=clocks, offset=offset,
+                           offset_note=offset_note, start=start, end=end, link=session.get("link"), package=package,
+                           app_fps=app_fps, target=target, startup=startup, steady=steady, spans=spans)
+
+
+def _generating(spans, r, margin: float = 0.0) -> bool:
+    t = float(r["headset_time"])
+    return any(a - margin <= t <= b + margin for a, b in spans)
+
+
+def summarize(folder: Path) -> str:
+    ses = _load(folder)
+    folder, session, app, events, server, fps = ses.folder, ses.session, ses.app, ses.events, ses.server, ses.fps
+    clocks, offset, offset_note, start, end = ses.clocks, ses.offset, ses.offset_note, ses.start, ses.end
 
     lines = [f"# Sessione Quest: {folder.name}", ""]
     link = session.get("link")
@@ -232,11 +264,7 @@ def summarize(folder: Path) -> str:
                      "meglio ripetere la sessione.")
     if session.get("headset"):
         lines.append(f"- Visore: {session['headset']}")
-    device_rows = _read_csv(folder / "ondevice_timings.csv")
-    device_load = _read_csv(folder / "ondevice_load.csv")
-    if start and end and offset is not None:
-        device_rows = [r for r in device_rows if start + offset <= clocks.app(r["timestamp"]) <= end + offset + 5]
-        device_load = [r for r in device_load if start + offset - 5 <= clocks.app(r["timestamp"]) <= end + offset + 5]
+    device_rows, device_load = ses.device_rows, ses.device_load
     if device_rows or link == "device":
         lines.append(f"- Mesh generate sul visore: {sum(1 for r in device_rows if r.get('shown') == '1')}; "
                      f"mesh dalla cache: {sum(1 for e in events if e.get('source') == 'cache')}")
@@ -285,10 +313,7 @@ def summarize(folder: Path) -> str:
                   (", ".join(f"{e['object']} {_f(e, 'visible_to_mesh_ms') / 1e3:.1f} s" for e in edge_ev) or "–"),
                   f"- Dalla cache: {_range([_f(e, 'visible_to_mesh_ms') for e in cache_ev], '{:.1f}')} ms", ""]
 
-    package = session.get("package")
-    app_fps = [r for r in fps if not package or r.get("process") == package]
-    if start and end and offset is not None:
-        app_fps = [r for r in app_fps if start + offset <= float(r["headset_time"]) <= end + offset]
+    package, app_fps = ses.package, ses.app_fps
     lines += ["## Frame rate (VrApi, un campione al secondo)", ""]
     if not app_fps:
         if not (folder / "fps.csv").exists():
@@ -301,8 +326,7 @@ def summarize(folder: Path) -> str:
                     f"{', '.join(sorted({r.get('process', '?') for r in fps}))}.")
         lines += [note, ""]
     else:
-        target = _median([_f(r, "fps_target") for r in app_fps]) or 72
-        startup, steady = split_startup(app_fps, target)
+        target, startup, steady = ses.target, ses.startup, ses.steady
         lines += [f"- Obiettivo {target:.0f} fps; campioni: {len(app_fps)} s, di cui {len(startup)} di avvio "
                   "dell'app (fino al primo secondo a regime), riportati a parte ed esclusi dal resto"]
         if startup:
@@ -332,15 +356,8 @@ def summarize(folder: Path) -> str:
                       f"{_range([_f(r, 'gpu_util') for r in steady], '{:.2f}')}",
                       f"- Temperatura massima: {max((_f(r, 'temp_c') or 0) for r in steady):.0f} °C"]
             if device_rows:  # the seconds in which the headset was generating a mesh, and the others
-                spans = [(clocks.app(r["timestamp"]) - (_f(r, "total_ms") or 0) / 1e3, clocks.app(r["timestamp"]))
-                         for r in device_rows]
-
-                def generating(r, margin=0.0):
-                    t = float(r["headset_time"])
-                    return any(a - margin <= t <= b + margin for a, b in spans)
-
-                gen = [r for r in steady if generating(r)]
-                rest = [r for r in steady if not generating(r, 1.0)]
+                gen = [r for r in steady if _generating(ses.spans, r)]
+                rest = [r for r in steady if not _generating(ses.spans, r, 1.0)]
                 lines += [f"- **Mentre il visore genera** ({len(gen)} s): fps {_range([_f(r, 'fps') for r in gen])}, "
                           f"tempo dell'app per frame {_range([_f(r, 'app_ms') for r in gen], '{:.1f}')} ms, uso CPU / "
                           f"GPU {_range([_f(r, 'cpu_util') for r in gen], '{:.2f}')} / "
@@ -432,28 +449,28 @@ def ondevice_quality(folder: Path, scene: str) -> dict:
     """Accuracy of every mesh the app generated, computed here as the edge server does (triangles_to_mesh; MeshPad's
     meshes in the canonical frame, MeshAnything V2's as they are, already mapped to the cloud's frame; quality_metrics
     against data/scenes/<scene>/<id>_ref.npy): {mesh file name: metrics or None}."""
-    meshes = sorted((Path(folder) / "meshes").glob("*.obj"))
-    if not meshes:
-        return {}
+    return {path.name: object_quality(path, scene) for path in sorted((Path(folder) / "meshes").glob("*.obj"))}
+
+
+def object_quality(path: Path, scene: str) -> Optional[dict]:
+    """Accuracy of one OBJ the app generated (yyyyMMdd_HHmmss_<object>_a<attempt>.obj) against
+    data/scenes/<scene>/<object>_ref.npy, or None without that reference or without triangles."""
+    path = Path(path)
+    root = Path(__file__).resolve().parents[1]
+    oid = path.stem[16:].rsplit("_a", 1)[0]
+    ref = root / "data" / "scenes" / scene / f"{oid}_ref.npy"
+    if not ref.exists():
+        return None
     import numpy as np
 
-    root = Path(__file__).resolve().parents[1]
     if str(root / "models") not in sys.path:
         sys.path.insert(0, str(root / "models"))
     from mesh_wrappers.mesh_io import canonical, quality_metrics, triangles_to_mesh
 
-    out = {}
-    for path in meshes:
-        oid = path.stem[16:].rsplit("_a", 1)[0]  # yyyyMMdd_HHmmss_<object>_a<attempt>
-        ref = root / "data" / "scenes" / scene / f"{oid}_ref.npy"
-        q = None
-        if ref.exists():
-            mesh = triangles_to_mesh(obj_triangles(path))
-            if not obj_in_object_frame(path):
-                mesh = canonical(mesh)
-            q = quality_metrics(mesh, np.load(ref)[:, :3]) if len(mesh.faces) else None  # as edge.server.load_references
-        out[path.name] = q
-    return out
+    mesh = triangles_to_mesh(obj_triangles(path))
+    if not obj_in_object_frame(path):
+        mesh = canonical(mesh)
+    return quality_metrics(mesh, np.load(ref)[:, :3]) if len(mesh.faces) else None  # as edge.server.load_references
 
 
 def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dict]) -> list[str]:
@@ -547,7 +564,65 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
 def write_report(folder: Path) -> Path:
     out = Path(folder) / "summary.md"
     out.write_text(summarize(folder), encoding="utf-8")
+    (Path(folder) / "summary.json").write_text(json.dumps(session_data(folder), indent=1, ensure_ascii=False),
+                                               encoding="utf-8")
     return out
+
+
+def _int(row: Optional[dict], key: str) -> Optional[int]:
+    v = _f(row or {}, key)
+    return int(v) if v is not None else None
+
+
+def session_data(folder: Path) -> dict:
+    """The numbers of summary.md as data (summary.json), for EdgeControl's Results page: what ran where, and one entry
+    per object in the order the meshes arrived."""
+    s = _load(folder)
+    cfg = s.session.get("ondevice") or {}
+    first = s.device_rows[0] if s.device_rows else {}
+    on_headset = s.link == "device" or bool(s.device_rows)
+    objects = []
+    if on_headset:
+        scene = cfg.get("scene") or "demo_room"
+        last = {}  # an object asked again (MeshPad's attempts): its last attempt
+        for r in sorted(s.device_rows, key=lambda r: s.clocks.app(r["timestamp"])):
+            last[r["object"]] = r
+        for r in sorted(last.values(), key=lambda r: s.clocks.app(r["timestamp"])):
+            name = r.get("mesh_file") or ""
+            path = s.folder / "meshes" / name
+            q = object_quality(path, scene) if name and path.exists() else None
+            objects.append({"id": r["object"], "seconds": (_f(r, "total_ms") or 0) / 1e3, "tokens": _int(r, "tokens"),
+                            "steps": _int(r, "steps"), "step_ms": _f(r, "step_ms_p50"),
+                            "triangles": _int(r, "triangles"), "fscore": q["fscore@0.01"] if q else None,
+                            "mesh": f"meshes/{name}" if name and path.exists() else None})
+        model = cfg.get("model") or first.get("model")
+        backend, precision = cfg.get("backend") or first.get("backend"), cfg.get("precision") or first.get("precision")
+    else:
+        matched = match_server_rows(s.app, s.server, s.offset, clocks=s.clocks) if s.offset is not None else []
+        models = [m.get("model") for m in matched if m and m.get("model")]
+        for a, m in zip(s.app, matched):
+            if m is None or m.get("status") != "ok":
+                continue
+            name = m.get("mesh_file") or ""
+            objects.append({"id": m.get("object_id") or a.get("label"), "seconds": (_f(a, "total_ms") or 0) / 1e3,
+                            "tokens": None, "steps": _int(m, "decode_steps"), "step_ms": None,
+                            "triangles": _int(m, "triangles"), "fscore": _f(m, "fscore"),
+                            "mesh": f"meshes/{name}" if name else None})
+        model = statistics.mode(models) if models else None
+        backend = precision = None
+    ready = [r for r in s.device_load if r.get("part") == "ready"]
+    if on_headset and s.steady:
+        generating = _median([_f(r, "fps") for r in s.steady if _generating(s.spans, r)])
+        idle = _median([_f(r, "fps") for r in s.steady if not _generating(s.spans, r, 1.0)])
+    else:
+        generating, idle = None, _median([_f(r, "fps") for r in s.steady])
+    return {"session": s.folder.name, "link": s.link, "where": "headset" if on_headset else "edge", "model": model,
+            "backend": backend, "precision": precision,
+            "started": dt.datetime.fromtimestamp(s.start).isoformat(timespec="seconds") if s.start else None,
+            "duration_s": (s.end - s.start) if s.start and s.end else None,
+            "ready_s": _f(ready[-1], "seconds") if ready else None,
+            "app_rss_mb": _median([_f(r, "rss_mb") for r in s.device_rows]),
+            "fps": {"generating_median": generating, "idle_median": idle}, "objects": objects}
 
 
 def main(argv=None) -> int:

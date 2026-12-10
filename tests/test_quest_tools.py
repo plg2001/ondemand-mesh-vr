@@ -293,3 +293,49 @@ def test_session_turns_the_wear_sensor_off_and_back_on():
     assert calls == [("input", "keyevent", "KEYCODE_WAKEUP"),
                      ("am", "broadcast", "-a", "com.oculus.vrpowermanager.prox_close"),
                      ("am", "broadcast", "-a", "com.oculus.vrpowermanager.automation_disable")]
+
+
+HEAD = "12-04 15:24:44.126 I/Unity   ( 1234): "
+
+
+def test_event_of_each_progress_line():
+    import datetime as dt
+
+    event = quest.ProgressPrinter.event
+    e = event(HEAD + "[Progress] box_01: requested on the headset")
+    assert (e["object"], e["event"], e["where"]) == ("box_01", "requested", "headset")
+    assert abs(e["t"] - dt.datetime(dt.date.today().year, 12, 4, 15, 24, 44, 126000).timestamp()) < 1e-3
+    assert event(HEAD + "[Progress] box_01: requested to the Edge")["where"] == "edge"
+    e = event(HEAD + "[Progress] bookcase_01: generating 513 tokens 190 steps 21.9 s")
+    assert (e["object"], e["event"], e["tokens"], e["steps"], e["seconds"]) == ("bookcase_01", "generating", 513, 190, 21.9)
+    e = event(HEAD + "[Progress] box_01: done in 3.3 s, 12 triangles, 43 tokens, 14 steps (in view -> mesh 22.3 s)")
+    assert (e["event"], e["seconds"], e["triangles"], e["tokens"], e["steps"], e["view_s"]) == ("done", 3.3, 12, 43, 14, 22.3)
+    e = event(HEAD + "[Progress] box_01: done in 3.1 s, 12 triangles (in view -> mesh 9.0 s)")
+    assert e["event"] == "done" and e["triangles"] == 12 and "tokens" not in e
+    old = (HEAD + "[PointCloudScene] box_01: in view -> mesh shown in 22300 ms (waited 19000 ms before its request) | "
+           "generated on the headset (x) | meshes shown 3/6")
+    e = event(old)
+    assert (e["object"], e["event"], e["view_s"]) == ("box_01", "done", 22.3)
+    e = event(HEAD + "[Progress] box_01: failed after 12.0 s, timeout (TooSlow, not retried)")
+    assert (e["event"], e["seconds"], e["error"]) == ("failed", 12.0, "timeout (TooSlow, not retried)")
+    assert event(HEAD + "[PointCloudScene] box_01: out of view for 3 s, mesh removed") is None
+
+
+def test_events_go_to_a_json_lines_file(tmp_path):
+    import json
+
+    got = []
+
+    def on_done(e):
+        got.append(e)
+        return {**e, "fscore": 0.5, "mesh": "meshes/x.obj"}
+
+    printer = quest.ProgressPrinter(None, events=tmp_path / "events.jsonl", on_done=on_done)
+    for line in ("[Progress] box_01: requested on the headset", "[Progress] box_01: generating 3 tokens 1 steps 0.7 s",
+                 "[Progress] box_01: done in 3.3 s, 12 triangles, 43 tokens, 14 steps (in view -> mesh 22.3 s)",
+                 "[PointCloudScene] something else"):
+        printer.handle(HEAD + line)
+    rows = [json.loads(r) for r in (tmp_path / "events.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["event"] for r in rows] == ["requested", "generating", "done"]
+    assert rows[2]["fscore"] == 0.5 and rows[2]["mesh"] == "meshes/x.obj"
+    assert [g["event"] for g in got] == ["done"]

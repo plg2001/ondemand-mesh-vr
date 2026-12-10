@@ -364,8 +364,8 @@ def test_quest_py_settings_for_fastmesh():
     assert s["speculator"] is False and s["attempts"] == 1 and s["seed"] == 3
     cs = (UNITY / "Scripts" / "OnDevice" / "OnDeviceReconstructor.cs").read_text(encoding="utf-8")
     assert '"fastmesh"' in cs and '"FastMesh"' in cs
-    page = (ROOT / "tools" / "control" / "src" / "DevicePage.cs").read_text(encoding="utf-8")
-    assert 'new Choice("fastmesh", "FastMesh")' in page
+    page = (ROOT / "tools" / "control" / "src" / "SessionPage.cs").read_text(encoding="utf-8")  # the model keys
+    assert 'new Choice("fastmesh", "FastMesh"' in page
 
 
 def test_app_reads_what_the_package_writes():

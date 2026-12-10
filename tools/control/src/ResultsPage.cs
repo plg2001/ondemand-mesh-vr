@@ -1,6 +1,6 @@
-// The results of the measured sessions (benchmarks\results\quest): list, summary.md preview, regenerate. The list can be
-// filtered by model, where the meshes were generated (headset, Edge over Wi-Fi or USB), objects and day, from what each
-// session.json says (server options or the model on the headset).
+// The results of the measured sessions (benchmarks\results\quest): the list on the left, filtered by model, where the
+// meshes were generated (headset, Edge over Wi-Fi or USB), objects and day (from what each session.json says); on the right
+// the selected session drawn (ReportView), or the comparison of the two sessions ticked in the list.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -36,7 +36,9 @@ sealed class ResultsPage : Page
         { ("device", "sul visore"), ("wifi", "Edge, Wi-Fi"), ("usb", "Edge, cavo USB") };
 
     SmoothListView list;
-    RichTextBox preview;
+    ReportView report;
+    readonly Dictionary<string, (DateTime Stamp, SessionReport Report)> reports = new Dictionary<string, (DateTime, SessionReport)>();
+    Dictionary<string, string> labels = new Dictionary<string, string>();
     FlatButton btnFolder, btnSummary, btnRegenerate, btnPull, btnDelete;
     ComboBox cbModel, cbWhere, cbObjects, cbDay;
     Label lblCount;
@@ -64,29 +66,26 @@ sealed class ResultsPage : Page
         filters.Margin = new Padding(0, 0, 0, Theme.S(8));
 
         list = new SmoothListView { Dock = DockStyle.Fill, CheckBoxes = true };  // the boxes choose what «Cancella» deletes
-        foreach (var (title, width) in new[] { ("Data", 112), ("Dove", 82), ("Modello", 172), ("Oggetti", 80), ("Riassunto", 62) })
+        foreach (var (title, width) in new[] { ("Data", 108), ("Dove", 80), ("Modello", 156), ("Oggetti", 74) })
             list.Columns.Add(title, Theme.S(width));
         list.SelectedIndexChanged += (s, e) => ShowSelected();
-        list.ItemChecked += (s, e) => { if (!filling) UpdateDelete(); };
-        list.DoubleClick += (s, e) => { if (Selected != null) Shell.Open(Selected); };
-        // the preview is a text box with a white margin of its own, inside the same thin frame as the list
-        preview = new RichTextBox
+        list.ItemChecked += (s, e) =>
         {
-            Dock = DockStyle.Fill, ReadOnly = true, BorderStyle = BorderStyle.None, BackColor = Theme.Sheet, Font = Theme.Mono,
-            WordWrap = false, DetectUrls = false, ScrollBars = RichTextBoxScrollBars.Both,
+            if (filling) return;
+            UpdateDelete();
+            ShowSelected();
         };
-        var previewHost = new Panel { BackColor = Theme.Sheet, Padding = Theme.P(10, 8, 0, 0) };
-        previewHost.Controls.Add(preview);
+        list.DoubleClick += (s, e) => { if (Selected != null) Shell.Open(Selected); };
+        // the selected session (or the two ticked) drawn on the right of the list
+        report = new ReportView { Dock = DockStyle.Fill, Margin = Theme.P(18, 2, 10, 0) };
         var listFrame = Make.Framed(list);
-        listFrame.Margin = Theme.P(0, 0, 12, 0);
-        var previewFrame = Make.Framed(previewHost);
-        previewFrame.Margin = Theme.P(0, 0, 10, 0);
+        listFrame.Margin = Theme.P(0, 0, 0, 0);
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent, Margin = Padding.Empty };
-        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Theme.S(540)));
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Theme.S(446)));
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         body.Controls.Add(listFrame, 0, 0);
-        body.Controls.Add(previewFrame, 1, 0);
+        body.Controls.Add(report, 1, 0);
 
         btnFolder = new FlatButton("Apri la cartella");
         btnSummary = new FlatButton("Apri summary.md");
@@ -121,6 +120,22 @@ sealed class ResultsPage : Page
 
     string Selected => list.SelectedItems.Count > 0 ? list.SelectedItems[0].Tag as string : null;
 
+    /// <summary>For --snapshot: ticks the newest headset sessions of a model with two different backends (CPU, GPU), so
+    /// that the page shows their comparison; false when there are not two.</summary>
+    public bool TickComparison(string model)
+    {
+        if (!loaded) Reload();
+        var pick = sessions.Where(s => s.Model == model && s.Where == "device")
+                           .GroupBy(s => ReportOf(s.Dir).Backend).Select(g => g.First().Dir).Take(2).ToList();
+        if (pick.Count < 2) return false;
+        filling = true;
+        foreach (ListViewItem item in list.Items) item.Checked = pick.Contains((string)item.Tag);
+        filling = false;
+        UpdateDelete();
+        ShowSelected();
+        return list.CheckedItems.Count == 2;
+    }
+
     public override void Showing()
     {
         if (!loaded) Reload();
@@ -133,7 +148,7 @@ sealed class ResultsPage : Page
         loaded = true;
         select ??= Selected;
         // the objects' names: today's scene, and the point-cloud scene before 18 November (archived)
-        var labels = new Dictionary<string, string>
+        labels = new Dictionary<string, string>
         {
             ["sphere_01"] = "sfera", ["bunny_01"] = "coniglio", ["cat_01"] = "gatto", ["puppet_01"] = "pupazzo",
             ["wand_01"] = "bacchetta",
@@ -170,9 +185,9 @@ sealed class ResultsPage : Page
             {
                 var item = new ListViewItem(new[]
                 {
-                    s.When?.ToString("dd/MM/yyyy HH:mm") ?? Path.GetFileName(s.Dir),
+                    s.When?.ToString("dd/MM/yy HH:mm") ?? Path.GetFileName(s.Dir),
                     WhereNames.FirstOrDefault(w => w.Key == s.Where).Text ?? "–",
-                    s.Detail, s.Objects, s.HasSummary ? "sì" : "–",
+                    s.Detail, s.Objects,
                 })
                 {
                     Tag = s.Dir, ToolTipText = s.Dir, Checked = checkedDirs.Contains(s.Dir),
@@ -351,6 +366,20 @@ sealed class ResultsPage : Page
         return s;
     }
 
+    /// <summary>The session read once per version of its summary.json (it changes when the summary is written again).</summary>
+    SessionReport ReportOf(string dir)
+    {
+        var summary = Path.Combine(dir, "summary.json");
+        var stamp = File.Exists(summary) ? File.GetLastWriteTimeUtc(summary) : DateTime.MinValue;
+        if (reports.TryGetValue(dir, out var hit) && hit.Stamp == stamp) return hit.Report;
+        var r = SessionReport.Load(dir);
+        reports[dir] = (stamp, r);
+        return r;
+    }
+
+    string NameOf(string id) => labels.TryGetValue(id, out var name) ? name : id;
+
+    /// <summary>The selected session drawn; with exactly two ticked, their comparison (the older first).</summary>
     void ShowSelected()
     {
         var dir = Selected;
@@ -358,24 +387,17 @@ sealed class ResultsPage : Page
         var summary = dir == null ? null : Path.Combine(dir, "summary.md");
         btnSummary.Enabled = summary != null && File.Exists(summary);
         btnRegenerate.Enabled = dir != null && !App.IsRunning(ConsoleKind.Commands);
-        preview.Clear();
-        if (dir == null) return;
-        if (!File.Exists(summary))
+        var ticked = Checked.OrderBy(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
+        try
         {
-            preview.Text = "Nessun summary.md.\n\n" +
-                           string.Join("\n", Directory.GetFileSystemEntries(dir).Select(Path.GetFileName));
-            return;
+            if (ticked.Count == 2) report.Compare(ReportOf(ticked[0]), ReportOf(ticked[1]), NameOf);
+            else if (dir != null) report.Show(ReportOf(dir), NameOf);
+            else report.Clear(sessions.Count == 0 ? "Nessuna sessione salvata." : "");
         }
-        // a light rendering of the markdown: headings in bold, the rest as it is (tables stay aligned)
-        foreach (var line in File.ReadAllLines(summary))
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is FormatException)
         {
-            var heading = line.StartsWith("#");
-            preview.SelectionFont = heading ? Theme.MonoBold : Theme.Mono;
-            preview.SelectionColor = Theme.Ink;
-            preview.AppendText(line.Replace("**", "") + "\n");
+            report.Clear("Non riesco a leggere la sessione: " + ex.Message);
         }
-        preview.Select(0, 0);
-        preview.ScrollToCaret();
     }
 
     void Regenerate()

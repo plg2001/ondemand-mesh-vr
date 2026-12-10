@@ -33,10 +33,23 @@ static class Program
         ServicePointManager.DefaultConnectionLimit = 16;
         ServicePointManager.Expect100Continue = false;
 
-        string snapshot = null;
+        string snapshot = null, selftest = null, selftestOnly = null, replay = null;
+        double replayAt = 0.49;
         for (int i = 0; i + 1 < args.Length; i++)
         {
             if (args[i] == "--snapshot") snapshot = args[i + 1];
+            if (args[i] == "--replay")  // with --snapshot: the session page during a saved session, at a fraction of it
+            {
+                replay = args[i + 1];
+                if (i + 2 < args.Length && double.TryParse(args[i + 2], System.Globalization.NumberStyles.Float,
+                                                           System.Globalization.CultureInfo.InvariantCulture, out var at))
+                    replayAt = at;
+            }
+            if (args[i] == "--selftest")
+            {
+                selftest = args[i + 1];
+                if (i + 2 < args.Length && !args[i + 2].StartsWith("--")) selftestOnly = args[i + 2];
+            }
             if (args[i] != "--icon") continue;
             Logo.WriteIcon(args[i + 1]);  // development aid: tools\control\EdgeControl.ico is drawn by Logo.Draw
             return 0;
@@ -50,6 +63,8 @@ static class Program
             return 1;
         }
 
+        if (selftest != null) return SelfTest.Run(repo, selftest, selftestOnly);  // no window, no single-instance check
+
         using var single = new Mutex(true, "ondemand-mesh-vr.EdgeControl", out bool first);
         if (!first && snapshot == null)
         {
@@ -58,7 +73,7 @@ static class Program
         }
 
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
-        Application.Run(new MainForm(repo, snapshot));
+        Application.Run(new MainForm(repo, snapshot, snapshot != null ? replay : null, replayAt));
         GC.KeepAlive(single);
         return 0;
     }

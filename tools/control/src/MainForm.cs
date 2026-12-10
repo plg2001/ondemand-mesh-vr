@@ -34,11 +34,11 @@ sealed class MainForm : Form
     int historyIndex;
     ConsoleTab activeConsole;
     Page currentPage;
-    RailEntry railServer, railDevice, railHeadset, railResults, railTools;
+    RailEntry railSession, railHeadset, railResults, railTools;
     Page toolsPage;
     string[] sessions = new string[0];
     DateTime sessionsCheckedAt = DateTime.MinValue;
-    SplitContainer split;
+    LogDrawer drawer;
     Panel consoleBody;
     SmoothListView requestsView;
     TabButton requestsButton;
@@ -52,12 +52,12 @@ sealed class MainForm : Form
     readonly string snapshotDir;
     bool closeAfterSession;
 
-    public ServerPage ServerPage { get; private set; }
+    public SessionRunner Runner { get; private set; }
+    public SessionPage SessionPage { get; private set; }
     public HeadsetPage HeadsetPage { get; private set; }
     public ResultsPage ResultsPage { get; private set; }
-    public DevicePage DevicePage { get; private set; }
 
-    public MainForm(Repo repo, string snapshotDir)
+    public MainForm(Repo repo, string snapshotDir, string replayDir = null, double replayAt = 0.49)
     {
         Repo = repo;
         this.snapshotDir = snapshotDir;
@@ -71,6 +71,8 @@ sealed class MainForm : Form
         Size = new Size(Math.Min(Theme.S(1280), area.Width), Math.Min(Theme.S(900), area.Height));
         MinimumSize = new Size(Math.Min(Theme.S(980), area.Width), Math.Min(Theme.S(640), area.Height));
         StartPosition = FormStartPosition.CenterScreen;
+        // on a laptop screen (1366x768) the session page needs all of it: maximized unless the user left it smaller
+        if (Settings.GetBool("maximized", area.Width <= Theme.S(1440))) WindowState = FormWindowState.Maximized;
         KeyPreview = true;
 
         foreach (var (kind, name) in new[] { (ConsoleKind.Server, "Server"), (ConsoleKind.Session, "Sessione"),
@@ -78,27 +80,35 @@ sealed class MainForm : Form
             consoles[kind] = new ConsoleTab(kind, name);
 
         SuspendLayout();
-        // the splitter has the colour of the console bar under it: the console seems to start there
-        split = new SplitContainer
-        {
-            Dock = DockStyle.Fill, Orientation = Orientation.Horizontal, BackColor = Theme.ConsoleBar,
-            SplitterWidth = Theme.S(5), FixedPanel = FixedPanel.None, Panel1MinSize = Theme.S(260), Panel2MinSize = Theme.S(120),
-        };
-        split.Panel1.BackColor = Theme.Sheet;
-        split.Panel2.BackColor = Theme.ConsoleBg;
-        Controls.Add(split);
+        var pageArea = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
 
-        ServerPage = new ServerPage(this);
-        DevicePage = new DevicePage(this);
+        Runner = new SessionRunner(this);
+        Runner.Changed += RefreshStatus;
+        SessionPage = new SessionPage(this);
+        if (replayDir != null) SessionPage.ShowReplay(replayDir, replayAt);
         HeadsetPage = new HeadsetPage(this);
         ResultsPage = new ResultsPage(this);
         toolsPage = new ToolsPage(this);
-        pages.AddRange(new Page[] { ServerPage, DevicePage, HeadsetPage, ResultsPage, toolsPage });
+        pages.AddRange(new Page[] { SessionPage, HeadsetPage, ResultsPage, toolsPage });
         var pageHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
         foreach (var page in pages) pageHost.Controls.Add(page);
-        split.Panel1.Controls.Add(pageHost);
-        split.Panel1.Controls.Add(BuildRail());
-        split.Panel2.Controls.Add(BuildConsole());
+        pageArea.Controls.Add(pageHost);
+        pageArea.Controls.Add(BuildRail());
+        // the console in a drawer: closed it is one line with the last thing that happened
+        drawer = new LogDrawer(BuildConsole(), Settings.GetInt("console", Theme.S(240)), Settings.GetBool("console_open", false));
+        Controls.Add(pageArea);
+        Controls.Add(drawer);
+        pageArea.BringToFront();
+        foreach (var tab in consoles.Values)
+            tab.Line += line =>
+            {
+                drawer.CountLine();
+                var text = line.Trim();
+                if (text.Length == 0) return;
+                bool error = text.StartsWith(ConsoleTab.Failed) || text.Contains("Traceback") || text.StartsWith("Error") ||
+                             text.Contains("error ") && text.Contains("HTTP");
+                drawer.Show(DateTime.Now.ToString("HH:mm:ss"), text, error);
+            };
         ResumeLayout(true);
 
         Monitors.Server += OnServer;
@@ -132,12 +142,11 @@ sealed class MainForm : Form
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Cabinet,
             Padding = new Padding(0, Theme.S(8), 0, 0), Margin = Padding.Empty,
         };
-        railServer = new RailEntry("Server", 3, true);
+        railSession = new RailEntry("Sessione", 2, true);
         railHeadset = new RailEntry("Visore", 2, true);
         railResults = new RailEntry("Risultati", 2, false);
         railTools = new RailEntry("Strumenti", 2, true);
-        railDevice = new RailEntry("Sul visore", 2, true);
-        rail.AddRange(new[] { railServer, railDevice, railHeadset, railResults, railTools });
+        rail.AddRange(new[] { railSession, railHeadset, railResults, railTools });
         for (int i = 0; i < pages.Count; i++)
         {
             var target = pages[i];
@@ -491,7 +500,7 @@ sealed class MainForm : Form
         if (requestsShown || !tab.Running) return;
         if (tab.Kind == ConsoleKind.Session)
         {
-            ServerPage.DiscardSession();  // asks, stops it and deletes the session's folder
+            Runner.Discard();  // asks, stops it and deletes the session's folder
             return;
         }
         tab.Task.Kill();
@@ -588,27 +597,9 @@ sealed class MainForm : Form
     /// <summary>The state lines and lamps of the rail.</summary>
     void UpdateRail()
     {
-        // server: green = answering, amber blinking = starting, off = off
-        var owner = ServerOwner;
-        if (Server.Up)
-        {
-            var where = Server.Lan == true ? "rete e questo PC" : Server.Lan == false ? "solo questo PC" : "";
-            var notes = new List<string>();
-            if (Server.MaxBatch > 1) notes.Add($"insieme fino a {Server.MaxBatch}");
-            if (Server.Backend != "mock" && Server.Served > 0) notes.Add($"tipico {Format.Seconds(Server.TypicalS)}");
-            if (owner == "outside") notes.Add("avviato fuori dall'app");
-            if (owner == "session") notes.Add("sessione di misura");
-            Show(railServer, Theme.LampGo, false, Server.Describe(),
-                 string.Join(", ", new[] { where, Format.Count(Server.Served, "richiesta", "richieste") }.Where(p => p.Length > 0)),
-                 string.Join(", ", notes));
-        }
-        else if (owner == "panel" || owner == "session")
-        {
-            var task = TaskOf(owner == "panel" ? ConsoleKind.Server : ConsoleKind.Session);
-            Show(railServer, Theme.LampAmber, Theme.Blinks, $"in avvio da {Format.Duration(task.Elapsed)}",
-                 ServerPage.LoadsModel ? "caricamento del modello" : "");
-        }
-        else Show(railServer, Color.Empty, false, "spento");
+        // the session: what it runs and how far it is
+        var session = SessionPage.Rail();
+        Show(railSession, session.Lamp, session.Blink, session.Lines);
 
         // headset
         var h = Headset;
@@ -645,10 +636,6 @@ sealed class MainForm : Form
                 else Show(railHeadset, Color.Empty, false, "cavo non collegato");
                 break;
         }
-
-        // the model on the headset itself: green = the app generates by itself, amber blinking = being copied
-        var device = DevicePage.Rail();
-        Show(railDevice, device.Lamp, device.Blink, device.Lines);
 
         // the measured sessions saved
         if ((DateTime.Now - sessionsCheckedAt).TotalSeconds >= 10) SessionsChanged();
@@ -690,17 +677,6 @@ sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        // the console's height is what is remembered, not the splitter's position, which moves with the layout above
-        int console = Settings.GetInt("console", 0);
-        if (console < Theme.S(120) || split.Height - split.SplitterWidth - console < Theme.S(300)) console = Theme.S(200);
-        try
-        {
-            split.SplitterDistance = Math.Max(Theme.S(260), split.Height - split.SplitterWidth - console);
-        }
-        catch (Exception)
-        {
-            // window too small for it
-        }
         Monitors.Start();
         flushTimer.Start();
         clockTimer.Start();
@@ -728,7 +704,7 @@ sealed class MainForm : Form
                 {
                     e.Cancel = true;
                     closeAfterSession = true;
-                    ServerPage.EndSession();
+                    Runner.End();
                     return;
                 }
             }
@@ -745,10 +721,12 @@ sealed class MainForm : Form
         }
         foreach (var c in running) c.Task.Kill();
         Settings.Set("page", pages.IndexOf(currentPage));
-        if (WindowState == FormWindowState.Normal) Settings.Set("console", split.Panel2.Height);
+        Settings.Set("maximized", WindowState == FormWindowState.Maximized);
+        Settings.Set("console", drawer.OpenHeight);
+        Settings.Set("console_open", drawer.Open);
         if (snapshotDir == null)
         {
-            ServerPage.SaveSettings();
+            SessionPage.Save();
             Settings.Save();
         }
         Monitors.Dispose();
@@ -785,10 +763,13 @@ sealed class MainForm : Form
             ShowPage(pages[i]);
             await Shot($"{i + 1}_{pages[i].NavText}");
         }
-        ShowPage(ServerPage);
-        ServerPage.ToggleAdvanced(true);
+        ShowPage(SessionPage);
+        drawer.Open = true;
         ShowRequests();
-        await Shot($"{pages.Count + 1}_Opzioni_e_richieste");
+        await Shot($"{pages.Count + 1}_Log_e_richieste");
+        drawer.Open = false;
+        ShowPage(ResultsPage);
+        if (ResultsPage.TickComparison("meshinpainting")) await Shot($"{pages.Count + 2}_Confronto");
         Close();
     }
 }

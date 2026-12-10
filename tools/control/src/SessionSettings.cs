@@ -1,0 +1,210 @@
+// What a session is set to, for both places the model can run, and the command lines that start it: moved here from
+// the old Server and Modello sul visore pages, with the same keys in EdgeControl.ini (server: link, backend, model…;
+// headset: od_*), so the choices made before the new page are kept.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+
+namespace EdgeControl;
+
+sealed class SessionSettings
+{
+    public string Where = "headset";                    // "edge" | "headset"
+
+    // the model on the headset (quest.py ondevice push / session device)
+    public string HeadsetModel = "meshpad", Backend = "gpu", Precision = "fp16", Encoder = "start";
+    public bool Speculator = true, SyncReadback, AllObjects = true;
+    public decimal HeadsetBudget = 300, HeadsetTokens = 4000;
+    public List<string> HeadsetObjects = new List<string>();   // empty = all
+
+    // the edge server (python -m edge.server, quest.py session usb|wifi)
+    public string Link = "sim", EdgeBackend = "mock", EdgeModel = "meshanything", Variant = "", Method = "ball_pivoting";
+    public string Device = "auto", EdgePrecision = "auto", Extra = "";
+    public decimal Port = 8000, EdgeBudget = 300, EdgeTokens = 0, Batch = 3, Faces = 1000, MockDelay = 2;
+    public bool BatchOn, FacesOn, Quality = true, SaveMeshes, Advanced;
+    public List<string> EdgeObjects = new List<string>();
+
+    public bool OnHeadset => Where == "headset";
+    public string Model => OnHeadset ? HeadsetModel : EdgeBackend == "model" ? EdgeModel : EdgeBackend;
+    public List<string> Objects => OnHeadset ? HeadsetObjects : EdgeObjects;
+
+    /// <summary>MeshPad on the server generates the objects in view together (--batch N).</summary>
+    public bool Batching => EdgeBackend == "model" && EdgeModel == "meshpad" && BatchOn;
+
+    static List<string> List(string csv) => (csv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+
+    /// <summary>A copy the page can keep changing without touching this one (what a session was started with).</summary>
+    public SessionSettings Clone()
+    {
+        var c = (SessionSettings)MemberwiseClone();
+        c.HeadsetObjects = new List<string>(HeadsetObjects);
+        c.EdgeObjects = new List<string>(EdgeObjects);
+        return c;
+    }
+
+    public void Load(Settings s)
+    {
+        Where = s.Get("session_where", "headset") == "edge" ? "edge" : "headset";
+        HeadsetModel = s.Get("od_model", "meshpad");
+        Backend = s.Get("od_backend", "gpu");
+        Precision = s.Get("od_precision", "fp16");
+        Encoder = s.Get("od_encoder", "start");
+        Speculator = s.GetBool("od_speculator", true);
+        SyncReadback = s.GetBool("od_sync", false);
+        AllObjects = s.GetBool("od_all_objects", true);
+        HeadsetBudget = s.GetDecimal("od_budget", 300);
+        HeadsetTokens = s.GetDecimal("od_tokens", 4000);
+        HeadsetObjects = s.Get("od_objects_mode", "all") == "only" ? List(s.Get("od_objects")) : new List<string>();
+
+        Link = s.Get("link", "sim");
+        EdgeBackend = s.Get("backend", "mock");
+        MockDelay = s.GetDecimal("mock_delay", 2);
+        EdgeModel = s.Get("model", "meshanything");
+        Variant = s.Get("variant", "");
+        EdgeBudget = s.GetDecimal("budget", 300);
+        BatchOn = s.GetBool("batch_on", false);
+        Batch = s.GetDecimal("batch", 3);
+        Method = s.Get("method", "ball_pivoting");
+        FacesOn = s.GetBool("faces_on", false);
+        Faces = s.GetDecimal("faces", 1000);
+        EdgeObjects = s.Get("objects_mode", "all") == "only" ? List(s.Get("objects")) : new List<string>();
+        Port = s.GetDecimal("port", 8000);
+        Device = s.Get("device", "auto");
+        EdgePrecision = s.Get("precision", "auto");
+        EdgeTokens = s.GetDecimal("tokens", 0);
+        Quality = s.GetBool("quality", true);
+        SaveMeshes = s.GetBool("save_meshes", false);
+        Extra = s.Get("extra", "");
+        Advanced = s.GetBool("advanced", false);
+    }
+
+    public void Save(Settings s)
+    {
+        s.Set("session_where", Where);
+        s.Set("od_model", HeadsetModel);
+        s.Set("od_backend", Backend);
+        s.Set("od_precision", Precision);
+        s.Set("od_encoder", Encoder);
+        s.Set("od_speculator", Speculator);
+        s.Set("od_sync", SyncReadback);
+        s.Set("od_all_objects", AllObjects);
+        s.Set("od_budget", HeadsetBudget);
+        s.Set("od_tokens", HeadsetTokens);
+        s.Set("od_objects_mode", HeadsetObjects.Count > 0 ? "only" : "all");
+        s.Set("od_objects", string.Join(",", HeadsetObjects));
+
+        s.Set("link", Link);
+        s.Set("backend", EdgeBackend);
+        s.Set("mock_delay", MockDelay);
+        s.Set("model", EdgeModel);
+        s.Set("variant", Variant);
+        s.Set("budget", EdgeBudget);
+        s.Set("batch_on", BatchOn);
+        s.Set("batch", Batch);
+        s.Set("method", Method);
+        s.Set("faces_on", FacesOn);
+        s.Set("faces", Faces);
+        s.Set("objects_mode", EdgeObjects.Count > 0 ? "only" : "all");
+        s.Set("objects", string.Join(",", EdgeObjects));
+        s.Set("port", Port);
+        s.Set("device", Device);
+        s.Set("precision", EdgePrecision);
+        s.Set("tokens", EdgeTokens);
+        s.Set("quality", Quality);
+        s.Set("save_meshes", SaveMeshes);
+        s.Set("extra", Extra);
+        s.Set("advanced", Advanced);
+        s.Save();
+    }
+
+    // ------------------------------------------------------------------ edge server
+    /// <summary>Options for python -m edge.server (without --host / --port, which the launcher sets).</summary>
+    public List<string> ServerArgs(bool forSession, string savedMeshes = null)
+    {
+        var a = new List<string>();
+        if (EdgeBackend == "model")
+        {
+            a.AddRange(new[] { "--backend", "model", "--model", EdgeModel, "--time-budget-s", Cmd.Num(EdgeBudget) });
+            if (Variant.Length > 0) a.AddRange(new[] { "--variant", Variant });
+            if (Device != "auto") a.AddRange(new[] { "--device", Device });
+            if (EdgePrecision != "auto") a.AddRange(new[] { "--precision", EdgePrecision });
+            if (EdgeTokens > 0) a.AddRange(new[] { "--max-new-tokens", Cmd.Num(EdgeTokens) });
+            if (Batching) a.AddRange(new[] { "--batch", Cmd.Num(Batch) });
+        }
+        else if (EdgeBackend == "classical")
+        {
+            a.AddRange(new[] { "--backend", "classical", "--method", Method });
+            if (FacesOn) a.AddRange(new[] { "--target-faces", Cmd.Num(Faces) });
+        }
+        else a.AddRange(new[] { "--backend", "mock", "--mock-delay-s", Cmd.Num(MockDelay) });
+        if (EdgeObjects.Count > 0) a.AddRange(new[] { "--objects", string.Join(",", EdgeObjects) });
+        if (!Quality) a.Add("--no-quality");
+        if (SaveMeshes && !forSession && savedMeshes != null) a.AddRange(new[] { "--save-meshes", savedMeshes });  // a session saves its own
+        a.AddRange(Cmd.Split(Extra));
+        return a;
+    }
+
+    static string ServerArgsOption(List<string> args) => "--server-args=" + string.Join(" ", args.Select(Cmd.PosixQuote));
+
+    string PortText => Port.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The server alone: for the Unity simulator on this PC, or for the Quest (link set by quest.py).</summary>
+    public (List<string> Args, string Title) ServerCommand(string savedMeshes)
+    {
+        if (Link != "wifi" && Link != "usb")
+            return (new List<string> { "-m", "edge.server", "--port", PortText }.Concat(ServerArgs(false, savedMeshes)).ToList(),
+                    "Server per il simulatore");
+        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, Link, "--serve" };
+        a.Add(ServerArgsOption(ServerArgs(false, savedMeshes)));
+        return (a, Link == "wifi" ? "Server per il Quest via Wi-Fi" : "Server per il Quest via cavo USB");
+    }
+
+    /// <summary>A measured session with the server (quest.py session usb|wifi).</summary>
+    public List<string> EdgeSessionCommand() =>
+        new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", Link == "usb" ? "usb" : "wifi",
+                           ServerArgsOption(ServerArgs(true)) };
+
+    // ------------------------------------------------------------------ headset
+    /// <summary>quest.py with the headset's options (ondevice push, session device: the same options).</summary>
+    public List<string> DeviceCommand(params string[] command)
+    {
+        var a = new List<string> { @"tools\quest\quest.py" };
+        a.AddRange(command);
+        a.AddRange(new[] { "--model", HeadsetModel, "--backend", Backend, "--precision", Precision, "--encoder", Encoder,
+                           "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget), "--export" });
+        if (HeadsetModel == "meshpad" && !Speculator) a.Add("--no-speculator");
+        if (SyncReadback) a.Add("--sync-readback");
+        if (AllObjects) a.Add("--all-objects");
+        if (HeadsetObjects.Count > 0) a.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
+        return a;
+    }
+
+    string alignedTo;
+
+    /// <summary>Takes the headset's settings (its ondevice.json) when they are new; true when something changed.</summary>
+    public bool AlignTo(string ondeviceJson)
+    {
+        if (string.IsNullOrEmpty(ondeviceJson) || ondeviceJson == alignedTo) return false;
+        var j = Json.Parse(ondeviceJson);
+        if (j == null) return false;
+        alignedTo = ondeviceJson;
+        string before = Snapshot();
+        string Str(string key, string fallback) => Json.Str(j, key) ?? fallback;
+        bool Bool(string key, bool fallback) => j.ContainsKey(key) ? string.Equals(Json.Str(j, key), "true", StringComparison.OrdinalIgnoreCase) : fallback;
+        HeadsetModel = Str("model", HeadsetModel);
+        Backend = Str("backend", Backend);
+        Precision = Str("precision", Precision);
+        Encoder = Str("encoder", Encoder);
+        Speculator = Bool("speculator", Speculator);
+        SyncReadback = Bool("sync_readback", SyncReadback);
+        AllObjects = Bool("all_objects", false);
+        if (Json.Num(j, "time_budget_s") is double budget) HeadsetBudget = (decimal)budget;
+        if (Json.Num(j, "max_new_tokens") is double tokens) HeadsetTokens = (decimal)tokens;
+        HeadsetObjects = j.TryGetValue("objects", out var o) && o is object[] ids ? ids.Select(x => x.ToString()).ToList() : new List<string>();
+        return Snapshot() != before;
+    }
+
+    string Snapshot() => string.Join("|", HeadsetModel, Backend, Precision, Encoder, Speculator, SyncReadback, AllObjects,
+                                     HeadsetBudget, HeadsetTokens, string.Join(",", HeadsetObjects));
+}

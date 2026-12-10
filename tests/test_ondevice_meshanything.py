@@ -248,8 +248,8 @@ def test_quest_py_settings_for_meshanything():
     assert s["seed"] == 0 and s["objects"] == ["box_01"]
     cs = (UNITY / "Scripts" / "OnDevice" / "OnDeviceReconstructor.cs").read_text(encoding="utf-8")
     assert all(f'"{m}"' in cs for m in quest.ONDEVICE_MODELS)  # the app knows every model quest.py can set
-    page = (ROOT / "tools" / "control" / "src" / "DevicePage.cs").read_text(encoding="utf-8")
-    assert all(f'new Choice("{m}", "{name}")' in page for m, name in quest.ONDEVICE_MODELS.items())
+    page = (ROOT / "tools" / "control" / "src" / "SessionPage.cs").read_text(encoding="utf-8")  # the model keys
+    assert all(f'new Choice("{m}", "{name}"' in page for m, name in quest.ONDEVICE_MODELS.items())
     session = quest.build_parser().parse_args(["session", "device", "--model", "meshanything"])
     assert quest.ondevice_settings(session)["model"] == "meshanything"
 

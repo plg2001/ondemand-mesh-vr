@@ -1,0 +1,1497 @@
+// The session page: where the model runs (the Edge server or the headset by itself), which model and how, which objects
+// (clicked on the room seen from above), then one «Avvia sessione». It takes the place of the old Server and Modello sul
+// visore pages: their options are here, the session's life is SessionRunner's. While a session runs the page follows
+// it, after it the page sums it up.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace EdgeControl;
+
+sealed class SessionPage : Page
+{
+    public override string NavText => "Sessione";
+
+    static readonly CultureInfo It = CultureInfo.GetCultureInfo("it-IT");
+
+    static readonly Choice[] Places = { new Choice("edge", "Server Edge", "Edge"), new Choice("headset", "Visore da solo", "Visore") };
+    static readonly Choice[] Models =
+    {
+        new Choice("meshpad", "MeshPad"), new Choice("meshinpainting", "MeshInPainting"), new Choice("fastmesh", "FastMesh"),
+        new Choice("meshanything", "MeshAnything V2", "MeshAnything"), new Choice("other", "Altro…"),
+    };
+    static readonly Choice[] Others = { new Choice("treemeshgpt", "TreeMeshGPT"), new Choice("classical", "Metodo classico"), new Choice("mock", "Finto") };
+    static readonly Choice[] Methods =
+    {
+        new Choice("ball_pivoting", "Ball Pivoting"), new Choice("poisson", "Poisson"), new Choice("alpha", "Alpha shape"),
+        new Choice("hull", "Involucro convesso"),
+    };
+    static readonly Choice[] Links = { new Choice("wifi", "Wi-Fi"), new Choice("usb", "Cavo USB"), new Choice("sim", "Simulatore") };
+    static readonly Choice[] Backends = { new Choice("cpu", "CPU"), new Choice("gpu", "GPU") };
+    static readonly Choice[] Precisions = { new Choice("fp32", "fp32"), new Choice("fp16", "fp16") };
+    static readonly Choice[] Encoders = { new Choice("start", "all'avvio"), new Choice("demand", "a ogni richiesta"), new Choice("pc", "sul PC") };
+
+    /// <summary>A model's name as people read it.</summary>
+    public static string ModelName(string model) => model switch
+    {
+        "meshpad" => "MeshPad", "meshinpainting" => "MeshInPainting", "fastmesh" => "FastMesh", "meshanything" => "MeshAnything V2",
+        "treemeshgpt" => "TreeMeshGPT", "classical" => "metodo classico", "mock" => "finto", _ => model ?? "",
+    };
+
+    /// <summary>"MeshInPainting sul visore", "MeshPad sull'Edge": what a session runs.</summary>
+    public static string Describe(SessionSettings s) =>
+        s == null ? "" : s.OnHeadset ? $"{ModelName(s.HeadsetModel)} sul visore"
+        : s.EdgeBackend == "classical" ? $"{Methods.FirstOrDefault(m => m.Value == s.Method)?.Text ?? s.Method} sull'Edge"
+        : $"{ModelName(s.Model)} sull'Edge";
+
+    /// <summary>"CPU fp32" on the headset, the link with the Edge.</summary>
+    public static string HowText(SessionSettings s) =>
+        s == null ? "" : s.OnHeadset ? $"{s.Backend.ToUpperInvariant()} {s.Precision}"
+        : Links.FirstOrDefault(l => l.Value == s.Link)?.Text ?? s.Link;
+
+    readonly SessionSettings choices = new SessionSettings();
+    readonly RoomScene scene;
+    readonly List<string> allIds;
+    readonly Dictionary<string, string> names;
+    HashSet<string> chosenHeadset = new HashSet<string>(), chosenEdge = new HashSet<string>();
+    readonly ToolTip tips = new ToolTip { AutoPopDelay = 20000, InitialDelay = 400 };
+    readonly Dictionary<string, (string Dir, Dictionary<string, double> Seconds)> forecasts =
+        new Dictionary<string, (string, Dictionary<string, double>)>();
+    string lastOther = "mock", forecastsFor;
+    bool loading = true;
+
+    // the row of keys
+    SetupRow setup;
+    KeySwitch keyPlace, keyModel, keyBackend, keyPrecision, keyLink;
+    SetupField fieldCompute, fieldLink;
+    FlatButton btnServer, btnStart, btnCancel, btnEnd;
+    Label lblRun;
+
+    // the room
+    Panel roomColumn;
+    RoomPlan plan;
+    Label roomInfo;
+    FlowLayoutPanel legendBefore, legendLive, fallbackList;
+    readonly List<CheckBox> fallbackChecks = new List<CheckBox>();
+
+    // the options, the forecast
+    Panel side, before;
+    FlowLayoutPanel optHeadset, optEdge;
+    NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort;
+    KeySwitch keyEncoder, keyOther, keyMethod;
+    Label lblEncoder, lblPackage, lblServer;
+    CheckBox chkSpeculator, chkSync, chkUnseen, chkBatch, chkFaces, chkQuality, chkSave;
+    ComboBox cbDevice, cbEdgePrecision, cbVariant;
+    TextBox tbExtra;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch;
+    Disclosure lnkAdvanced;
+    FlowLayoutPanel advanced;
+    ForecastView forecast;
+
+    // during a session, and after it
+    Panel live, after;
+    NowView now;
+    StripChart chart;
+    int penFps, penCpu, penGpu, penPc;
+    Label lblStale;
+    Readout gTemp, gFree, gBattery, gApp;
+    ReadyList ready, readyAfter;
+    SummaryView summary;
+    readonly Timer liveTimer = new Timer { Interval = 500 };
+    SessionLive session;                 // the running (or replayed) session
+    SessionSettings sessionChoices;      // what it runs
+    string sessionDir, seenSavedDir;
+    Dictionary<string, double> sessionExpected = new Dictionary<string, double>();
+    readonly Dictionary<string, string> meshInRoom = new Dictionary<string, string>();   // id -> mesh file drawn there
+    double lastFpsAdded = double.NegativeInfinity, lastPcAdded = double.NegativeInfinity, replayFirst;
+    bool showAfter, replaying, blink;
+    double? replayRssMb;
+
+    public SessionPage(MainForm app) : base(app)
+    {
+        Padding = Padding.Empty;
+        AutoScroll = false;
+        scene = RoomScene.Load(app.Repo);
+        var listed = app.Repo.SceneObjects();
+        allIds = scene != null ? scene.Objects.Select(o => o.Id).ToList() : listed.Select(o => o.Id).ToList();
+        names = scene != null ? scene.Objects.ToDictionary(o => o.Id, o => o.Name)
+                              : listed.ToDictionary(o => o.Id, o => o.Label.Length > 0 ? o.Label : o.Id);
+        Build();
+        LoadChoices();
+        loading = false;
+        ShowChoices(true);
+    }
+
+    /// <summary>The choices of the page (what «Avvia sessione» starts).</summary>
+    public SessionSettings Choices => choices;
+
+    HashSet<string> Chosen => choices.OnHeadset ? chosenHeadset : chosenEdge;
+
+    string NameOf(string id) => names.TryGetValue(id, out var n) ? n : id;
+
+    // ------------------------------------------------------------------ layout
+    void Build()
+    {
+        // the row of keys: where, which model, how; the actions on the right
+        setup = new SetupRow();
+        keyPlace = new KeySwitch(Places);
+        keyModel = new KeySwitch(Models);
+        keyBackend = new KeySwitch(Backends);
+        keyPrecision = new KeySwitch(Precisions);
+        keyLink = new KeySwitch(Links);
+        setup.Add("Dove gira il modello", keyPlace);
+        setup.Add("Modello", keyModel);
+        fieldCompute = setup.Add("Calcolo", keyBackend, keyPrecision);
+        fieldLink = setup.Add("Collegamento", keyLink);
+        tips.SetToolTip(keyBackend, "Dove Sentis esegue le reti sul visore: CPU o GPU (compute shader, condivisa con il disegno della scena).");
+        tips.SetToolTip(keyPrecision, "Pesi del decoder in memoria sul visore: fp32 o fp16 (metà memoria, convertiti a ogni uso).");
+        tips.SetToolTip(keyLink, "Come l'app raggiunge il server: Wi-Fi, cavo USB (adb reverse) o il simulatore Unity su questo PC.");
+
+        btnServer = new FlatButton("Avvia solo il server");
+        btnStart = new FlatButton("Avvia sessione", Look.Start);
+        btnCancel = new FlatButton("Annulla");
+        btnEnd = new FlatButton("Termina e salva", Look.Stop);
+        lblRun = Make.Label("", Theme.Ui, Theme.Muted);
+        foreach (var b in new Control[] { lblRun, btnServer, btnStart, btnCancel, btnEnd })
+        {
+            b.Margin = new Padding(Theme.S(10), 0, 0, 0);
+            setup.Actions.Controls.Add(b);
+        }
+        lblRun.Margin = new Padding(Theme.S(10), Theme.S(7), 0, 0);
+        btnServer.Click += async (s, e) => await ServerButton();
+        btnStart.Click += async (s, e) => await StartSession();
+        btnCancel.Click += (s, e) => App.Runner.Discard();
+        btnEnd.Click += (s, e) => App.Runner.End();
+        tips.SetToolTip(btnCancel, "Ferma la sessione senza salvare: la sua cartella in benchmarks\\results\\quest viene cancellata.");
+        tips.SetToolTip(btnEnd, "Ferma la sessione, copia tempi, mesh e fps in benchmarks\\results\\quest\\ e scrive il riassunto.");
+
+        // the room on the left
+        roomColumn = new Panel { Dock = DockStyle.Left, BackColor = Theme.Sheet, Padding = Theme.P(22, 12, 16, 6) };
+        roomColumn.Paint += (s, e) =>
+        {
+            using var pen = new Pen(Theme.RuleSoft);
+            e.Graphics.DrawLine(pen, roomColumn.Width - 1, 0, roomColumn.Width - 1, roomColumn.Height);
+        };
+        var roomTitle = Make.Label("Stanza", Theme.Name, Theme.Ink);
+        roomTitle.Margin = new Padding(0, 0, Theme.S(12), 0);
+        roomInfo = Make.Label("", Theme.Small, Theme.Muted);
+        roomInfo.Margin = new Padding(0, Theme.S(4), Theme.S(14), 0);
+        var all = new FlatButton("tutti", Look.Link);
+        var none = new FlatButton("nessuno", Look.Link);
+        all.Margin = none.Margin = new Padding(0, Theme.S(1), Theme.S(12), 0);
+        all.Click += (s, e) => ChooseAll(true);
+        none.Click += (s, e) => ChooseAll(false);
+        var roomHead = Make.Row(roomTitle, roomInfo, all, none);
+        roomHead.Dock = DockStyle.Top;
+        roomHead.Margin = Padding.Empty;
+        legendBefore = Make.Row(new LegendItem(Theme.Ink, "scelto"), new LegendItem(Theme.Spent, "non scelto"));
+        legendLive = Make.Row(new LegendItem(Theme.MeshInk, "mesh pronta"), new LegendItem(Theme.LampAmber, "in generazione"),
+                              new LegendItem(Theme.Sheet, "in coda", outline: true), new LegendItem(Theme.Stop, "non riuscito"),
+                              new LegendItem(Theme.Spent, "non scelto"));
+        var legend = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(22), BackColor = Theme.Sheet };
+        legendBefore.Location = legendLive.Location = new Point(0, Theme.S(4));
+        legendLive.Visible = false;
+        legend.Controls.Add(legendBefore);
+        legend.Controls.Add(legendLive);
+        if (scene != null)
+        {
+            plan = new RoomPlan { Dock = DockStyle.Fill, Scene = scene, Selecting = true };
+            plan.Toggled += Toggle;
+            roomColumn.Controls.Add(plan);
+        }
+        else
+        {
+            // no scene.json: the objects as a list, as the old pages had them
+            fallbackList = Make.Stack();
+            fallbackList.Dock = DockStyle.Fill;
+            fallbackList.AutoScroll = true;
+            foreach (var id in allIds)
+            {
+                var check = Make.Check(NameOf(id));
+                check.Tag = id;
+                check.CheckedChanged += (s, e) => { if (!loading) Toggle((string)((CheckBox)s).Tag); };
+                fallbackChecks.Add(check);
+                fallbackList.Controls.Add(check);
+            }
+            roomColumn.Controls.Add(fallbackList);
+        }
+        roomColumn.Controls.Add(legend);
+        roomColumn.Controls.Add(roomHead);
+        (plan ?? (Control)fallbackList).BringToFront();
+
+        // options and forecast on the right
+        side = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet, Padding = Theme.P(22, 12, 22, 6) };
+        before = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
+        var options = Make.Stack(Make.Label("Opzioni", Theme.Name, Theme.Ink), BuildHeadsetOptions(), BuildEdgeOptions());
+        options.Dock = DockStyle.Top;
+        options.Controls[0].Margin = new Padding(0, 0, 0, Theme.S(8));
+        forecast = new ForecastView { Dock = DockStyle.Fill };
+        before.Controls.Add(forecast);
+        before.Controls.Add(options);
+        forecast.BringToFront();
+        side.Controls.Add(before);
+        side.Controls.Add(BuildLive());
+        side.Controls.Add(BuildAfter());
+        liveTimer.Tick += (s, e) => Tick();
+
+        var main = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
+        main.Controls.Add(side);
+        main.Controls.Add(roomColumn);
+        side.BringToFront();
+        main.Resize += (s, e) => FitColumns(main);
+        Controls.Add(main);
+        Controls.Add(setup);
+        main.BringToFront();
+
+        keyPlace.Changed += v => Choose(() => choices.Where = v, placeChanged: true);
+        keyModel.Changed += v => Choose(() => SetModel(v));
+        keyBackend.Changed += v => Choose(() => choices.Backend = v);
+        keyPrecision.Changed += v => Choose(() => choices.Precision = v);
+        keyLink.Changed += v => Choose(() => choices.Link = v);
+    }
+
+    /// <summary>The room as wide as the space under the keys allows a square plan, within the window.</summary>
+    void FitColumns(Control main)
+    {
+        int byHeight = main.Height - Theme.S(30 + 22 + 18) + Theme.S(22 + 16);
+        int width = Math.Max(Theme.S(420), Math.Min(Math.Min(Theme.S(640), byHeight), (int)(main.Width * 0.56)));
+        if (roomColumn.Width != width) roomColumn.Width = width;
+    }
+
+    Control OptionRow(string caption, params Control[] controls)
+    {
+        var label = Make.Label(caption, Theme.Ui, Theme.Muted);
+        label.AutoSize = false;
+        label.Size = new Size(Theme.S(84), Theme.S(22));
+        label.Margin = new Padding(0, controls.Any(c => c is KeySwitch) ? Theme.S(5) : Theme.S(4), 0, 0);
+        var row = Make.Row(new Control[] { label }.Concat(controls).ToArray());
+        row.Margin = new Padding(0, 0, 0, Theme.S(5));
+        return row;
+    }
+
+    static Label Unit(string text)
+    {
+        var l = Make.Inline(text, Theme.Muted);
+        l.Margin = new Padding(0, Theme.S(4), Theme.S(12), 0);
+        return l;
+    }
+
+    Control BuildHeadsetOptions()
+    {
+        nOdBudget = Make.Number(10, 7200, 300, 60);
+        nOdTokens = Make.Number(100, 10083, 4000, 66);
+        keyEncoder = new KeySwitch(Encoders) { Compact = true };
+        chkSpeculator = Make.Check("speculatore", true);
+        chkSync = Make.Check("lettura sincrona");
+        chkUnseen = Make.Check("anche senza guardarli", true);
+        lblPackage = Make.Label("", Theme.Ui, Theme.Muted, 400);
+        lblPackage.Margin = new Padding(0, Theme.S(4), 0, 0);
+        var encoderRow = OptionRow("Schizzi", keyEncoder);
+        lblEncoder = (Label)encoderRow.Controls[0];
+        optHeadset = Make.Stack(
+            OptionRow("Limiti", nOdBudget, Unit("s"), nOdTokens, Unit("token")),
+            encoderRow,
+            OptionRow("", chkSpeculator, chkSync, chkUnseen),
+            OptionRow("Pacchetto", lblPackage));
+        tips.SetToolTip(nOdBudget, "Rinuncia a una mesh dopo questi secondi.");
+        tips.SetToolTip(nOdTokens, "Token al massimo per una mesh (la cache cresce di 0,19 MB a token).");
+        tips.SetToolTip(chkSpeculator, "Lo speculatore di MeshPad indovina y e z di ogni vertice insieme alla x: circa 2,7 token per passo invece di 1.");
+        tips.SetToolTip(chkSync, "Attende la GPU nel thread principale invece che al frame successivo: generazione più veloce, " +
+                                 "ma l'app trattiene i frame fino a circa 50 ms (fps più bassi).");
+        tips.SetToolTip(chkUnseen, "--all-objects: l'app li genera tutti uno dopo l'altro, ovunque guardi il visore; " +
+                                   "spento: solo quelli inquadrati, come nella tesi.");
+        nOdBudget.ValueChanged += (s, e) => Choose(() => choices.HeadsetBudget = nOdBudget.Value);
+        nOdTokens.ValueChanged += (s, e) => Choose(() => choices.HeadsetTokens = nOdTokens.Value);
+        keyEncoder.Changed += v => Choose(() => choices.Encoder = v);
+        chkSpeculator.CheckedChanged += (s, e) => Choose(() => choices.Speculator = chkSpeculator.Checked);
+        chkSync.CheckedChanged += (s, e) => Choose(() => choices.SyncReadback = chkSync.Checked);
+        chkUnseen.CheckedChanged += (s, e) => Choose(() => choices.AllObjects = chkUnseen.Checked);
+        return optHeadset;
+    }
+
+    Control BuildEdgeOptions()
+    {
+        keyOther = new KeySwitch(Others) { Compact = true };
+        keyMethod = new KeySwitch(Methods) { Compact = true };
+        chkFaces = Make.Check("riduci a");
+        chkFaces.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
+        nFaces = Make.Number(50, 200000, 1000, 70);
+        nDelay = Make.Number(0, 600, 2, 56, 1);
+        nBudget = Make.Number(10, 7200, 300, 60);
+        nTokens = Make.Number(0, 100000, 0, 66);
+        chkBatch = Make.Check("fino a");
+        chkBatch.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
+        nBatch = Make.Number(1, 8, 3, 46);
+        lblServer = Make.Label("", Theme.Ui, Theme.Go, 420);
+        lblServer.Margin = new Padding(0, 0, 0, Theme.S(6));
+        rowOther = OptionRow("Altro", keyOther);
+        rowMethod = OptionRow("Metodo", keyMethod);
+        rowFaces = OptionRow("", chkFaces, nFaces, Unit("triangoli"));
+        rowDelay = OptionRow("Attesa", nDelay, Unit("s"));
+        rowLimits = OptionRow("Limiti", Unit("rinuncia dopo"), nBudget, Unit("s"), Unit("max"), nTokens, Unit("token"));
+        rowBatch = OptionRow("Insieme", chkBatch, nBatch, Unit("oggetti"));
+        tips.SetToolTip(nTokens, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
+        tips.SetToolTip(chkBatch, "MeshPad, --batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per " +
+                                  "tutti. Spento: un oggetto alla volta.");
+        tips.SetToolTip(keyOther, "TreeMeshGPT (dai punti), un metodo classico con Open3D (decimi di secondo) o il finto " +
+                                  "(l'involucro convesso dopo l'attesa scelta, per provare l'app).");
+
+        lnkAdvanced = new Disclosure("Avanzate");
+        lnkAdvanced.Margin = new Padding(0, Theme.S(2), 0, Theme.S(2));
+        lnkAdvanced.Click += (s, e) => ToggleAdvanced(!advanced.Visible);
+        nPort = Make.Number(1024, 65535, 8000, 66);
+        cbDevice = Make.Combo(66, "auto", "cuda", "cpu");
+        cbEdgePrecision = Make.Combo(88, "auto", "fp32", "fp16", "bf16", "fp16-full", "bf16-full");
+        cbVariant = Make.Combo(104);
+        chkQuality = Make.Check("misura l'accuratezza", true);
+        chkSave = Make.Check("salva le mesh");
+        tbExtra = Make.Text(196, "", "altre opzioni di edge.server");
+        var copy = new FlatButton("Copia il comando", Look.Link);
+        var docs = new FlatButton("API", Look.Link);
+        copy.Click += (s, e) => Clipboard.SetText(Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(ServerLine())));
+        docs.Click += (s, e) => Shell.Open(App.Monitors.BaseUrl + "/docs");
+        copy.MouseEnter += (s, e) => tips.SetToolTip(copy, Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(ServerLine())));
+        tips.SetToolTip(docs, "Documentazione interattiva delle API del server (/docs), nel browser.");
+        tips.SetToolTip(chkSave, @"--save-meshes benchmarks\results\edge_meshes (solo il server avviato da solo: una sessione salva le sue)");
+        tips.SetToolTip(tbExtra, "Opzioni in più per python -m edge.server, per esempio --scene altra_scena.");
+        advanced = Make.Stack(
+            OptionRow("Porta", nPort, Unit("dispositivo"), cbDevice),
+            OptionRow("Precisione", cbEdgePrecision, Unit("variante"), cbVariant),
+            OptionRow("", chkQuality, chkSave),
+            OptionRow("", tbExtra, copy, docs));
+        advanced.Visible = false;
+        optEdge = Make.Stack(lblServer, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, lnkAdvanced, advanced);
+
+        keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
+        keyMethod.Changed += v => Choose(() => choices.Method = v);
+        chkFaces.CheckedChanged += (s, e) => Choose(() => choices.FacesOn = chkFaces.Checked);
+        nFaces.ValueChanged += (s, e) => Choose(() => { choices.Faces = nFaces.Value; if (!loading) chkFaces.Checked = true; });
+        nDelay.ValueChanged += (s, e) => Choose(() => choices.MockDelay = nDelay.Value);
+        nBudget.ValueChanged += (s, e) => Choose(() => choices.EdgeBudget = nBudget.Value);
+        nTokens.ValueChanged += (s, e) => Choose(() => choices.EdgeTokens = nTokens.Value);
+        chkBatch.CheckedChanged += (s, e) => Choose(() => choices.BatchOn = chkBatch.Checked);
+        nBatch.ValueChanged += (s, e) => Choose(() => { choices.Batch = nBatch.Value; if (!loading) chkBatch.Checked = true; });
+        nPort.ValueChanged += (s, e) => Choose(() => { choices.Port = nPort.Value; App.Runner.UsePort((int)nPort.Value); });
+        cbDevice.SelectedIndexChanged += (s, e) => Choose(() => choices.Device = cbDevice.SelectedItem?.ToString() ?? "auto");
+        cbEdgePrecision.SelectedIndexChanged += (s, e) => Choose(() => choices.EdgePrecision = cbEdgePrecision.SelectedItem?.ToString() ?? "auto");
+        cbVariant.SelectedIndexChanged += (s, e) => Choose(() => choices.Variant = (cbVariant.SelectedItem as Choice)?.Value ?? "");
+        chkQuality.CheckedChanged += (s, e) => Choose(() => choices.Quality = chkQuality.Checked);
+        chkSave.CheckedChanged += (s, e) => Choose(() => choices.SaveMeshes = chkSave.Checked);
+        tbExtra.TextChanged += (s, e) => Choose(() => choices.Extra = tbExtra.Text);
+        return optEdge;
+    }
+
+    List<string> ServerLine() => choices.ServerCommand(Repo.SavedMeshes).Args;
+
+    void ToggleAdvanced(bool show)
+    {
+        advanced.Visible = show;
+        lnkAdvanced.Open = show;
+        if (!loading)
+        {
+            choices.Advanced = show;
+            Save();
+        }
+    }
+
+    // ------------------------------------------------------------------ choices
+    /// <summary>The model key: one of the four, or «Altro» with the last of the others (TreeMeshGPT, classical, mock).</summary>
+    void SetModel(string key)
+    {
+        if (choices.OnHeadset)
+        {
+            if (key != "other") choices.HeadsetModel = key;
+            return;
+        }
+        if (key != "other")
+        {
+            choices.EdgeBackend = "model";
+            choices.EdgeModel = key;
+            return;
+        }
+        if (lastOther == "treemeshgpt")
+        {
+            choices.EdgeBackend = "model";
+            choices.EdgeModel = "treemeshgpt";
+        }
+        else choices.EdgeBackend = lastOther;
+    }
+
+    static string OtherOf(SessionSettings s) =>
+        s.EdgeBackend == "mock" ? "mock" : s.EdgeBackend == "classical" ? "classical" : s.EdgeModel == "treemeshgpt" ? "treemeshgpt" : null;
+
+    /// <summary>A control changed a choice: keep it, save it, show what depends on it.</summary>
+    void Choose(Action change, bool placeChanged = false)
+    {
+        if (loading) return;
+        LeaveAfter();
+        change();
+        Save();
+        ShowChoices(placeChanged);
+    }
+
+    public void Save()
+    {
+        choices.Save(App.Settings);
+        App.Settings.Set("edge_other", lastOther);
+        App.Settings.Save();
+    }
+
+    void LoadChoices()
+    {
+        choices.Load(App.Settings);
+        lastOther = OtherOf(choices) ?? App.Settings.Get("edge_other", "mock");
+        if (Others.All(o => o.Value != lastOther)) lastOther = "mock";
+        chosenHeadset = ChosenOf(choices.HeadsetObjects);
+        chosenEdge = ChosenOf(choices.EdgeObjects);
+        ApplyChoices();
+        ToggleAdvanced(choices.Advanced);
+        App.Runner.UsePort((int)choices.Port);
+    }
+
+    HashSet<string> ChosenOf(List<string> ids)
+    {
+        var known = ids.Where(allIds.Contains).ToList();
+        return new HashSet<string>(known.Count > 0 ? known : allIds);
+    }
+
+    static decimal Clamp(NumericUpDown n, decimal v) => Math.Max(n.Minimum, Math.Min(n.Maximum, v));
+
+    static void SelectText(ComboBox combo, string value)
+    {
+        for (int i = 0; i < combo.Items.Count; i++)
+            if ((combo.Items[i] is Choice c ? c.Value : combo.Items[i].ToString()) == value)
+            {
+                combo.SelectedIndex = i;
+                return;
+            }
+        if (combo.Items.Count > 0) combo.SelectedIndex = 0;
+    }
+
+    /// <summary>The choices into the controls (at the start, and when the headset's settings are taken).</summary>
+    void ApplyChoices()
+    {
+        bool was = loading;
+        loading = true;
+        try
+        {
+            keyPlace.Value = choices.Where;
+            keyBackend.Value = choices.Backend;
+            keyPrecision.Value = choices.Precision;
+            keyLink.Value = choices.Link;
+            nOdBudget.Value = Clamp(nOdBudget, choices.HeadsetBudget);
+            nOdTokens.Value = Clamp(nOdTokens, choices.HeadsetTokens);
+            keyEncoder.Value = choices.Encoder;
+            chkSpeculator.Checked = choices.Speculator;
+            chkSync.Checked = choices.SyncReadback;
+            chkUnseen.Checked = choices.AllObjects;
+            keyOther.Value = lastOther;
+            keyMethod.Value = choices.Method;
+            chkFaces.Checked = choices.FacesOn;
+            nFaces.Value = Clamp(nFaces, choices.Faces);
+            nDelay.Value = Clamp(nDelay, choices.MockDelay);
+            nBudget.Value = Clamp(nBudget, choices.EdgeBudget);
+            nTokens.Value = Clamp(nTokens, choices.EdgeTokens);
+            chkBatch.Checked = choices.BatchOn;
+            nBatch.Value = Clamp(nBatch, choices.Batch);
+            nPort.Value = Clamp(nPort, choices.Port);
+            SelectText(cbDevice, choices.Device);
+            SelectText(cbEdgePrecision, choices.EdgePrecision);
+            chkQuality.Checked = choices.Quality;
+            chkSave.Checked = choices.SaveMeshes;
+            tbExtra.Text = choices.Extra;
+        }
+        finally
+        {
+            loading = was;
+        }
+    }
+
+    // ------------------------------------------------------------------ objects
+    void Toggle(string id)
+    {
+        if (App.Runner.State == SessionRunner.Phase.Running || App.Runner.State == SessionRunner.Phase.Ending) return;
+        var chosen = Chosen;
+        if (!chosen.Remove(id)) chosen.Add(id);
+        StoreChosen();
+    }
+
+    void ChooseAll(bool all)
+    {
+        if (App.Runner.State == SessionRunner.Phase.Running || App.Runner.State == SessionRunner.Phase.Ending) return;
+        var chosen = Chosen;
+        chosen.Clear();
+        if (all) chosen.UnionWith(allIds);
+        StoreChosen();
+    }
+
+    /// <summary>The chosen objects into the choices: all of them = no --objects; in the scene's order.</summary>
+    void StoreChosen()
+    {
+        LeaveAfter();
+        var chosen = Chosen;
+        var list = chosen.Count == allIds.Count ? new List<string>() : allIds.Where(chosen.Contains).ToList();
+        if (choices.OnHeadset) choices.HeadsetObjects = list;
+        else choices.EdgeObjects = list;
+        Save();
+        ShowChoices(false);
+    }
+
+    // ------------------------------------------------------------------ actions
+    void Info(string text) => MessageBox.Show(App, text, "EdgeControl", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+    bool ObjectsChosen()
+    {
+        if (Chosen.Count > 0) return true;
+        Info("Scegli almeno un oggetto: cliccalo nella stanza, oppure «tutti».");
+        return false;
+    }
+
+    async System.Threading.Tasks.Task StartSession()
+    {
+        if (App.IsRunning(ConsoleKind.Session) || !ObjectsChosen()) return;
+        Save();
+        await App.Runner.StartSession(choices.Clone());
+    }
+
+    /// <summary>«Avvia solo il server» (simulator, free use) or, when one is on, «Ferma il server».</summary>
+    async System.Threading.Tasks.Task ServerButton()
+    {
+        if (App.IsRunning(ConsoleKind.Server) || App.ServerOwner == "outside")
+        {
+            await App.Runner.StopServer();
+            return;
+        }
+        if (App.IsRunning(ConsoleKind.Session) || !ObjectsChosen()) return;
+        Save();
+        await App.Runner.StartServer(choices.Clone());
+    }
+
+    // ------------------------------------------------------------------ status
+    public override void Showing()
+    {
+        forecasts.Clear();
+        ShowChoices(false);
+    }
+
+    public override void StatusChanged()
+    {
+        if (loading) return;
+        AlignToHeadset();
+        UpdatePhase();
+        UpdateActions();
+        if (choices.OnHeadset)
+        {
+            var text = PackageText(out bool differs);
+            if (lblPackage.Text != text) lblPackage.Text = text;
+            lblPackage.ForeColor = differs ? Theme.AmberInk : Theme.Muted;
+        }
+        else
+        {
+            var text = ServerText();
+            if (lblServer.Text != text) lblServer.Text = text;
+            lblServer.Visible = text.Length > 0;
+        }
+        if (App.Runner.LastSessionDir != forecastsFor)
+        {
+            forecastsFor = App.Runner.LastSessionDir;
+            forecasts.Clear();
+            UpdateForecast();
+        }
+    }
+
+    /// <summary>The page takes the headset's settings when they change (a session, ondevice push from elsewhere), so
+    /// that a new session keeps what the headset runs.</summary>
+    void AlignToHeadset()
+    {
+        var h = App.Headset;
+        if (replaying || h.State != "device" || App.IsRunning(ConsoleKind.Session) || string.IsNullOrEmpty(h.OnDevice)) return;
+        if (!choices.AlignTo(h.OnDevice)) return;
+        chosenHeadset = ChosenOf(choices.HeadsetObjects);
+        ApplyChoices();
+        Save();
+        ShowChoices(false);
+    }
+
+    void UpdateActions()
+    {
+        var phase = App.Runner.State;
+        bool running = LiveShown;
+        foreach (var k in new[] { keyPlace, keyModel, keyBackend, keyPrecision, keyLink }) k.Locked = running;
+        if (plan != null) plan.Selecting = !running;
+        foreach (var c in fallbackChecks) c.Enabled = !running;
+        before.Enabled = !running;
+        bool serverOn = App.IsRunning(ConsoleKind.Server) || App.ServerOwner == "outside";
+        btnServer.Visible = !running && !choices.OnHeadset;
+        if (btnServer.Visible)
+        {
+            var text = serverOn ? "Ferma il server" : "Avvia solo il server";
+            if (btnServer.Text != text)
+            {
+                btnServer.Text = text;
+                btnServer.Look = serverOn ? Look.Stop : Look.Plain;
+            }
+        }
+        btnStart.Visible = !running;
+        btnCancel.Visible = btnEnd.Visible = running;
+        btnCancel.Enabled = btnEnd.Enabled = phase == SessionRunner.Phase.Running || replaying;
+        var run = phase == SessionRunner.Phase.Ending ? "salvataggio…" : "";
+        if (lblRun.Text != run) lblRun.Text = run;
+        lblRun.Visible = run.Length > 0;
+        tips.SetToolTip(btnStart, Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(
+            choices.OnHeadset ? choices.DeviceCommand("session", "device") : choices.EdgeSessionCommand())));
+        tips.SetToolTip(btnServer, serverOn ? "" : Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(ServerLine())));
+        setup.PerformLayout();
+    }
+
+    /// <summary>"acceso: MeshPad, 3 richieste" while a server answers (or starts) and no session runs.</summary>
+    string ServerText()
+    {
+        if (App.IsRunning(ConsoleKind.Session)) return "";
+        var s = App.Server;
+        if (s.Up) return $"Server acceso: {s.Describe()}, {Format.Count(s.Served, "richiesta", "richieste")}" +
+                         (App.ServerOwner == "outside" ? ", avviato fuori dall'app" : "");
+        if (App.IsRunning(ConsoleKind.Server))
+            return $"Server in avvio da {Format.Duration(App.TaskOf(ConsoleKind.Server).Elapsed)}" +
+                   (App.Runner.LoadsModel ? ", caricamento del modello" : "");
+        return "";
+    }
+
+    (string Id, double Gb, DateTime When)? packageCache;
+    DateTime packageStamp;
+    string packageModel;
+
+    /// <summary>The headset model's package on this PC (export_ondevice.py) and on the headset.</summary>
+    string PackageText(out bool differs)
+    {
+        differs = false;
+        var manifest = App.Repo.At("checkpoints", "ondevice", choices.HeadsetModel, "manifest.json");
+        var stamp = File.Exists(manifest) ? File.GetLastWriteTime(manifest) : DateTime.MinValue;
+        if (stamp != packageStamp || packageModel != choices.HeadsetModel)
+        {
+            packageStamp = stamp;
+            packageModel = choices.HeadsetModel;
+            packageCache = null;
+            var m = stamp == DateTime.MinValue ? null : Json.Parse(File.ReadAllText(manifest));
+            if (m != null)
+            {
+                double bytes = 0;
+                if (m.TryGetValue("files", out var f) && f is Dictionary<string, object> files)
+                    foreach (var entry in files.Values.OfType<Dictionary<string, object>>()) bytes += Json.Num(entry, "bytes") ?? 0;
+                packageCache = (Json.Str(m, "id"), bytes / (1 << 30), stamp);
+            }
+        }
+        var parts = new List<string>
+        {
+            packageCache == null ? "sul PC da preparare" : $"sul PC {packageCache.Value.Gb.ToString("0.00", It)} GB del {packageCache.Value.When:dd/MM}",
+        };
+        var h = App.Headset;
+        if (h.State == "device")
+        {
+            var copied = h.PackageId(choices.HeadsetModel);
+            differs = !string.IsNullOrEmpty(copied) && packageCache != null && copied != packageCache.Value.Id;
+            parts.Add(string.IsNullOrEmpty(copied) ? "sul visore da copiare" : differs ? "sul visore diverso" : "copiato sul visore");
+        }
+        return string.Join(", ", parts);
+    }
+
+    /// <summary>What depends on the choices: the keys shown, the options, the room, the forecast.</summary>
+    void ShowChoices(bool placeChanged)
+    {
+        if (replaying) return;  // the replayed session's keys stay
+        bool headset = choices.OnHeadset;
+        // the model key: the place's model; «Altro» only on the Edge, with the name of the other chosen
+        keyModel.SetKeyVisible("other", !headset);
+        var other = OtherOf(choices);
+        keyModel.SetKeyText("other", !headset && other != null ? (other == "classical" ? "Classico" : Others.First(o => o.Value == other).Text) : "Altro…");
+        bool was = loading;
+        loading = true;
+        keyModel.Value = headset ? choices.HeadsetModel : other != null ? "other" : choices.EdgeModel;
+        loading = was;
+        fieldCompute.Shown = headset;
+        fieldLink.Shown = !headset;
+
+        // the options of the place
+        optHeadset.Visible = headset;
+        optEdge.Visible = !headset;
+        bool sketches = choices.HeadsetModel == "meshpad" || choices.HeadsetModel == "meshinpainting";
+        lblEncoder.Text = sketches ? "Schizzi" : "Nuvole";
+        chkSpeculator.Visible = choices.HeadsetModel == "meshpad";  // MeshInPainting's is always on
+        rowOther.Visible = !headset && other != null;
+        rowMethod.Visible = rowFaces.Visible = choices.EdgeBackend == "classical";
+        rowDelay.Visible = choices.EdgeBackend == "mock";
+        rowLimits.Visible = choices.EdgeBackend == "model";
+        rowBatch.Visible = choices.EdgeBackend == "model" && choices.EdgeModel == "meshpad";
+        nFaces.Enabled = chkFaces.Checked;
+        nBatch.Enabled = chkBatch.Checked;
+        FillVariants();
+        cbDevice.Enabled = cbEdgePrecision.Enabled = cbVariant.Enabled = choices.EdgeBackend == "model";
+
+        // the room
+        var chosen = Chosen;
+        if (plan != null && !LiveShown && !showAfter)
+            foreach (var id in allIds) plan.SetState(id, chosen.Contains(id) ? PlanState.Chosen : PlanState.Off);
+        bool was2 = loading;
+        loading = true;
+        foreach (var c in fallbackChecks) c.Checked = chosen.Contains((string)c.Tag);
+        loading = was2;
+        roomInfo.Text = scene != null
+            ? $"{scene.Name}, {Format.Count(allIds.Count, "oggetto", "oggetti")}, {chosen.Count} " + (chosen.Count == 1 ? "scelto" : "scelti")
+            : $"{chosen.Count} di {allIds.Count} scelti";
+
+        UpdateForecast();
+        if (placeChanged) setup.PerformLayout();
+        StatusChanged();
+    }
+
+    void FillVariants()
+    {
+        var model = choices.EdgeModel;
+        var current = choices.Variant;
+        bool was = loading;
+        loading = true;
+        cbVariant.Items.Clear();
+        cbVariant.Items.Add(new Choice("", "predefinita"));
+        if (model == "fastmesh") cbVariant.Items.AddRange(new object[] { new Choice("V1K", "V1K"), new Choice("V4K", "V4K") });
+        if (model == "treemeshgpt") cbVariant.Items.AddRange(new object[] { new Choice("7bit", "7bit"), new Choice("9bit", "9bit") });
+        if (model == "meshinpainting") cbVariant.Items.AddRange(new object[] { new Choice("spec_long", "spec_long"), new Choice("ss_ctrl", "ss_ctrl") });
+        SelectText(cbVariant, current);
+        loading = was;
+        var now = (cbVariant.SelectedItem as Choice)?.Value ?? "";
+        if (now != choices.Variant)
+        {
+            choices.Variant = now;
+            if (!loading) Save();
+        }
+    }
+
+    /// <summary>The forecast of the chosen objects, from the last session with the same model in the same place.</summary>
+    void UpdateForecast()
+    {
+        var key = $"{choices.Where}|{choices.Model}|{(choices.OnHeadset ? choices.Backend : "")}";
+        if (!forecasts.TryGetValue(key, out var last))
+            forecasts[key] = last = Forecast.Last(App.Repo, choices.Model, choices.Where, choices.OnHeadset ? choices.Backend : "");
+        DateTime when = DateTime.MinValue;
+        var folder = last.Dir == null ? "" : Path.GetFileName(last.Dir);
+        bool dated = folder.Length >= 15 && DateTime.TryParseExact(folder.Substring(0, 15), "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture,
+                                                                     DateTimeStyles.None, out when);
+        forecast.Source = last.Dir == null ? "nessuna sessione con questo modello" : dated ? $"dalla sessione del {when:dd/MM HH:mm}" : folder;
+        forecast.Rows = allIds.Where(Chosen.Contains)
+                              .Select(id => (NameOf(id), last.Seconds.TryGetValue(id, out var s) ? s : (double?)null)).ToList();
+        forecast.Invalidate();
+    }
+
+    /// <summary>The seconds the object took the last time with these choices (null when unknown): Task 15's live bar.</summary>
+    public double? Expected(string id)
+    {
+        var key = $"{choices.Where}|{choices.Model}|{(choices.OnHeadset ? choices.Backend : "")}";
+        return forecasts.TryGetValue(key, out var last) && last.Seconds.TryGetValue(id, out var s) ? s : (double?)null;
+    }
+
+    // ------------------------------------------------------------------ during and after a session
+    /// <summary>The app's last frame rate while a session runs (for the Visore page), null otherwise.</summary>
+    public int? LiveFps => !replaying && session != null && LiveShown && session.Fps.Count > 0 && !session.HeadsetStale
+        ? session.Fps[session.Fps.Count - 1].Fps : (int?)null;
+
+    /// <summary>A session runs (or a saved one is replayed): the page follows it.</summary>
+    bool LiveShown => replaying || App.Runner.State == SessionRunner.Phase.Running || App.Runner.State == SessionRunner.Phase.Ending;
+
+    Control BuildLive()
+    {
+        live = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet, Visible = false };
+        now = new NowView { Dock = DockStyle.Top };
+        var gapNow = new Panel { Dock = DockStyle.Top, Height = Theme.S(14), BackColor = Theme.Sheet };
+
+        var title = Make.Label("Visore", Theme.Name, Theme.Ink);
+        title.Margin = new Padding(0, 0, Theme.S(10), 0);
+        var span = Make.Label("ultimi 3 minuti", Theme.Small, Theme.Muted);
+        span.Margin = new Padding(0, Theme.S(5), Theme.S(16), 0);
+        lblStale = Make.Label("", Theme.Strong, Theme.Stop);
+        lblStale.Margin = new Padding(0, Theme.S(3), 0, 0);
+        var head = Make.Row(title, span, lblStale);
+        head.Dock = DockStyle.Top;
+        chart = new StripChart(180, 2) { Dock = DockStyle.Top, Height = Theme.S(150), BackColor = Theme.Sheet };
+        penFps = chart.AddPen("fps", Theme.Go, 0, 0, 80, "fps");
+        chart.Threshold(0, 72, "72");
+        penCpu = chart.AddPen("CPU", Theme.Ink, 1, 0, 100, "%");
+        penGpu = chart.AddPen("GPU", Theme.PenGpu, 1, 0, 100, "%");
+        penPc = chart.AddPen("PC", Theme.Muted, 1, 0, 100, "%");
+        gTemp = new Readout("temperatura", Theme.Medium);
+        gFree = new Readout("memoria libera", Theme.Medium);
+        gBattery = new Readout("batteria", Theme.Medium);
+        gApp = new Readout("memoria dell'app", Theme.Medium);
+        var gauges = Make.Row(gTemp, gFree, gBattery, gApp);
+        gauges.Dock = DockStyle.Top;
+        gauges.Padding = new Padding(0, Theme.S(6), 0, 0);
+        tips.SetToolTip(chart, "fps dell'app (VrApi) contro i 72 che il visore deve tenere; uso di CPU e GPU del visore; " +
+                               "con il server Edge anche la GPU di questo PC (PC).");
+        var gapReady = new Panel { Dock = DockStyle.Top, Height = Theme.S(14), BackColor = Theme.Sheet };
+        ready = new ReadyList { Dock = DockStyle.Fill };
+        // docked from the top in this order, the list takes the rest
+        foreach (var c in new Control[] { ready, gapReady, gauges, chart, head, gapNow, now }) live.Controls.Add(c);
+        return live;
+    }
+
+    Control BuildAfter()
+    {
+        after = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet, Visible = false };
+        summary = new SummaryView { Dock = DockStyle.Top };
+        var results = new FlatButton("Apri in Risultati");
+        var again = new FlatButton("Nuova sessione");
+        results.Click += (s, e) =>
+        {
+            App.ShowPage(App.ResultsPage);
+            App.ResultsPage.Reload(seenSavedDir);
+        };
+        again.Click += (s, e) => NewSession();
+        var buttons = Make.Row(results, again);
+        buttons.Dock = DockStyle.Top;
+        buttons.Padding = new Padding(0, Theme.S(4), 0, Theme.S(10));
+        readyAfter = new ReadyList { Dock = DockStyle.Fill };
+        foreach (var c in new Control[] { readyAfter, buttons, summary }) after.Controls.Add(c);
+        return after;
+    }
+
+    /// <summary>Which of the three states the right column shows, and the session the page follows.</summary>
+    void UpdatePhase()
+    {
+        if (!replaying)
+        {
+            var runner = App.Runner;
+            bool running = runner.State == SessionRunner.Phase.Running || runner.State == SessionRunner.Phase.Ending;
+            if (running)
+            {
+                if (session == null && runner.SessionDir != null) StartLive(runner.SessionDir, runner.Current);
+                showAfter = false;
+            }
+            else
+            {
+                bool wasLive = session != null;
+                if (wasLive) StopLive();
+                var saved = runner.LastSessionDir;
+                if (saved != null && saved != seenSavedDir && Directory.Exists(saved)) ShowAfter(saved);
+                else if (wasLive && !showAfter)
+                {
+                    // ended without saving («Annulla», or quest.py stopped): the room goes back to the choices
+                    ClearRoom();
+                    ShowChoices(false);
+                }
+            }
+        }
+        bool liveShown = LiveShown;
+        before.Visible = !liveShown && !showAfter;
+        live.Visible = liveShown;
+        after.Visible = !liveShown && showAfter;
+        legendBefore.Visible = before.Visible;
+        legendLive.Visible = !before.Visible;
+        if (liveShown && !liveTimer.Enabled) liveTimer.Start();
+        if (!liveShown && liveTimer.Enabled) liveTimer.Stop();
+        if (liveShown && session == null) ShowWaiting();
+    }
+
+    void StartLive(string dir, SessionSettings settings)
+    {
+        sessionChoices = settings ?? choices.Clone();
+        sessionDir = dir;
+        session = new SessionLive(dir, App.Monitors.Package, IdsOf(sessionChoices));
+        sessionExpected = Forecast.Last(App.Repo, sessionChoices.Model, sessionChoices.Where,
+                                        sessionChoices.OnHeadset ? sessionChoices.Backend : "").Seconds;
+        chart.Clear();
+        lastFpsAdded = lastPcAdded = double.NegativeInfinity;
+        ClearRoom();
+        ready.Steps = !sessionChoices.OnHeadset;
+        Tick();
+    }
+
+    void StopLive()
+    {
+        session?.Poll();
+        if (session != null) UpdateLive();
+        session = null;
+    }
+
+    List<string> IdsOf(SessionSettings s) => s.Objects.Count > 0 ? s.Objects.Where(allIds.Contains).ToList() : allIds.ToList();
+
+    void ClearRoom()
+    {
+        if (plan != null)
+            foreach (var id in meshInRoom.Keys.ToList()) plan.SetMesh(id, null);
+        meshInRoom.Clear();
+    }
+
+    void NewSession()
+    {
+        showAfter = false;
+        ClearRoom();
+        ShowChoices(false);
+    }
+
+    /// <summary>A choice changed while the last session's summary is shown: the page is getting ready for the next.</summary>
+    void LeaveAfter()
+    {
+        if (!showAfter) return;
+        showAfter = false;
+        ClearRoom();
+    }
+
+    void ShowWaiting()
+    {
+        now.Waiting = true;
+        now.Title = "in attesa";
+        now.State = "";
+        now.Readings = new (string, string, string)[0];
+        now.Progress = -1;
+        now.Invalidate();
+    }
+
+    void Tick()
+    {
+        if (session == null) return;
+        if (!replaying) session.Poll();
+        blink = !blink;
+        UpdateLive();
+    }
+
+    /// <summary>The server's own count of the object it is generating (/health "current"), on the Edge.</summary>
+    (string Id, double? Elapsed, int? Steps) ServerCurrent()
+    {
+        if (replaying || sessionChoices == null || sessionChoices.OnHeadset || !App.Server.Up || App.Server.Health == null) return (null, null, null);
+        if (!App.Server.Health.TryGetValue("current", out var c) || !(c is Dictionary<string, object> cur)) return (null, null, null);
+        return (Json.Str(cur, "object"), Json.Num(cur, "elapsed_s"), Json.Num(cur, "steps") is double n ? (int)n : (int?)null);
+    }
+
+    /// <summary>The server's last row for an object in this session (the Edge): triangles, F-score, the mesh it saved.</summary>
+    RequestRow ServerRow(string id)
+    {
+        if (replaying || sessionChoices == null || sessionChoices.OnHeadset) return null;
+        var since = (App.Runner.Started.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds - 2;
+        return App.Requests.LastOrDefault(r => r.Object == id && r.Status == "ok" && r.Epoch >= since);
+    }
+
+    static double? Num(string text) =>
+        double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : (double?)null;
+
+    string MeshPathOf(LiveObject o, RequestRow row)
+    {
+        var dir = sessionDir ?? "";
+        if (!string.IsNullOrEmpty(o?.Mesh))
+        {
+            var path = Path.Combine(dir, o.Mesh.Replace('/', Path.DirectorySeparatorChar));
+            if (File.Exists(path)) return path;
+        }
+        if (row != null && row.MeshFile.Length > 0)
+        {
+            var path = Path.Combine(dir, "meshes", row.MeshFile);
+            if (File.Exists(path)) return path;
+        }
+        return null;
+    }
+
+    void PutMesh(string id, string path)
+    {
+        if (plan == null || path == null || (meshInRoom.TryGetValue(id, out var shown) && shown == path)) return;
+        try
+        {
+            plan.SetMesh(id, MeshData.Load(path));
+            meshInRoom[id] = path;
+        }
+        catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is FormatException || ex is ArgumentException ||
+                                   ex is IndexOutOfRangeException || ex is KeyNotFoundException || ex is InvalidCastException)
+        {
+            meshInRoom[id] = path;  // unreadable: the room keeps its points
+        }
+    }
+
+    void UpdateLive()
+    {
+        var s = sessionChoices;
+        var o = session;
+        if (s == null || o == null) return;
+        var ids = IdsOf(s);
+
+        // the object being generated
+        var current = o.Current;
+        var (serverId, serverElapsed, serverSteps) = ServerCurrent();
+        string id = current?.Id ?? serverId;
+        double elapsed = serverId != null && serverId == id && serverElapsed.HasValue ? serverElapsed.Value : o.ElapsedOf(current);
+        int? tokens = current?.Tokens, steps = serverId != null && serverId == id ? serverSteps ?? current?.Steps : current?.Steps;
+        if (id == null)
+        {
+            ShowWaiting();
+            bool all = ids.Count > 0 && ids.All(x => o.Objects.TryGetValue(x, out var lo) && (lo.State == "done" || lo.State == "failed"));
+            if (all)
+            {
+                now.Title = "tutte pronte";
+                now.Invalidate();
+            }
+        }
+        else
+        {
+            now.Waiting = false;
+            now.Title = NameOf(id);
+            now.State = "in generazione";
+            now.Lit = blink || replaying;
+            string Per(double? count) => count is double c && c > 0 && elapsed > 0 ? (c / elapsed).ToString("0.0", It) : "–";
+            string StepMs(int? n) => n is int k && k > 0 ? (elapsed * 1000 / k).ToString("0", It) : "–";
+            now.Readings = s.OnHeadset
+                ? new[]
+                {
+                    (Numbers.Seconds(elapsed), "s", "dall'inizio"), (tokens?.ToString(It) ?? "–", "", "token scritti"),
+                    (Per(tokens), "token/s", "velocità"), (StepMs(steps), "ms", "per passo"),
+                }
+                : new[]
+                {
+                    (Numbers.Seconds(elapsed), "s", "dall'inizio"), (steps?.ToString(It) ?? "–", "", "passi del server"),
+                    (Per(steps), "passi/s", "velocità"), (StepMs(steps), "ms", "per passo"),
+                };
+            var expected = sessionExpected.TryGetValue(id, out var e) ? e : (double?)null;
+            now.Progress = expected > 0 ? elapsed / expected.Value : -1;
+            now.ProgressText = expected.HasValue ? $"l'ultima volta {Numbers.Duration(expected.Value)}" : "";
+            now.Invalidate();
+        }
+
+        // the room
+        var rows = new List<ReadyList.Row>();
+        var waiting = new List<string>();
+        foreach (var x in allIds)
+        {
+            if (!ids.Contains(x))
+            {
+                plan?.SetState(x, PlanState.Off);
+                continue;
+            }
+            o.Objects.TryGetValue(x, out var lo);
+            var row = ServerRow(x);
+            var state = lo?.State ?? "queued";
+            if (x == serverId && state == "queued") state = "generating";
+            switch (state)
+            {
+                case "done":
+                    var fscore = lo.FScore ?? (row != null ? Num(row.FScore) : null);
+                    var mesh = MeshPathOf(lo, row);
+                    PutMesh(x, mesh);
+                    plan?.SetState(x, PlanState.Done, (lo.Seconds.HasValue ? Numbers.Seconds(lo.Seconds.Value) + " s" : "pronta") +
+                                                      (fscore.HasValue ? "   F " + fscore.Value.ToString("0.00", It) : ""));
+                    rows.Add(new ReadyList.Row
+                    {
+                        Id = x, Name = NameOf(x), MeshPath = mesh, Seconds = lo.Seconds, FScore = fscore, Tokens = lo.Tokens,
+                        Steps = lo.Steps ?? (row != null && Num(row.Steps) is double st ? (int)st : (int?)null),
+                        Triangles = lo.Triangles ?? (row != null && Num(row.Triangles) is double tr ? (int)tr : (int?)null),
+                    });
+                    break;
+                case "failed":
+                    plan?.SetState(x, PlanState.Failed, "non riuscita");
+                    rows.Add(new ReadyList.Row { Id = x, Name = NameOf(x), Failed = true, Error = lo.Error, Seconds = lo.Seconds });
+                    break;
+                case "generating":
+                    var ex = sessionExpected.TryGetValue(x, out var v) ? v : 0;
+                    var so = x == id ? elapsed : o.ElapsedOf(lo);
+                    plan?.SetState(x, PlanState.Generating, $"in generazione, {Numbers.Seconds(so)} s", ex > 0 ? so / ex : -1);
+                    break;
+                default:
+                    plan?.SetState(x, PlanState.Queued, "in coda");
+                    waiting.Add(NameOf(x));
+                    break;
+            }
+        }
+        var order = ids.Where(x => o.Objects.TryGetValue(x, out var lo) && lo.Done.HasValue)
+                       .OrderBy(x => o.Objects[x].Done.Value).ToList();
+        ready.Rows = rows.OrderBy(r => order.IndexOf(r.Id) < 0 ? int.MaxValue : order.IndexOf(r.Id)).ToList();
+        ready.Count = $"{rows.Count(r => !r.Failed)} di {ids.Count}";
+        ready.Waiting = waiting;
+        ready.Invalidate();
+
+        // the headset's traces and gauges
+        foreach (var f in o.Fps.Where(f => f.Epoch > lastFpsAdded).ToList())
+        {
+            chart.Add(penFps, f.Epoch, f.Fps);
+            chart.Add(penCpu, f.Epoch, f.Cpu * 100);
+            chart.Add(penGpu, f.Epoch, f.Gpu * 100);
+            lastFpsAdded = f.Epoch;
+        }
+        if (!replaying && !s.OnHeadset && App.Pc.HasGpu && o.Now - lastPcAdded >= 2)
+        {
+            chart.Add(penPc, o.Now, App.Pc.GpuUtil);
+            lastPcAdded = o.Now;
+        }
+        var last = o.Fps.Count > 0 ? o.Fps[o.Fps.Count - 1] : null;
+        gTemp.Set(last != null && last.TempC > 0 ? last.TempC.ToString("0", It) : "–", "°C");
+        gFree.Set(last != null && last.FreeMb > 0 ? (last.FreeMb / 1024.0).ToString("0.0", It) : "–", "GB");
+        gBattery.Set(App.Headset.BatteryLevel?.ToString(It) ?? "–", "%");
+        double? appMb = replaying ? replayRssMb : App.Headset.AppRssMb;
+        gApp.Set(appMb is double mb ? (mb / 1024.0).ToString("0.0", It) : "–", "GB");
+        var stale = !replaying && o.HeadsetStale ? "il visore non risponde" : "";
+        if (lblStale.Text != stale) lblStale.Text = stale;
+    }
+
+    /// <summary>A saved session: its numbers (summary.json when it has one, else what the page followed), its meshes in
+    /// the room and in the list.</summary>
+    void ShowAfter(string dir)
+    {
+        seenSavedDir = dir;
+        showAfter = true;
+        sessionDir = dir;
+        var data = File.Exists(Path.Combine(dir, "summary.json")) ? Json.Parse(File.ReadAllText(Path.Combine(dir, "summary.json"))) : null;
+        var settings = sessionChoices ?? App.Runner.Current ?? choices;
+        var ids = IdsOf(settings);
+        var rows = new List<ReadyList.Row>();
+        if (data != null && data.TryGetValue("objects", out var list) && list is object[] objects)
+            foreach (var item in objects.OfType<Dictionary<string, object>>())
+            {
+                var x = Json.Str(item, "id") ?? "";
+                var mesh = Json.Str(item, "mesh");
+                var path = mesh != null ? Path.Combine(dir, mesh.Replace('/', Path.DirectorySeparatorChar)) : null;
+                int? Int(string key) => Json.Num(item, key) is double v ? (int)v : (int?)null;
+                rows.Add(new ReadyList.Row
+                {
+                    Id = x, Name = NameOf(x), MeshPath = path != null && File.Exists(path) ? path : null, Seconds = Json.Num(item, "seconds"),
+                    FScore = Json.Num(item, "fscore"), Tokens = Int("tokens"), Steps = Int("steps"), Triangles = Int("triangles"),
+                });
+            }
+        else rows.AddRange(ready.Rows.Where(r => !r.Failed));
+        foreach (var r in rows)
+        {
+            PutMesh(r.Id, r.MeshPath);
+            plan?.SetState(r.Id, PlanState.Done, (r.Seconds.HasValue ? Numbers.Seconds(r.Seconds.Value) + " s" : "pronta") +
+                                                (r.FScore.HasValue ? "   F " + r.FScore.Value.ToString("0.00", It) : ""));
+        }
+        foreach (var x in allIds.Where(x => rows.All(r => r.Id != x)))
+            plan?.SetState(x, ids.Contains(x) ? PlanState.Failed : PlanState.Off, ids.Contains(x) ? "non pronta" : null);
+
+        var seconds = rows.Where(r => r.Seconds.HasValue).Select(r => r.Seconds.Value).OrderBy(v => v).ToList();
+        double? median = seconds.Count == 0 ? (double?)null
+            : seconds.Count % 2 == 1 ? seconds[seconds.Count / 2] : (seconds[seconds.Count / 2 - 1] + seconds[seconds.Count / 2]) / 2;
+        double? fps = data != null && data.TryGetValue("fps", out var f) && f is Dictionary<string, object> fd ? Json.Num(fd, "generating_median") : null;
+        summary.Folder = Path.GetFileName(dir);
+        summary.Readings = new[]
+        {
+            ($"{rows.Count} di {Math.Max(rows.Count, ids.Count)}", "", "pronte"),
+            (seconds.Count > 0 ? Numbers.Duration(seconds.Sum()) : "–", "", "in tutto"),
+            (median.HasValue ? Numbers.Seconds(median.Value) : "–", "s", "mediana per oggetto"),
+            (fps.HasValue ? fps.Value.ToString("0", It) : "–", "fps", "mentre genera"),
+        };
+        summary.Invalidate();
+        readyAfter.Rows = rows;
+        readyAfter.Count = $"{rows.Count} di {Math.Max(rows.Count, ids.Count)}";
+        readyAfter.Steps = !settings.OnHeadset;
+        readyAfter.Waiting = new List<string>();
+        readyAfter.Invalidate();
+    }
+
+    /// <summary>EdgeControl.exe --snapshot DIR --replay SESSION [fraction]: the page as it was at that moment of a saved
+    /// session on the headset, or after it when the fraction is above 1 (nothing is started, nothing is saved).</summary>
+    public void ShowReplay(string dir, double fraction)
+    {
+        var json = Json.Parse(File.ReadAllText(Path.Combine(dir, "session.json"))) ?? new Dictionary<string, object>();
+        var cfg = json.TryGetValue("ondevice", out var c) ? c as Dictionary<string, object> : null;
+        var s = choices.Clone();
+        s.Where = cfg != null ? "headset" : "edge";
+        if (cfg != null)
+        {
+            s.HeadsetModel = Json.Str(cfg, "model") ?? s.HeadsetModel;
+            s.Backend = Json.Str(cfg, "backend") ?? s.Backend;
+            s.Precision = Json.Str(cfg, "precision") ?? s.Precision;
+            s.HeadsetObjects = cfg.TryGetValue("objects", out var list) && list is object[] ids ? ids.Select(x => x.ToString()).ToList() : new List<string>();
+        }
+        if (fraction > 1)  // after the session: its summary
+        {
+            sessionChoices = s;
+            ShowAfter(dir);
+            UpdatePhase();
+            return;
+        }
+        replaying = true;
+        loading = true;
+        keyPlace.Value = s.Where;
+        keyModel.Value = s.HeadsetModel;
+        keyBackend.Value = s.Backend;
+        keyPrecision.Value = s.Precision;
+        fieldCompute.Shown = s.OnHeadset;
+        fieldLink.Shown = !s.OnHeadset;
+        keyModel.SetKeyVisible("other", !s.OnHeadset);
+        loading = false;
+        sessionChoices = s;
+        sessionDir = dir;
+        session = SessionLive.Replay(dir, fraction);
+        replayFirst = session.Objects.Values.Where(o => o.Requested.HasValue).Select(o => o.Requested.Value).DefaultIfEmpty(session.Now).Min();
+        var saved = Path.Combine(dir, "summary.json");
+        if (File.Exists(saved)) replayRssMb = Json.Num(Json.Parse(File.ReadAllText(saved)), "app_rss_mb");
+        sessionExpected = Forecast.Last(App.Repo, s.Model, s.Where, s.OnHeadset ? s.Backend : "").Seconds;
+        ready.Steps = !s.OnHeadset;
+        UpdatePhase();
+        UpdateActions();
+        UpdateLive();
+    }
+
+    /// <summary>The rail's entry: what runs and how far it is, or what «Avvia sessione» would start.</summary>
+    public (Color Lamp, bool Blink, string[] Lines) Rail()
+    {
+        if (LiveShown && sessionChoices != null)
+        {
+            var ids = IdsOf(sessionChoices);
+            int done = session == null ? 0 : ids.Count(x => session.Objects.TryGetValue(x, out var o) && o.State == "done");
+            var elapsed = replaying ? TimeSpan.FromSeconds(session.Now - replayFirst) : DateTime.Now - App.Runner.Started;
+            var state = App.Runner.State == SessionRunner.Phase.Ending ? "salvataggio…"
+                : $"{done} di {ids.Count} pronte, {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
+            bool loadingServer = !replaying && !sessionChoices.OnHeadset && !App.Server.Up;
+            return (loadingServer ? Theme.LampAmber : Theme.LampGo, loadingServer && Theme.Blinks,
+                    new[] { Describe(sessionChoices), loadingServer ? $"server in avvio, {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}" : state });
+        }
+        if (App.IsRunning(ConsoleKind.Server) && !App.Server.Up)
+            return (Theme.LampAmber, Theme.Blinks, new[] { Describe(App.Runner.Current ?? choices),
+                    $"server in avvio da {Format.Duration(App.TaskOf(ConsoleKind.Server).Elapsed)}" });
+        if (App.Server.Up)
+            return (Theme.LampGo, false, new[] { App.IsRunning(ConsoleKind.Server) && App.Runner.Current != null ? Describe(App.Runner.Current)
+                                                 : App.Server.Describe(),
+                    "server acceso, " + Format.Count(App.Server.Served, "richiesta", "richieste") +
+                    (App.ServerOwner == "outside" ? ", da fuori" : "") });
+        return (Color.Empty, false, new[] { Describe(choices), $"{HowText(choices)}, pronta" });
+    }
+
+    // ------------------------------------------------------------------ the pieces drawn by hand
+    /// <summary>The row of keys at the top: the fields from the left, the actions on the right (aligned with the keys).
+    /// When the window is too narrow the keys get smaller (level 1), then take their short names (level 2).</summary>
+    internal sealed class SetupRow : Panel
+    {
+        public readonly List<SetupField> Fields = new List<SetupField>();
+        public readonly FlowLayoutPanel Actions = Make.Row();
+        bool busy;
+
+        public int Level { get; private set; }
+
+        public SetupRow()
+        {
+            Dock = DockStyle.Top;
+            Height = Theme.S(74);
+            BackColor = Theme.Sheet;
+            SetStyle(ControlStyles.ResizeRedraw, true);
+            Controls.Add(Actions);
+        }
+
+        public SetupField Add(string caption, params KeySwitch[] keys)
+        {
+            var field = new SetupField(caption, keys);
+            Fields.Add(field);
+            Controls.Add(field);
+            return field;
+        }
+
+        static int Gap(int level) => Theme.S(level >= 2 ? 12 : 18);
+
+        public int Need(int level) => Theme.S(20) + Fields.Where(f => f.Shown).Sum(f => f.WidthAt(level) + Gap(level)) +
+                                      Actions.GetPreferredSize(Size.Empty).Width + Theme.S(20);
+
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            if (Width <= 0 || busy) return;
+            busy = true;
+            try
+            {
+                int level = 0;
+                while (level < 2 && Need(level) > Width) level++;
+                Level = level;
+                foreach (var f in Fields) f.Level = level;  // every field, also the ones added or shown later
+                int x = Theme.S(20), bottom = 0;
+                foreach (var f in Fields.Where(f => f.Shown))
+                {
+                    f.Arrange();
+                    f.Location = new Point(x, (Height - f.Height) / 2);
+                    x += f.Width + Gap(level);
+                    bottom = Math.Max(bottom, f.Bottom);
+                }
+                var a = Actions.GetPreferredSize(Size.Empty);
+                Actions.Bounds = new Rectangle(Width - a.Width - Theme.S(20), Math.Max(0, bottom - a.Height), a.Width, a.Height);
+            }
+            finally
+            {
+                busy = false;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            using var pen = new Pen(Theme.RuleSoft);
+            e.Graphics.DrawLine(pen, 0, Height - 1, Width, Height - 1);
+        }
+    }
+
+    /// <summary>A small caption over one or two key switches.</summary>
+    internal sealed class SetupField : Control
+    {
+        readonly string caption;
+        readonly KeySwitch[] keys;
+        bool shown = true;
+
+        public SetupField(string caption, KeySwitch[] keys)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            this.caption = caption;
+            this.keys = keys;
+            foreach (var k in keys)
+            {
+                k.Margin = Padding.Empty;
+                Controls.Add(k);
+            }
+            Arrange();
+        }
+
+        /// <summary>Shown in the row (Visible also depends on the parents, which are hidden before the window is).</summary>
+        public bool Shown
+        {
+            get => shown;
+            set
+            {
+                if (shown == value) return;
+                shown = value;
+                Visible = value;
+            }
+        }
+
+        /// <summary>0 normal, 1 smaller keys, 2 smaller keys with their short names.</summary>
+        public int Level
+        {
+            set
+            {
+                foreach (var k in keys)
+                {
+                    k.Compact = value >= 1;
+                    k.ShortTexts = value >= 2;
+                }
+                Arrange();
+            }
+        }
+
+        static int CaptionHeight => Theme.LineHeight(Theme.Small) + Theme.S(5);
+
+        int CaptionWidth => TextRenderer.MeasureText(caption, Theme.Small, Size.Empty, TextFormatFlags.NoPadding).Width;
+
+        public int WidthAt(int level) =>
+            Math.Max(CaptionWidth, keys.Sum(k => k.WidthWith(level >= 1, level >= 2)) + Theme.S(6) * (keys.Length - 1));
+
+        public void Arrange()
+        {
+            int x = 0, h = 0;
+            foreach (var k in keys)
+            {
+                k.Location = new Point(x, CaptionHeight);
+                x += k.Width + Theme.S(6);
+                h = Math.Max(h, k.Height);
+            }
+            Size = new Size(Math.Max(CaptionWidth, x - Theme.S(6)), CaptionHeight + h);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var back = Theme.BackOf(this);
+            e.Graphics.Clear(back);
+            TextRenderer.DrawText(e.Graphics, caption, Theme.Small, Point.Empty, Theme.Muted, back, TextFormatFlags.NoPadding);
+        }
+    }
+
+    /// <summary>A swatch and its meaning, under the room.</summary>
+    sealed class LegendItem : Control
+    {
+        readonly Color color;
+        readonly bool outline;
+        readonly string text;
+
+        public LegendItem(Color color, string text, bool outline = false)
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+            this.color = color;
+            this.text = text;
+            this.outline = outline;
+            var t = TextRenderer.MeasureText(text, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+            Size = new Size(Theme.S(16) + t.Width, Math.Max(Theme.S(14), t.Height));
+            Margin = new Padding(0, 0, Theme.S(18), 0);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var back = Theme.BackOf(this);
+            g.Clear(back);
+            int d = Theme.S(10);
+            var box = new Rectangle(0, (Height - d) / 2, d, d);
+            using (var b = new SolidBrush(color)) g.FillRectangle(b, box);
+            if (outline)
+                using (var p = new Pen(Theme.Ink, Math.Max(1.5f, Theme.Scale * 1.5f)))
+                    g.DrawRectangle(p, box.X + 1, box.Y + 1, box.Width - 2, box.Height - 2);
+            var t = TextRenderer.MeasureText(text, Theme.Small, Size.Empty, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, text, Theme.Small, new Point(Theme.S(16), (Height - t.Height) / 2), Theme.Muted, back,
+                                  TextFormatFlags.NoPadding);
+        }
+    }
+
+    /// <summary>How long each chosen object took the last time, as bars, and the total: what to expect from the session.</summary>
+    sealed class ForecastView : Control
+    {
+        public string Source = "";
+        public List<(string Name, double? Seconds)> Rows = new List<(string, double?)>();
+
+        public ForecastView()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Sheet;
+        }
+
+        static string Seconds(double s) => s < 100 ? s.ToString("0.0", It) + " s" : Format.Duration(TimeSpan.FromSeconds(s)).Replace('.', ',');
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.Sheet);
+            int y = Theme.S(10);
+            var head = TextRenderer.MeasureText("Previsione", Theme.Name, Size.Empty, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, "Previsione", Theme.Name, new Point(0, y), Theme.Ink, Theme.Sheet, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, Source, Theme.Small, new Point(head.Width + Theme.S(10), y + head.Height - Theme.LineHeight(Theme.Small) - Theme.S(1)),
+                                  Theme.Muted, Theme.Sheet, TextFormatFlags.NoPadding);
+            y += head.Height + Theme.S(10);
+            if (Rows.Count == 0) return;
+            int rowHeight = Theme.S(24), totalHeight = Theme.S(34);
+            int columns = y + Rows.Count * rowHeight + totalHeight <= Height ? 1 : 2;
+            int perColumn = (Rows.Count + columns - 1) / columns;
+            int gap = Theme.S(24), columnWidth = (Width - gap * (columns - 1)) / columns;
+            double max = Rows.Max(r => r.Seconds ?? 0);
+            var nameWidth = Math.Min(Theme.S(120), columnWidth / 3);
+            var valueWidth = TextRenderer.MeasureText("000,0 s", Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width;
+            for (int i = 0; i < Rows.Count; i++)
+            {
+                int column = i / perColumn, row = i % perColumn;
+                int x = column * (columnWidth + gap), top = y + row * rowHeight;
+                if (top + rowHeight > Height - totalHeight) break;
+                var (name, seconds) = Rows[i];
+                var middle = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(g, name, Theme.Ui, new Rectangle(x, top, nameWidth, rowHeight), Theme.Ink, Theme.Sheet, middle);
+                var bar = new Rectangle(x + nameWidth + Theme.S(8), top + (rowHeight - Theme.S(5)) / 2,
+                                        Math.Max(0, columnWidth - nameWidth - valueWidth - Theme.S(16)), Theme.S(5));
+                using (var track = new SolidBrush(Theme.Track)) g.FillRectangle(track, bar);
+                if (seconds is double s && max > 0)
+                    using (var ink = new SolidBrush(Theme.MeshInk))
+                        g.FillRectangle(ink, new Rectangle(bar.X, bar.Y, (int)Math.Round(bar.Width * s / max), bar.Height));
+                TextRenderer.DrawText(g, seconds is double v ? Seconds(v) : "–", Theme.Strong,
+                                      new Rectangle(x + columnWidth - valueWidth, top, valueWidth, rowHeight),
+                                      seconds.HasValue ? Theme.Ink : Theme.Faint, Theme.Sheet, middle | TextFormatFlags.Right);
+            }
+            var known = Rows.Where(r => r.Seconds.HasValue).ToList();
+            if (known.Count == 0) return;
+            int totalTop = y + perColumn * rowHeight + Theme.S(6);
+            using (var rule = new Pen(Theme.RuleSoft)) g.DrawLine(rule, 0, totalTop, Width, totalTop);
+            var total = known.Sum(r => r.Seconds.Value);
+            var label = known.Count == Rows.Count ? "in tutto" : $"in tutto, {known.Count} di {Rows.Count}";
+            TextRenderer.DrawText(g, label, Theme.Ui, new Point(0, totalTop + Theme.S(8)), Theme.Muted, Theme.Sheet, TextFormatFlags.NoPadding);
+            var text = Seconds(total);
+            var size = TextRenderer.MeasureText(text, Theme.Medium, Size.Empty, TextFormatFlags.NoPadding);
+            TextRenderer.DrawText(g, text, Theme.Medium, new Point(Width - size.Width, totalTop + Theme.S(5)), Theme.Ink, Theme.Sheet,
+                                  TextFormatFlags.NoPadding);
+        }
+    }
+}

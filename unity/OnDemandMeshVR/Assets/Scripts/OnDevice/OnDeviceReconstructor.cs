@@ -329,10 +329,18 @@ namespace OnDevice
                         TimeBudgetSeconds = Math.Max(1, s.time_budget_s - total.Elapsed.TotalSeconds)
                     };
                     Current = null;
+                    var lastProgress = double.NegativeInfinity;
                     var g = await _rt.GenerateAsync(cond.Cond, o, x =>
                     {
                         Current = x;
                         progress?.Invoke(x);
+                        // "[Progress]" lines: quest.py session turns them into events.jsonl (EdgeControl's live page)
+                        var now = total.Elapsed.TotalSeconds;
+                        if (now - lastProgress < 1.0)
+                            return;
+                        lastProgress = now;
+                        Debug.Log(FormattableString.Invariant(
+                            $"[Progress] {objectId}: generating {x.Tokens.Count} tokens {x.Steps} steps {now:F1} s"));
                     }, _cancel.Token);
                     Current = g;
                     r.Attempts = a;

@@ -96,6 +96,14 @@ def setup_repo(key: str, lock: dict, update: bool) -> None:
     dirname, url = REPOS[key]
     dest = THIRD_PARTY / dirname
     pinned = lock["repos"].get(key, {}).get("commit")
+    if shutil.which("git") is None or (dest.exists() and not (dest / ".git").exists()):
+        # a PC without git (or a copy without .git), e.g. the project copied from the external disk: the folder is
+        # used as it is, its commit cannot be checked
+        if not dest.exists():
+            sys.exit(f"[setup_models] git is not installed and {dest} is missing: install Git for Windows "
+                     f"(https://git-scm.com/download/win) or copy third_party/ from a complete copy of the project")
+        print(f"[repo]  {dirname:15s} {(pinned or '?')[:12]}  (git not available: folder used as it is, commit not checked)")
+        return
     if not dest.exists():
         print(f"[clone] {url}")
         git("clone", "--quiet", url, str(dest))

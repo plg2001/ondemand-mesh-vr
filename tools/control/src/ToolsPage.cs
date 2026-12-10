@@ -1,9 +1,12 @@
-// Tools: prepare this PC (setup_pc.bat), other project commands, shortcuts to folders and documents.
+// Tools: prepare this PC (tools\setup_pc.py, its six steps each with a lamp, followed live and remembered), other
+// project commands, shortcuts to folders and documents.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 namespace EdgeControl;
@@ -16,6 +19,10 @@ sealed class ToolsPage : Page
     TextBox tbFrom;
     FlatButton btnSetup, btnExport, btnRun;
     SmoothListView commands;
+    StepList steps;
+    Label lblLast;
+    readonly List<string> setupLines = new List<string>();
+    bool collecting, dryRun;
 
     /// <summary>Name, arguments for the project's Python (or a program on PATH), what it is for.</summary>
     static readonly (string Name, string[] Args, string Note)[] Commands =
@@ -29,7 +36,27 @@ sealed class ToolsPage : Page
         ("Stato della GPU", new[] { "nvidia-smi" }, "memoria e processi (nvidia-smi)"),
     };
 
-    public ToolsPage(MainForm app) : base(app) => Build();
+    public ToolsPage(MainForm app) : base(app)
+    {
+        Build();
+        App.ConsoleOf(ConsoleKind.Commands).Line += line =>
+        {
+            if (!collecting) return;
+            setupLines.Add(line);
+            steps.Show(SetupSteps.Parse(setupLines));
+        };
+        ShowLast();
+    }
+
+    /// <summary>The steps of the last preparation of this PC (not a dry run), from the settings.</summary>
+    void ShowLast()
+    {
+        var saved = App.Settings.Get("setup_states", "").Split(',');
+        var when = App.Settings.Get("setup_when", "");
+        steps.Show(SetupSteps.Names.Select((n, i) => (n, i < saved.Length && saved[i].Length > 0 ? saved[i] : "todo")).ToList());
+        lblLast.Text = when.Length > 0 && DateTime.TryParseExact(when, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)
+            ? $"ultimo controllo {t:dd/MM HH:mm}" : "mai eseguito da qui";
+    }
 
     void Build()
     {
@@ -59,7 +86,11 @@ sealed class ToolsPage : Page
         tips.SetToolTip(btnExport, "Copia i 6 file dei pesi (10,6 GB) in una cartella, per esempio un disco esterno: sull'altro PC «Pesi da» quella cartella.");
         var actions = Make.Row(btnSetup, btnExport);
         actions.Margin = new Padding(0, Theme.S(8), 0, 0);
+        steps = new StepList();
+        lblLast = Make.Label("", Theme.Small, Theme.Muted);
+        lblLast.Margin = new Padding(0, Theme.S(2), 0, Theme.S(10));
         var setupCard = Make.Section("Prepara questo PC",
+            steps, lblLast,
             Make.Row(chkNoWeights, chkNoTests, chkForceData, chkDryRun),
             Make.Row(Make.Inline("Pesi da"), tbFrom, browse),
             actions);
@@ -136,7 +167,28 @@ sealed class ToolsPage : Page
             }
             args.AddRange(new[] { "--checkpoints-from", tbFrom.Text.Trim() });
         }
-        App.Run(ConsoleKind.Commands, "Preparazione del PC", python, args, false, done => App.RefreshStatus());
+        setupLines.Clear();
+        dryRun = chkDryRun.Checked;
+        var task = App.Run(ConsoleKind.Commands, "Preparazione del PC", python, args, false, done =>
+        {
+            collecting = false;
+            var result = SetupSteps.Parse(setupLines, done.ExitCode == 0 && !done.Killed);
+            steps.Show(result);
+            if (!dryRun)
+            {
+                App.Settings.Set("setup_states", string.Join(",", result.Select(s => s.State)));
+                App.Settings.Set("setup_when", DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture));
+                App.Settings.Save();
+            }
+            lblLast.Text = dryRun ? $"prova a vuoto delle {DateTime.Now:HH:mm}" : $"ultimo controllo {DateTime.Now:dd/MM HH:mm}";
+            App.RefreshStatus();
+        });
+        collecting = task != null;
+        if (collecting)
+        {
+            steps.Show(SetupSteps.Parse(setupLines));
+            lblLast.Text = dryRun ? "prova a vuoto in corso" : "in corso";
+        }
     }
 
     void Export()
@@ -194,5 +246,97 @@ sealed class ToolsPage : Page
     {
         bool free = !App.IsRunning(ConsoleKind.Commands);
         btnSetup.Enabled = btnExport.Enabled = btnRun.Enabled = free;
+    }
+}
+
+/// <summary>The steps of the PC's preparation, each with its lamp: grey not done, amber running, green done, red failed.</summary>
+sealed class StepList : Control
+{
+    List<(string Step, string State)> rows = new List<(string, string)>();
+
+    public StepList()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                 ControlStyles.ResizeRedraw, true);
+        Size = new Size(Theme.S(300), Theme.S(24) * SetupSteps.Names.Length);
+        Margin = Padding.Empty;
+    }
+
+    public void Show(List<(string Step, string State)> steps)
+    {
+        rows = steps;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        var back = Theme.BackOf(this);
+        g.Clear(back);
+        int row = Theme.S(24), lamp = Theme.S(10), y = 0;
+        foreach (var (step, state) in rows)
+        {
+            var color = state == "ok" ? Theme.LampGo : state == "failed" ? Theme.LampStop : state == "running" ? Theme.LampAmber : Color.Empty;
+            Lamp.Draw(g, new Rectangle(0, y + (row - lamp) / 2, lamp, lamp), color);
+            var ink = state == "todo" ? Theme.Muted : state == "failed" ? Theme.Stop : Theme.Ink;
+            TextRenderer.DrawText(g, step, state == "running" ? Theme.Strong : Theme.Ui, new Rectangle(Theme.S(20), y, Width - Theme.S(20), row),
+                                  ink, back, TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            y += row;
+        }
+    }
+}
+
+/// <summary>The steps of tools\setup_pc.py read from its output: "[k/6] …" starts step k (and closes the one before), a
+/// "[setup] …" error stops the one running, "[warning]" marks it failed while the script goes on, a pytest summary with
+/// failures marks the tests failed, "skipped" leaves a step not done, "[setup] done" (or a clean exit) closes the last.</summary>
+static class SetupSteps
+{
+    public static readonly string[] Names = { "Ambiente Python", "PyTorch e pacchetti", "Modelli e pesi", "adb", "Nuvole e scena", "Test" };
+
+    /// <summary>Each step with its state: todo | running | ok | failed. exitedOk: how the script ended, null while it runs.</summary>
+    public static List<(string Step, string State)> Parse(IEnumerable<string> lines, bool? exitedOk = null)
+    {
+        var states = Names.Select(_ => "todo").ToArray();
+        int current = -1;
+        void Close(string state)
+        {
+            if (current >= 0 && states[current] == "running") states[current] = state;
+        }
+        foreach (var raw in lines ?? Enumerable.Empty<string>())
+        {
+            var line = (raw ?? "").Trim();
+            var step = Regex.Match(line, @"^\[(\d+)/\d+\]");
+            if (step.Success)
+            {
+                Close("ok");
+                int k = int.Parse(step.Groups[1].Value, CultureInfo.InvariantCulture) - 1;
+                current = k >= 0 && k < states.Length ? k : -1;
+                if (current >= 0 && states[current] != "failed") states[current] = "running";
+                continue;
+            }
+            if (line.StartsWith("[setup] done"))
+            {
+                Close("ok");
+                current = -1;
+                continue;
+            }
+            if (line.StartsWith("[setup] ") && !line.StartsWith("[setup] ondemand-mesh-vr in"))
+            {
+                Close("failed");
+                continue;
+            }
+            if (current < 0) continue;
+            if (line.StartsWith("[warning]")) states[current] = "failed";
+            else if (line == "skipped" || line.StartsWith("skipped "))
+            {
+                states[current] = "todo";
+                current = -1;
+            }
+            else if (current == Names.Length - 1 && Regex.IsMatch(line, @"\b\d+ (failed|errors?)\b") && Regex.IsMatch(line, @"\bin [\d.]+s\b"))
+                states[current] = "failed";
+        }
+        if (exitedOk == true) Close("ok");
+        else if (exitedOk == false) Close("failed");
+        return Names.Select((name, i) => (name, states[i])).ToList();
     }
 }

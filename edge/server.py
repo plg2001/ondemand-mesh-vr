@@ -149,7 +149,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     model_lock = asyncio.Lock()  # one reconstruction at a time: the model owns the GPU
     batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
     log = RequestLog(log_csv)
-    state = {"served": 0, "started": time.time(), "durations": [], "rows": []}
+    state = {"served": 0, "started": time.time(), "durations": [], "rows": [], "current": None}
     describe = backend.describe()
     label = describe.get("model_display", describe["model"])
     budget_s = getattr(backend, "time_budget_s", None) or 0.0
@@ -173,6 +173,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                        user_agent=request.headers.get("user-agent", ""))
         async with (contextlib.nullcontext() if batching else model_lock):
             t_start = time.perf_counter()
+            state["current"] = {"object": object_id, "started": time.time()}  # for /health: what is being generated
             try:
                 if sketch is not None:
                     rec: Reconstruction = await asyncio.to_thread(backend.reconstruct_sketch, sketch, seed)
@@ -191,6 +192,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                                server_ms=_ms((time.perf_counter() - t_received) * 1e3)))
                 print(f"[edge] {request_id} failed: {detail}", file=sys.stderr, flush=True)
                 raise HTTPException(500, detail) from e
+            finally:
+                state["current"] = None
         # outside the model lock: the next reconstruction does not wait for the evaluation
         quality, quality_ms = None, None
         reference = references.get(object_id) if references else None
@@ -275,7 +278,11 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         durations = state["durations"]
         typical_s = statistics.median(durations) if durations else describe.get("simulated_inference_s", 0.0)
         busy = backend.state() if hasattr(backend, "state") else {}
-        return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label,
+        now = state["current"]
+        current = None if now is None else {
+            "object": now["object"], "elapsed_s": round(time.time() - now["started"], 1),
+            "steps": backend.progress().get("steps") if hasattr(backend, "progress") else None}
+        return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label, "current": current,
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),

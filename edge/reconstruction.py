@@ -278,6 +278,10 @@ class ModelBackend:
             out["encoder_device"] = w.resolved_encoder_device()
         return out
 
+    def progress(self) -> dict:
+        """For /health while a mesh is generated: the decoder passes so far (the first call is the prefill)."""
+        return {"steps": max(0, len(self.timer.calls.get("decoder_step", [])) - 1)}
+
     def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0) -> Reconstruction:
         """MeshPad / MeshInPainting: sketch -> mesh in the object's local frame (bbox centred, longest side 1), facing
         as generated. Attempts: the wrapper's sketch_attempts (MeshPad 3, sampled; MeshInPainting 1, greedy)."""

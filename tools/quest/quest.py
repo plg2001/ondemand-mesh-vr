@@ -59,13 +59,13 @@ import threading
 import time
 import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from edge.netinfo import lan_ipv4_addresses  # noqa: E402
-from benchmarks.quest_report import FPS_FIELDS, parse_vrapi_line, write_report  # noqa: E402
+from benchmarks.quest_report import FPS_FIELDS, object_quality, parse_vrapi_line, write_report  # noqa: E402
 
 PROJECT_SETTINGS = ROOT / "unity" / "OnDemandMeshVR" / "ProjectSettings" / "ProjectSettings.asset"
 OVERRIDE_FILE = "edge_server.txt"  # must match EdgeClient.ServerOverrideFile
@@ -679,12 +679,76 @@ class ProgressPrinter:
     console while the session runs: `[session] 15:24:44  box_01: requested on the headset`."""
 
     MARK = "[Progress] "
+    NUMBERS = (("tokens", r"(\d+) tokens", int), ("steps", r"(\d+) steps", int),
+               ("triangles", r"(\d+) triangles", int), ("view_s", r"in view -> mesh ([\d.]+) s", float))
 
-    def __init__(self, adb: Adb):
+    def __init__(self, adb: Optional[Adb], events: Optional[Path] = None,
+                 on_done: Optional[Callable[[dict], dict]] = None):
+        """events: the session's events.jsonl (one JSON object per line, for EdgeControl's live page); on_done: called
+        with every "done" event, returns the event to write (on the headset it adds the mesh and its F-score)."""
         self.adb = adb
+        self.events = events
+        self.on_done = on_done
         self.proc: Optional[subprocess.Popen] = None
         self.thread: Optional[threading.Thread] = None
         self.done: set[str] = set()
+
+    @classmethod
+    def event(cls, line: str) -> Optional[dict]:
+        """The line as an event: t (epoch from the log's local time, this year), object, event (requested | generating |
+        done | failed) and the numbers it carries; None for the other lines."""
+        m = re.match(r"\s*(\d\d)-(\d\d)\s+(\d\d):(\d\d):(\d\d)\.(\d+)", line)
+        t = None
+        if m:
+            mo, d, h, mi, s, frac = m.groups()
+            t = dt.datetime(dt.date.today().year, int(mo), int(d), int(h), int(mi), int(s),
+                            int(frac.ljust(6, "0")[:6])).timestamp()
+        i = line.find(cls.MARK)
+        if i < 0:  # an APK older than the "[Progress]" lines logs only the mesh shown (not from the cache)
+            old = re.search(r"\[PointCloudScene\] (\S+): in view -> mesh shown in (\d+) ms [^|]*\| (?!from the cache)",
+                            line)
+            return {"t": t, "object": old.group(1), "event": "done", "view_s": int(old.group(2)) / 1000} if old else None
+        body = line[i + len(cls.MARK):].strip()
+        m = re.match(r"(\S+): (requested|generating|done|failed)\b(.*)", body)
+        if not m:
+            return None
+        obj, kind, rest = m.groups()
+        e = {"t": t, "object": obj, "event": kind}
+        if kind == "requested":
+            e["where"] = "headset" if "headset" in rest else "edge"
+        elif kind == "failed":
+            f = re.match(r" after ([\d.]+) s, (.*)", rest)
+            if f:
+                e["seconds"], e["error"] = float(f.group(1)), f.group(2).strip()
+        else:
+            s = re.search(r"(?:in )?([\d.]+) s\b", rest)
+            if s:
+                e["seconds"] = float(s.group(1))
+            for key, pattern, cast in cls.NUMBERS:
+                n = re.search(pattern, rest)
+                if n:
+                    e[key] = cast(n.group(1))
+        return e
+
+    def handle(self, line: str) -> None:
+        """One logcat line: printed when it says an object was requested, done or failed; written to events.jsonl."""
+        text = self.parse(line)
+        e = self.event(line)
+        if text and not (e and e["event"] == "generating"):  # one line a second per object would flood the console
+            m = re.match(r"(?:\d\d:\d\d:\d\d  )?(\S+): done", text)
+            if m:
+                self.done.add(m.group(1))
+                text += f"  [{len(self.done)} done]"
+            print(f"[session] {text}", flush=True)
+        if e is None or self.events is None:
+            return
+        if e["event"] == "done" and self.on_done:
+            try:
+                e = self.on_done(e)
+            except Exception as ex:  # a failed pull must not stop the session's log
+                print(f"[session] {e['object']}: mesh not copied ({ex})", flush=True)
+        with self.events.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(e) + "\n")
 
     @classmethod
     def parse(cls, line: str) -> Optional[str]:
@@ -707,14 +771,7 @@ class ProgressPrinter:
 
     def _run(self) -> None:
         for line in self.proc.stdout:
-            text = self.parse(line)
-            if not text:
-                continue
-            m = re.match(r"(?:\d\d:\d\d:\d\d  )?(\S+): done", text)
-            if m:
-                self.done.add(m.group(1))
-                text += f"  [{len(self.done)} done]"
-            print(f"[session] {text}", flush=True)
+            self.handle(line)
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
@@ -758,6 +815,18 @@ def copy_server_rows(src: Path, dest: Path, start: float, end: float) -> int:
         w.writeheader()
         w.writerows(keep)
     return len(keep)
+
+
+def pull_object_mesh(adb: Adb, package: str, object_id: str, dest: Path) -> Optional[Path]:
+    """The newest OBJ the app saved for an object (yyyyMMdd_HHmmss_<object>_a<attempt>.obj), copied into dest."""
+    remote = f"{app_files_dir(package)}/{ONDEVICE_MESHES}"
+    names = sorted(n for n in adb.run("shell", "ls", remote).stdout.split()
+                   if n.endswith(".obj") and n[16:].rsplit("_a", 1)[0] == object_id)
+    if not names:
+        return None
+    dest.mkdir(parents=True, exist_ok=True)
+    target = dest / names[-1]
+    return target if adb.run("pull", f"{remote}/{names[-1]}", str(target)).returncode == 0 else None
 
 
 def pull_ondevice_meshes(adb: Adb, package: str, dest: Path, since_headset: float,
@@ -877,7 +946,16 @@ def cmd_session(adb: Adb, args) -> int:
     started = time.time()
     fps = FpsRecorder(adb, dest / "fps.csv", package)
     fps.start()
-    progress = ProgressPrinter(adb)  # objects requested / done / failed, printed as they happen
+    on_done = None
+    if args.link == "device":  # each mesh comes to the PC as soon as it is done, with its accuracy
+        def on_done(e: dict) -> dict:
+            path = pull_object_mesh(adb, package, e["object"], dest / "meshes")
+            if path is not None:
+                q = object_quality(path, args.scene)
+                e = {**e, "mesh": f"meshes/{path.name}", "fscore": q["fscore@0.01"] if q else None}
+            return e
+    # objects requested / done / failed, printed as they happen and written to events.jsonl for EdgeControl
+    progress = ProgressPrinter(adb, events=dest / "events.jsonl", on_done=on_done)
     progress.start()
     set_wear_sensor(adb, on=False)
     print("Wear sensor off until the end of the session: the headset keeps running when put down "

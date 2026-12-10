@@ -626,7 +626,7 @@ public class PointCloudScene : MonoBehaviour
                 if (o.NotServedByChoice)
                     return;  // the server serves only some objects (--objects): counted as "not served", no alarm
                 var next = o.WillRetry ? $"retry in {RetryPause(o):F0} s" : $"{o.LastFailure}, not retried";
-                Debug.Log($"[Progress] {o.objectId}: failed after {(Time.realtimeSinceStartupAsDouble - request.Since):F1} s, " +
+                Debug.Log(FormattableString.Invariant($"[Progress] {o.objectId}: failed after {(Time.realtimeSinceStartupAsDouble - request.Since):F1} s, ") +
                           $"{o.LastError.Split('\n')[0]} ({next})");
                 _lastEvent = $"<color=#ff6060>{o.objectId}: {o.LastError.Split('\n')[0]}</color> ({next})";
                 return;
@@ -656,7 +656,7 @@ public class PointCloudScene : MonoBehaviour
         {
             if (o.NotServedByChoice)
                 return;  // not one of ondevice.json's objects: counted as "not served", no alarm
-            Debug.Log($"[Progress] {o.objectId}: failed after {r.TotalMs / 1000:F1} s, {r.Error} " +
+            Debug.Log(FormattableString.Invariant($"[Progress] {o.objectId}: failed after {r.TotalMs / 1000:F1} s, ") + $"{r.Error} " +
                       $"({o.LastFailure}{(o.WillRetry ? $", retry in {RetryPause(o):F0} s" : ", not retried")})");
             _lastEvent = $"<color=#ff6060>{o.objectId}: {r.Error}</color> ({o.LastFailure}" +
                          $"{(o.WillRetry ? $", retry in {RetryPause(o):F0} s" : ", not retried")})";
@@ -668,7 +668,8 @@ public class PointCloudScene : MonoBehaviour
                   $"{g.TokensPerSecond:F1} tokens/s, prefill {g.PrefillMs:F0} ms, attempt {r.Attempts}, " +
                   $"{o.MeshTriangles} triangles, mesh built in {o.LastLoadMs:F1} ms";
         LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, how,
-                 $"{o.objectId}: {r.TotalMs / 1000:F1} s on the headset ({g.Tokens.Count} tokens, {g.TokensPerSecond:F0}/s)");
+                 $"{o.objectId}: {r.TotalMs / 1000:F1} s on the headset ({g.Tokens.Count} tokens, {g.TokensPerSecond:F0}/s)",
+                 $", {g.Tokens.Count} tokens, {g.Steps} steps");
     }
 
     /// <summary>Shows a mesh kept in memory: no network, so it does not wait for the edge request in flight.</summary>
@@ -700,15 +701,14 @@ public class PointCloudScene : MonoBehaviour
     /// <summary>The on-demand event of an object that has just got its mesh: Console, panel and ondemand_events.csv.
     /// source: edge, device (generated on the headset) or cache; panelLine null = "<id>: N ms (cache)", {0} = seconds.</summary>
     void LogEvent(SceneObject o, string source, double roundTripMs, double serverMs, int bytesDown, double waitedMs,
-                  string how, string panelLine)
+                  string how, string panelLine, string progressExtra = "")
     {
         var visibleToMeshMs = o.VisibleSince >= 0 ? (Time.realtimeSinceStartupAsDouble - o.VisibleSince) * 1e3 : 0;
         o.VisibleSince = -1;  // served: the next waiting period starts the next time it needs a mesh
         var inView = _objects.Count(x => x != null && x.inView);
         var shown = _objects.Count(x => x != null && x.state == SceneObject.State.MeshReady);
         if (source != "cache")
-            Debug.Log($"[Progress] {o.objectId}: done in {roundTripMs / 1000:F1} s, {o.MeshTriangles} triangles " +
-                      $"(in view -> mesh {visibleToMeshMs / 1000:F1} s)");
+            Debug.Log(FormattableString.Invariant($"[Progress] {o.objectId}: done in {roundTripMs / 1000:F1} s, {o.MeshTriangles} triangles{progressExtra} (in view -> mesh {visibleToMeshMs / 1000:F1} s)"));
         Debug.Log($"[PointCloudScene] {o.objectId}: in view -> mesh shown in {visibleToMeshMs:F0} ms " +
                   $"(waited {waitedMs:F0} ms before its request) | {how} | meshes shown {shown}/{_objects.Count}");
         _lastEvent = panelLine == null ? $"{o.objectId}: {visibleToMeshMs:F0} ms (cache)"

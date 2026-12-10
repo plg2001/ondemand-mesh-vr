@@ -13,7 +13,7 @@ sealed class RequestRow
 {
     public double Epoch;
     public string Id = "", Time = "", Object = "", Status = "", Model = "", Client = "", Triangles = "", ServerMs = "",
-                  FScore = "", Detail = "";
+                  FScore = "", Detail = "", MeshFile = "", Steps = "";
 }
 
 sealed class ServerStatus
@@ -70,6 +70,11 @@ sealed class HeadsetStatus
     /// <summary>The id of the model's package copied to the headset (its manifest.json), "" = none.</summary>
     public string PackageId(string model) => OnDevicePackages.TryGetValue(model, out var id) ? id : "";
     public int? BatteryLevel;
+    public int? AppRssMb;             // memory of the app's process (VmRSS), while it runs
+    public double? TempC;             // the battery's temperature
+    public double? StorageFreeGb;     // free space of the shared storage
+    public int? MemFreeMb;            // MemAvailable
+    public Dictionary<string, int> OnDeviceSizesMb = new Dictionary<string, int>();  // model -> MB of its package there
     public bool Charging;
     public bool? Installed, Running;
     public DateTime? Updated;
@@ -225,7 +230,7 @@ sealed class Monitors : IDisposable
                 Epoch = epoch, Id = id, Time = stamp.Length >= 19 ? stamp.Substring(11, 8) : stamp,
                 Object = Get(r, "object_id"), Status = Get(r, "status"), Model = Get(r, "model"),
                 Client = Get(r, "client"), Triangles = Get(r, "triangles"), ServerMs = Get(r, "server_ms"),
-                FScore = Get(r, "fscore"), Detail = Get(r, "detail"),
+                FScore = Get(r, "fscore"), Detail = Get(r, "detail"), MeshFile = Get(r, "mesh_file"), Steps = Get(r, "decode_steps"),
             });
         }
         return rows;

@@ -60,6 +60,16 @@ static class Theme
     public static readonly Color ConsoleWarn = Color.FromArgb(227, 192, 101);
 
     public static Font Ui, Strong, Small, Heading, Name, Mono, MonoBold;
+    // DIN for what is read at a glance: the object being made (Display), big readouts (Big), gauges (Medium), keys (Key)
+    public static Font Display, Big, Medium, Key, KeySmall;
+
+    // the room, the traces, the meters (palette of the 7 December design)
+    public static readonly Color PaperGrid = Color.FromArgb(238, 241, 237);
+    public static readonly Color PaperGridStrong = Color.FromArgb(223, 227, 222);
+    public static readonly Color MeshInk = Color.FromArgb(59, 68, 71);
+    public static readonly Color PenGpu = Color.FromArgb(196, 135, 12);
+    public static readonly Color Spent = Color.FromArgb(195, 200, 193);   // objects left out of the session
+    public static readonly Color Track = Color.FromArgb(237, 240, 235);   // empty part of bars and meters
 
     /// <summary>Lamps may blink: Windows' "Animation effects" are on.</summary>
     public static bool Blinks = true;
@@ -76,6 +86,11 @@ static class Theme
         Small = new Font("Segoe UI", 8.25f);
         Heading = din ? new Font("Bahnschrift SemiBold", 10.5f) : new Font("Segoe UI", 10f, FontStyle.Bold);
         Name = din ? new Font("Bahnschrift SemiBold", 11.5f) : new Font("Segoe UI", 11f, FontStyle.Bold);
+        Display = din ? new Font("Bahnschrift SemiBold", 22f) : new Font("Segoe UI", 20f, FontStyle.Bold);
+        Big = din ? new Font("Bahnschrift SemiBold", 19f) : new Font("Segoe UI", 17f, FontStyle.Bold);
+        Medium = din ? new Font("Bahnschrift SemiBold", 13.5f) : new Font("Segoe UI", 12.5f, FontStyle.Bold);
+        Key = families.Contains("Bahnschrift") ? new Font("Bahnschrift", 9.75f) : new Font("Segoe UI", 9f);
+        KeySmall = families.Contains("Bahnschrift") ? new Font("Bahnschrift", 8.5f) : new Font("Segoe UI", 8f);
         Mono = new Font(families.Contains("Cascadia Mono") ? "Cascadia Mono" : "Consolas", 9f);
         MonoBold = new Font(Mono, FontStyle.Bold);
         Blinks = Native.AnimationsEnabled();

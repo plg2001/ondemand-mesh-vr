@@ -64,6 +64,35 @@ sealed class Adb
         return rows.Count > 0 ? (rows[0][1], rows[0][0]) : ("none", null);
     }
 
+    /// <summary>The battery's temperature in °C from dumpsys battery ("temperature: 331" = 33,1 °C), or null.</summary>
+    public static double? ParseBatteryTemp(string dumpsys)
+    {
+        var m = Regex.Match(dumpsys ?? "", @"^\s*temperature:\s*(-?\d+)\s*$", RegexOptions.Multiline);
+        return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) / 10.0 : (double?)null;
+    }
+
+    /// <summary>The free space in GB from df -h (its Avail column: 11G, 512M, 1.5T), or null.</summary>
+    public static double? ParseStorageFree(string df)
+    {
+        foreach (var line in (df ?? "").Replace("\r", "").Split('\n').Skip(1))
+        {
+            var cells = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (cells.Length < 6) continue;
+            var m = Regex.Match(cells[3], @"^(\d+(?:\.\d+)?)([KMGT]?)$");
+            if (!m.Success) continue;
+            var number = double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            switch (m.Groups[2].Value)
+            {
+                case "T": return number * 1024;
+                case "G": return number;
+                case "M": return number / 1024;
+                case "K": return number / (1024 * 1024);
+                default: return number / (1024 * 1024 * 1024);
+            }
+        }
+        return null;
+    }
+
     /// <summary>Everything the panel shows about the headset, with one adb shell call (plus the USB tunnel).</summary>
     public HeadsetStatus Details(string serial, string package)
     {
@@ -73,16 +102,20 @@ sealed class Adb
             "echo @model", "getprop ro.product.model", "echo @release", "getprop ro.build.version.release",
             "echo @sdk", "getprop ro.build.version.sdk", "echo @battery", "dumpsys battery",
             "echo @wlan", "ip -f inet addr show wlan0",
+            "echo @mem", "grep MemAvailable /proc/meminfo", "echo @df", "df -h /storage/emulated 2>/dev/null",
         };
         if (!string.IsNullOrEmpty(package))
             script.AddRange(new[]
             {
                 "echo @installed", $"pm list packages {package}", "echo @pid", $"pidof {package}",
+                "echo @rss", $"grep VmRSS /proc/$(pidof {package} | cut -d' ' -f1)/status 2>/dev/null",
                 "echo @updated", $"dumpsys package {package} | grep -m1 lastUpdateTime",
                 "echo @override", $"cat /sdcard/Android/data/{package}/files/edge_server.txt 2>/dev/null",
                 "echo @ondevice", $"cat /sdcard/Android/data/{package}/files/ondevice.json 2>/dev/null", "echo",  // the file may not end with a newline
                 // one line per model package: <path>/ondevice/<model>/manifest.json:  "id": "<id>",
                 "echo @odpackage", $"grep -H -m1 '\"id\"' /sdcard/Android/data/{package}/files/ondevice/*/manifest.json 2>/dev/null", "echo",
+                // one line per model package: <MB>	<path>/ondevice/<model>
+                "echo @odsize", $"du -sm /sdcard/Android/data/{package}/files/ondevice/* 2>/dev/null",
             });
         script.Add("echo @end");
         var (code, output, _) = Run($"-s {serial} shell {Cmd.Quote(string.Join("; ", script))}", 10000);
@@ -112,10 +145,16 @@ sealed class Adb
         st.Charging = status.Success && (status.Groups[1].Value == "2" || status.Groups[1].Value == "5");
         var wlan = Regex.Match(Section("wlan"), @"inet (\d+\.\d+\.\d+\.\d+)");
         st.WifiIp = wlan.Success ? wlan.Groups[1].Value : null;
+        st.TempC = ParseBatteryTemp(battery);
+        st.StorageFreeGb = ParseStorageFree(Section("df"));
+        var mem = Regex.Match(Section("mem"), @"MemAvailable:\s*(\d+)\s*kB");
+        if (mem.Success) st.MemFreeMb = (int)(long.Parse(mem.Groups[1].Value, CultureInfo.InvariantCulture) / 1024);
         if (!string.IsNullOrEmpty(package))
         {
             st.Installed = Section("installed").Split('\n').Any(l => l.Trim() == "package:" + package);
             st.Running = Regex.IsMatch(Section("pid"), @"^\d+");
+            var rss = Regex.Match(Section("rss"), @"VmRSS:\s*(\d+)\s*kB");
+            if (st.Running == true && rss.Success) st.AppRssMb = (int)(long.Parse(rss.Groups[1].Value, CultureInfo.InvariantCulture) / 1024);
             var updated = Regex.Match(Section("updated"), @"lastUpdateTime=(\S+ \S+)");
             if (updated.Success && DateTime.TryParseExact(updated.Groups[1].Value, "yyyy-MM-dd HH:mm:ss",
                     CultureInfo.InvariantCulture, DateTimeStyles.None, out var when))
@@ -126,6 +165,8 @@ sealed class Adb
             st.OnDevice = ondevice.StartsWith("{") ? ondevice : "";
             foreach (Match m in Regex.Matches(Section("odpackage"), @"/ondevice/([^/\s]+)/manifest\.json:\s*""id""\s*:\s*""([^""]+)"""))
                 st.OnDevicePackages[m.Groups[1].Value] = m.Groups[2].Value;
+            foreach (Match m in Regex.Matches(Section("odsize"), @"^(\d+)\s+\S*/ondevice/([^/\s]+)\s*$", RegexOptions.Multiline))
+                st.OnDeviceSizesMb[m.Groups[2].Value] = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
         }
         var reverse = Run($"-s {serial} reverse --list", 5000);
         st.Reverse = reverse.Code == 0

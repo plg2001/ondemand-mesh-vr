@@ -2,9 +2,13 @@
 import csv
 import datetime as dt
 import json
+import shutil
+from pathlib import Path
 
-from benchmarks.quest_report import (FPS_FIELDS, estimate_offset, match_server_rows, parse_vrapi_line, split_startup,
-                                     summarize)
+from benchmarks.quest_report import (FPS_FIELDS, estimate_offset, match_server_rows, parse_vrapi_line, session_data,
+                                     split_startup, summarize, write_report)
+
+REAL_CPU_SESSION = Path(__file__).resolve().parents[1] / "benchmarks" / "results" / "quest" / "20261204_152416_device"
 
 # a real line from a Quest 2 (adb logcat -v epoch -s VrApi), shortened at the end
 LINE = ("         1794393384.004  8362  9205 I VrApi   : FPS=72/72,Prd=35ms,Tear=0,Early=0,Stale=0,"
@@ -163,3 +167,48 @@ def test_summary_of_a_session_with_the_server_on_another_pc(tmp_path):
          "server": {"label": "MeshAnything V2", "device_name": "NVIDIA GeForce RTX 4090"}}))
     text = summarize(tmp_path)
     assert "Server su un altro PC: MeshAnything V2 su NVIDIA GeForce RTX 4090" in text and "+2.10 s" in text
+
+
+def test_session_data_reads_the_real_cpu_session(tmp_path):
+    folder = tmp_path / REAL_CPU_SESSION.name
+    shutil.copytree(REAL_CPU_SESSION, folder)
+    d = session_data(folder)
+    assert (d["session"], d["link"], d["where"]) == (REAL_CPU_SESSION.name, "device", "headset")
+    assert (d["model"], d["backend"], d["precision"]) == ("meshinpainting", "cpu", "fp32")
+    assert [o["id"] for o in d["objects"]] == ["lamp_01", "bench_01", "box_01", "bookcase_01", "table_01", "chair_01"]
+    box = next(o for o in d["objects"] if o["id"] == "box_01")
+    assert round(box["seconds"], 1) == 3.3 and box["tokens"] == 43 and box["steps"] == 14 and box["triangles"] == 12
+    assert box["mesh"] == "meshes/20261204_152613_box_01_a1.obj"
+    assert d["fps"]["generating_median"] == 19
+    assert round(d["ready_s"], 1) == 62.8
+
+
+def _edge_session(tmp_path):
+    app, server = _rows()
+    for i, row in enumerate(server):
+        row.update(model="meshpad", triangles=str(10 + i), fscore=f"0.{i + 5}", server_ms="2010", decode_steps="70",
+                   mesh_file=f"abc{i}_obj{i}.glb")
+    _write(tmp_path / "edge_timings.csv", app)
+    _write(tmp_path / "edge_requests.csv", server)
+    start = T0.timestamp() - 5
+    (tmp_path / "session.json").write_text(json.dumps(
+        {"link": "usb", "package": "com.x.app", "started_pc": start, "ended_pc": start + 30,
+         "clock_offset_s": {"start": OFFSET, "end": OFFSET}}))
+    return tmp_path
+
+
+def test_session_data_of_an_edge_session(tmp_path):
+    d = session_data(_edge_session(tmp_path))
+    assert (d["link"], d["where"], d["model"], d["backend"]) == ("usb", "edge", "meshpad", None)
+    assert [o["id"] for o in d["objects"]] == ["obj0", "obj1", "obj2", "obj3"]
+    assert [o["triangles"] for o in d["objects"]] == [10, 11, 12, 13]
+    assert [o["fscore"] for o in d["objects"]] == [0.5, 0.6, 0.7, 0.8]
+    assert d["objects"][0]["mesh"] == "meshes/abc0_obj0.glb" and d["objects"][0]["steps"] == 70
+    assert round(d["objects"][0]["seconds"], 3) == 2.088
+
+
+def test_write_report_writes_summary_json(tmp_path):
+    folder = _edge_session(tmp_path)
+    write_report(folder)
+    assert (folder / "summary.md").exists()
+    assert json.loads((folder / "summary.json").read_text(encoding="utf-8")) == session_data(folder)

@@ -285,11 +285,11 @@ The profiler reads the GPU's energy through NVML (if the card provides it); the 
 **With the headset**, two ways:
 
 1. **Headset connected to the lab's PC** (simpler, no network to set up): EdgeControl is used there as it is here
-   (Server page, «Sessione di misura», measured session). `adb` comes with Unity (Android Build Support module) or with
+   (Sessione page, «Avvia sessione», measured session). `adb` comes with Unity (Android Build Support module) or with
    Meta Quest Developer Hub; Unity is only needed to rebuild the app: the APK already installed on the headset is
    enough.
-2. **Headset connected to this laptop, server on the lab's PC**: on the lab's PC, in EdgeControl, Server page:
-   «Quest via Wi-Fi» (the server answers the network), the model and, in the advanced options, «salva le mesh» (save
+2. **Headset connected to this laptop, server on the lab's PC**: on the lab's PC, in EdgeControl, Sessione page:
+   «Server Edge», «Wi-Fi» (the server answers the network), the model, «Avvia solo il server» and, in «Avanzate», «salva le mesh» (save
    the meshes), then «Avvia server» (start server); the first time Windows asks for firewall permission: allow it on
    private networks. On the laptop the session is started from a terminal (EdgeControl has no such choice):
    `python tools\quest\quest.py session wifi --server http://<lab PC address>:8000`. The session starts no server,
@@ -309,9 +309,10 @@ Unity (SceneObject)     ── float32 points, ~24 KB ──►  Edge server (py
 Unity (RuntimeMeshLoader) ◄──── .glb mesh ───────────  + headers with the time of each phase
 ```
 
-**Server**: on Windows it is started from **`EdgeControl.exe`**, Server page (section 8.1): who uses it (simulator,
-Quest over Wi-Fi or cable), how it reconstructs (mock with a 2 s wait, generative model with a time limit, classical
-method) and which objects, then «Avvia server». From a terminal, from the repository root:
+**Server**: on Windows it is started from **`EdgeControl.exe`**, Sessione page with «Server Edge» (section 8.1): who
+uses it («Collegamento»: Wi-Fi, USB cable, the Unity simulator), how it reconstructs (the model, or «Altro…»: the mock
+with its wait, a classical method), the objects clicked in the room, then «Avvia solo il server» (or «Avvia sessione»
+for a measured session). From a terminal, from the repository root:
 
 ```powershell
 python -m edge.server                                       # mock backend: convex hull, no weights and no GPU
@@ -437,11 +438,11 @@ build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/Q
 |---|---|---|
 | `check` | headset connected and authorised? Android recent enough? app installed? | Visore → Controllo completo |
 | `install --run` | installs `Builds\OnDemandMeshVR.apk` (built by Unity) on the headset and starts it | Visore → Installa e avvia |
-| `usb --serve` | the headset reaches the server **through the cable** (`adb reverse`), then starts the server | Server → Quest via cavo USB |
-| `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi | Server → Quest via Wi-Fi |
+| `usb --serve` | the headset reaches the server **through the cable** (`adb reverse`), then starts the server | Sessione → Server Edge, Cavo USB, Avvia solo il server |
+| `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi | Sessione → Server Edge, Wi-Fi, Avvia solo il server |
 | `logs` | the Console of the app on the headset, live | Visore → Log Unity dal vivo |
 | `pull` | copies the timing CSVs from the headset to `benchmarks/results/quest/<date_time>/` | Visore or Risultati → Copia i CSV |
-| `session usb` / `session wifi` | a complete measured session: link, server with its own log, app restart, fps recorded from the headset; on Enter it copies everything to `benchmarks/results/quest/<date_time>_usb` (or `_wifi`) and writes `summary.md` | Server → Sessione di misura, then Termina e salva |
+| `session usb` / `session wifi` | a complete measured session: link, server with its own log, app restart, fps recorded from the headset; on Enter it copies everything to `benchmarks/results/quest/<date_time>_usb` (or `_wifi`) and writes `summary.md` | Sessione → Server Edge, Avvia sessione, then Termina e salva |
 
 Server options are passed with `--server-args`, for example
 `quest.py wifi --serve --server-args "--backend model --model meshanything --time-budget-s 300 --objects box_01"`.
@@ -457,7 +458,7 @@ Practical notes for sessions:
   put down facing the objects, it keeps running and generating; «Termina e salva» turns it back on (`automation_disable`;
   after «Termina senza salvare» a reboot of the headset does it). The console prints every object completed, with a
   count (`[3 done]`);
-- «anche senza guardarli» (Sul visore; `quest.py ondevice push|session device --all-objects`, ondevice.json
+- «anche senza guardarli» (Sessione, «Visore da solo»; `quest.py ondevice push|session device --all-objects`, ondevice.json
   `all_objects`): the headset generates every object one after the other, in view or not, so it can rest on a table;
   the times «from entering the view» then mean nothing, the generation times are the same;
 - for a real model: «Modello generativo» (generative model), MeshAnything V2, give up after 300 s, the box only. On the
@@ -481,79 +482,100 @@ Limits of the prototype:
 **`EdgeControl.exe`**, in the project folder, brings into one window what the `.bat` files used to do: double-click it
 and choose what to do. It needs no installation (it uses the .NET Framework 4.8 included in Windows 10/11) and opens no
 terminals: it runs the project's own scripts (`python -m edge.server`, `tools/quest/quest.py`, `tools/setup_pc.py`)
-and shows their output in the console at the bottom.
+and shows their output in the log at the bottom. Since 8 December it is built around the measured session (design:
+`docs/superpowers/specs/2026-12-07-edgecontrol-redesign-design.md`); on a laptop screen it opens maximized.
 
-- **On the left, always visible**: the five pages, each with its state and a lamp (green = on or connected, blinking
-  amber = starting, red = fault, grey = off): the server (what it reconstructs with, whether it is reachable from the
-  network, how many requests), the model on the headset (whether the app generates by itself and with which model), the
-  headset (connected by cable, to be authorised, battery, app open; without a cable, the last request received over
-  Wi-Fi), the saved sessions (how many, the latest) and, under Strumenti, this PC (network address, GPU memory and
-  usage). Green buttons start something, red ones stop it.
-- **Server**: (1) who uses it: «Simulatore Unity su questo PC» (Unity simulator on this PC; `python -m edge.server`,
-  answers only this PC), «Quest via Wi-Fi» (`quest.py wifi --serve`: writes the address on the headset if it is
-  connected by cable and starts the server reachable from the network; the PC's address is picked automatically),
-  «Quest via cavo USB» (over the USB cable; `quest.py usb --serve`); (2) how it reconstructs: «Finto» (mock: convex
-  hull, with the wait in seconds), «Modello generativo» (generative model: MeshPad, MeshInPainting, MeshAnything V2,
-  FastMesh, TreeMeshGPT; «rinuncia dopo» (give up after) = `--time-budget-s`, 300 s by default; for MeshPad
-  «insieme, fino a N oggetti» (together, up to N objects) = `--batch N`, section 9.3), «Metodo classico» (classical
-  method: Ball Pivoting, Poisson, alpha shape, convex hull; reduction to N triangles); (3) which objects: all, or only
-  the ticked ones (`--objects`: the others stay as points); the choice that is not selected is faded. «Opzioni
-  avanzate» (advanced options): port, device, precision, variant, maximum tokens, accuracy measurement, saving the
-  meshes, other options. The «Comando» (command) line shows the exact command (it can be copied). If a server started
-  outside the app is already on, the app says so and can stop it.
-- **Sessione di misura** (measured session; same page, with the same choices; Quest over Wi-Fi or cable): it always
-  restarts the app on the headset (starts it if it is closed, closes and reopens it if it is open, so it starts with no
-  meshes in memory). It shows how long it has been running, the app's fps and the requests; «Termina e salva» sends
-  the Enter, then «Riassunto» (summary) opens the session's `summary.md`; «Termina senza salvare» (end without saving;
-  or «Interrompi» in the Sessione tab), after a confirmation, stops the session and the server and deletes the
-  session's folder. Closing the app during a session asks whether to end and save it first.
-- **Sul visore** (on the headset): a model run by the headset itself, with no server (MeshPad, MeshInPainting,
-  MeshAnything V2, FastMesh: sections 9.2, 9.7, 9.4, 9.5): how (GPU or CPU,
-  fp16 or fp32 weights, where the sketches are encoded, speculator, synchronous readback, limits, which objects), the
-  package on this PC and on the headset, «Togli dal visore» (remove from the headset) and the «Sessione sul visore»
-  (session on the headset: packages the model on this PC if needed, copies what is missing and uses the page's settings; same end-of-session buttons as the Server page). Afterwards nothing has to be
-  switched back: the «Sessione di misura», the server started for the Quest and the links on the Visore page bring the
-  app back to the Edge server by themselves.
-- **Visore** (headset): state (model, Android, battery, app installed and when, server address used by the app, USB
-  tunnel, the headset's Wi-Fi address), «Controllo completo» (full check), «Installa e avvia» (install and start; it
-  warns when the APK on the PC is newer than the installed one), start / restart / close the app, where the app looks
-  for the server (this PC's Wi-Fi, USB cable, another PC) without starting it, live Unity log, CSV copy.
-- **Risultati** (results): the folders of `benchmarks/results/quest` with date, link and what the server
-  reconstructed with; preview of `summary.md`, opening the folder, «Rigenera il riassunto» (regenerate the summary);
-  the checkboxes next to the sessions choose those to delete with «Cancella» (delete; after a confirmation; the folders
-  go to the Windows Recycle Bin).
-- **Strumenti** (tools): «Prepara / controlla il PC» (`tools/setup_pc.py`, with its options and the weights from
-  another folder), «Esporta i pesi», other project commands (tests, test scene, clouds, models, classical methods,
-  requirement tables, GPU status) and shortcuts (folder, README, project status, server API, server log, Unity
-  project).
-- **Console**: one tab for the server, one with the **requests** received by the server (time, object, outcome,
-  duration, triangles, F-score, where from), one for the session, one for the headset log and one for the other
-  commands; the green lamp shows what is running. «Interrompi» stops the process and everything it started. In the
-  bottom line you answer the running process or, if there is none, type any command, run in the project folder with the
-  `.venv` active (up/down arrows: previous commands).
+- **On the left, always visible**: four pages, each with a lamp and two lines of live state (green = on or connected,
+  blinking amber = starting, red = fault, grey = off): **Sessione** (what a session would run, or how far the running
+  one is: «3 di 6 pronte, 01:42»; the server when it is on), **Visore** (headset: cable, battery, app), **Risultati**
+  (saved sessions) and **Strumenti** (this PC: network address, GPU memory and usage). Green buttons start something,
+  red ones stop it.
+- **Sessione** (session), before starting: one row of keys at the top, «Dove gira il modello» (where the model runs:
+  «Server Edge» or «Visore da solo», the headset by itself), «Modello» (MeshPad, MeshInPainting, FastMesh,
+  MeshAnything V2; on the Edge also «Altro…»: TreeMeshGPT, a classical method, the mock) and «Calcolo» (headset: CPU
+  or GPU, fp32 or fp16) or «Collegamento» (Edge: Wi-Fi, USB cable, the Unity simulator on this PC). On the left **the
+  room seen from above**, with each object drawn from its own points: a click chooses an object or leaves it out
+  («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: limits in seconds and
+  tokens, where the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
+  `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
+  for MeshPad = `--batch N`, the method of the classical reconstruction, the mock's wait, and «Avanzate»: port,
+  device, precision, variant, accuracy, saving the meshes, other server options, «Copia il comando», «API») and the
+  **forecast**: for each chosen object the time of the last saved session with the same model in the same place.
+  «Avvia sessione» starts `quest.py session device` (headset: packages the model on this PC if needed, copies what is
+  missing, writes the settings) or `quest.py session usb|wifi` (Edge: starts the server with its log in the session's
+  folder); on the Edge «Avvia solo il server» starts the server alone (the simulator, free use) and becomes «Ferma il
+  server». A headset connected by cable aligns «Visore da solo» to the settings it runs.
+- **Sessione**, during: the row is locked, «Annulla» (end without saving: the session's folder is deleted, after a
+  confirmation) and the red «Termina e salva» (sends the Enter: quest.py copies the results and writes the summary).
+  The room shows the state of each object: in queue, **being generated** (amber, with a ring that fills against the last
+  time), ready (drawn with its own mesh, seconds and F-score under the name), failed. On the right the object being
+  generated with big numbers (seconds, tokens, tokens/s, ms per step; on the Edge the server's steps), a bar against the
+  last time, the headset's traces of the last 3 minutes like a chart recorder (fps against 72, CPU and GPU; on the Edge
+  also this PC's GPU), temperature, free memory, battery, the app's memory, and the **meshes ready** with a shaded 3D
+  preview, time, tokens and F-score. «il visore non risponde» (the headset does not answer) when no frame-rate sample
+  arrives for 10 s. With an APK older than 8 December the object being generated shows only its seconds.
+- **Sessione**, after: the summary (ready out of chosen, total time, median per object, median fps while generating)
+  with «Apri in Risultati» and «Nuova sessione»; the room keeps the meshes. Closing the app during a session asks
+  whether to end and save it first.
+- **Visore** (headset): the headset at a glance (battery, temperature, free memory, free space; the app's fps during a
+  session), connection, app installed and when (it warns when the APK on the PC is newer), the server address the app
+  uses (or «genera da sola» when a model runs on the headset), USB tunnel, **Modelli sul visore** (the packages copied,
+  with their size, the one the app runs lit in green); on the right «Installa e avvia», start / restart / close the
+  app, where the app looks for the server (this PC's Wi-Fi, USB cable, another PC), «Controllo completo», live Unity
+  log, CSV copy, «Togli i modelli dal visore».
+- **Risultati** (results): the folders of `benchmarks/results/quest` with date, place and model, filtered by model,
+  place, objects and day; the selected session **drawn**: what ran where, the four numbers, one row per object (preview,
+  time as a bar, tokens or the server's steps, F-score) and the app's fps over the session with the generation spans
+  shaded. **Ticking two sessions** shows their comparison object by object (the two times, how many times slower, the two
+  F-scores), e.g. CPU against GPU. Sessions saved before 7 December have no `summary.json`: they are read from their
+  CSVs and the F-score shows «–» until «Rigenera il riassunto». Also: open the folder, open `summary.md`, «Cancella»
+  (the ticked folders go to the Windows Recycle Bin, after a confirmation), CSV copy.
+- **Strumenti** (tools): «Prepara / controlla il PC» (`tools/setup_pc.py`) as its six steps, each with a lamp that
+  follows the run (Python environment, PyTorch and packages, models and weights, adb, clouds and scene, tests; the last
+  run is remembered), with its options and the weights from another folder, «Esporta i pesi», other project commands
+  (tests, test scene, clouds, models, classical methods, requirement tables, GPU status) and shortcuts (folder, README,
+  project status, server API, server log, Unity project).
+- **Log** (at the bottom): closed it is one dark line with the last thing that happened (red when it went wrong) and
+  the number of lines; a click opens the console of before: tabs for the server, the **requests** received by the server
+  (time, object, outcome, duration, triangles, F-score, where from), the session, the headset log and the other
+  commands; «Interrompi» stops the process and everything it started. In the bottom line you answer the running process
+  or, if there is none, type any command, run in the project folder with the `.venv` active (up/down arrows: previous
+  commands). Dragging the dark line resizes it.
 - Closing the app also stops, after a confirmation, the processes it started (even if the app closed because of an
   error: no server stays on in hiding). The choices are remembered
-  (`%LOCALAPPDATA%\ondemand-mesh-vr\EdgeControl.ini`); a second double click brings the already open one to the front.
+  (`%LOCALAPPDATA%\ondemand-mesh-vr\EdgeControl.ini`; the keys of the old Server and «Modello sul visore» pages are
+  kept); a second double click brings the already open one to the front.
 
 | Before (removed files) | In EdgeControl |
 |---|---|
-| `tools\edge\start_edge_server.bat` | Server: Simulatore Unity, Finto, Avvia server |
-| `tools\edge\start_model_server.bat` | Server: Simulatore Unity, Modello generativo, objects, Avvia server |
-| `tools\quest\server_usb.bat`, `server_wifi.bat` | Server: Quest via cavo USB / via Wi-Fi, Avvia server |
-| `tools\quest\server_wifi_model.bat` | Server: Quest via Wi-Fi, Modello generativo, Solo questi, Avvia server |
-| `tools\quest\session_usb.bat`, `session_wifi.bat` | Server: Sessione di misura, then Termina e salva |
+| `tools\edge\start_edge_server.bat` | Sessione: Server Edge, Altro… Finto, Simulatore, Avvia solo il server |
+| `tools\edge\start_model_server.bat` | Sessione: Server Edge, the model, Simulatore, objects in the room, Avvia solo il server |
+| `tools\quest\server_usb.bat`, `server_wifi.bat` | Sessione: Server Edge, Cavo USB / Wi-Fi, Avvia solo il server |
+| `tools\quest\server_wifi_model.bat` | Sessione: Server Edge, the model, Wi-Fi, objects in the room, Avvia solo il server |
+| `tools\quest\session_usb.bat`, `session_wifi.bat` | Sessione: Avvia sessione, then Termina e salva |
 | `tools\quest\check_headset.bat` | Visore: Controllo completo (the essential state is always on the left) |
 | `tools\quest\install_app.bat` | Visore: Installa e avvia |
 | `tools\quest\show_logs.bat` | Visore: Log Unity dal vivo |
 | `tools\quest\pull_results.bat` | Visore or Risultati: Copia i CSV |
-| `setup_pc.bat` (and `setup_pc.sh`, `tools/edge/*.sh`) | Strumenti: Prepara / controlla il PC (servers: Server page) |
+| `setup_pc.bat` (and `setup_pc.sh`, `tools/edge/*.sh`) | Strumenti: Prepara / controlla il PC |
 
-Sources in `tools/control/src/*.cs` (C# for .NET Framework 4.8, Windows Forms). After a change,
-`python tools/control/build.py` rebuilds `EdgeControl.exe` in a few seconds, with the C# compiler of the .NET SDK or
-the one inside Unity; `tests/test_control_app.py` checks that the exe matches the sources and that the options it
-passes really exist in the scripts. `EdgeControl.exe --snapshot <folder>` saves an image of each page (plus the
-advanced options and the requests list) and exits; `EdgeControl.exe --icon tools\control\EdgeControl.ico` redraws the
-icon from the logo drawing in the sources.
+Sources in `tools/control/src/*.cs` (C# for .NET Framework 4.8, Windows Forms, everything drawn with GDI+: no
+library to install). After a change, `python tools/control/build.py` rebuilds `EdgeControl.exe` in a few seconds, with
+the C# compiler of the .NET SDK or the one inside Unity; `tests/test_control_app.py` checks that the exe matches the
+sources and that the options it passes really exist in the scripts, and `tests/test_control_selftest.py` runs
+`EdgeControl.exe --selftest <report>`: the panel's own checks without a window (key switches, traces, mesh files and
+previews, the room, the live session data, the session's command lines, the forecast, the adb parsing, the results, the
+setup steps). `EdgeControl.exe --snapshot <folder>` saves an image of each page (plus the log open on the requests and
+the comparison of two MeshInPainting sessions) and exits; with `--replay <session folder> [fraction]` the Sessione page
+shows that saved headset session as it was at that fraction of it (above 1: after it), e.g.
+`EdgeControl.exe --snapshot shots --replay benchmarks\results\quest\20261204_152416_device 0.49`.
+`EdgeControl.exe --icon tools\control\EdgeControl.ico` redraws the icon from the logo drawing in the sources.
+
+The live view reads only what the session writes: `quest.py session` turns the app's `[Progress]` lines into
+`events.jsonl` in the session's folder (requested, generating every second with tokens and steps, done, failed; on the
+headset each OBJ is copied as soon as it is done, with its F-score), VrApi's frame rate goes to `fps.csv`, the server's
+`/health` says what it is generating (`current`: object, seconds, steps) and `quest_report` writes `summary.json` next
+to `summary.md` (the same numbers, for the Risultati page).
 
 ## 9. MeshPad: from sketch to mesh
 
@@ -602,8 +624,8 @@ server (`format=sketch`) and replaces the card with the mesh. It chooses by itse
 which answers sketches with a cube). The panel in the headset shows `input sketch` or `input points`; in the Inspector,
 `PointCloudScene` → **Input** (Auto, Points, Sketch) forces it.
 
-1. **Server**: EdgeControl, Server page, «Quest via Wi-Fi» (or cable), model **MeshPad**, time limit 120 s, then
-   «Avvia server» (or «Sessione di misura» to record everything). From a terminal:
+1. **Server**: EdgeControl, Sessione page, «Server Edge», «Wi-Fi» (or «Cavo USB»), model **MeshPad**, limit 120 s,
+   then «Avvia solo il server» (or «Avvia sessione» to record everything). From a terminal:
    `python tools\quest\quest.py wifi --serve --server-args "--backend model --model meshpad --time-budget-s 120"`.
    The server starts in about 16 s.
 2. **App**: it must be rebuilt once (new scene and new code): in Unity **Tools → Quest → Prepare and build APK**,
@@ -643,11 +665,12 @@ the same tokens as the original MeshPad (`export_ondevice.py --check`), and the 
 reference, both deterministically and when sampling with the same seed (self-test, below). It was **then measured on
 the Quest 2**: the sessions are in `benchmarks/results/quest/*_device`, each with its `summary.md`.
 
-**From EdgeControl**, page **Sul visore**: choose how to run it, then «Sessione sul visore» (it copies what is missing,
+**From EdgeControl**, page **Sessione**, «Visore da solo»: choose how to run it, then «Avvia sessione» (it copies what is missing,
 the first time a couple of minutes for 1.9 GB over the cable, and writes the page's settings), look at the objects,
 «Termina e salva». (`quest.py ondevice push` copies in advance and makes the app generate by itself without a session.) To
-go back to the Edge nothing is needed: the «Sessione di misura» or the server started for the Quest (Server page) bring
-the app back to the server by themselves (the files stay on the headset); «Togli dal visore» deletes them. The new APK
+go back to the Edge nothing is needed: a session or the server started for the Quest with «Server Edge» bring the app
+back to the server by themselves (the files stay on the headset); «Togli i modelli dal visore» (Visore page) deletes
+them. The new APK
 is required (section 9.1, point 2).
 
 | Option | Choices | What changes |
@@ -708,9 +731,9 @@ way (the bookcase at token 11): from there on it is another sample of the same m
   104.7 s one at a time, 66.4 s with `--batch 3`, 59.6 s with `--batch 6`, with the same meshes. The encoder on the CPU
   (2.2 s per sketch) lets the objects enter the group one at a time.
 
-To try it on the headset: Visore, «Installa e avvia» (new APK); Server, MeshPad with «insieme, fino a 3 oggetti»,
-«Tutti» (all), then «Sessione di misura» (if the headset was generating by itself, the session brings it back to the
-server). For the comparison, run the same session with the box **ticked and the number set to 1** (`--batch 1`), taking
+To try it on the headset: Visore, «Installa e avvia» (new APK); Sessione, «Server Edge», MeshPad with «insieme fino a
+3 oggetti», «tutti» in the room, then «Avvia sessione» (if the headset was generating by itself, the session brings it
+back to the server). For the comparison, run the same session with the box **ticked and the number set to 1** (`--batch 1`), taking
 the same tour of the room. With the box unticked the server uses MeshPad's original generation, which samples
 differently: the meshes have a different number of tokens and the times per object cannot be compared.
 
@@ -731,7 +754,7 @@ session): median about 60 s instead of 28.5 s, last mesh about 113 s instead of 
 
 ### 9.4 MeshAnything V2 running *on* the headset
 
-Since 29 November the app can also run **MeshAnything V2** by itself on the Quest (EdgeControl, page **Sul visore**,
+Since 29 November the app can also run **MeshAnything V2** by itself on the Quest (EdgeControl, page **Sessione**, «Visore da solo»,
 «Modello» MeshAnything V2). It reuses MeshPad's machinery (section 9.2): MeshPad's decoder *is* MeshAnything V2's
 OPT-350M, so decoder, key/value cache and token decoding are the same C# code. What changes:
 
@@ -794,7 +817,7 @@ the headset. MeshAnything V2 was trained with true normals.
 
 ### 9.5 FastMesh running *on* the headset
 
-Since 30 November the app can also run **FastMesh** (V1K) by itself on the Quest (EdgeControl, page **Sul visore**,
+Since 30 November the app can also run **FastMesh** (V1K) by itself on the Quest (EdgeControl, page **Sessione**, «Visore da solo»,
 «Modello» FastMesh). The input is MeshAnything V2's (section 9.4): the object's point cloud, prepared on the headset as
 the server prepares it (normals, the server's 8192 rows), with FastMesh's normalisation (longest side 1.9). FastMesh
 builds a mesh in three steps, all of them on the headset:
@@ -894,8 +917,8 @@ python -m edge.server --backend model --model meshinpainting --time-budget-s 240
   loading 11-24 s; 56-59 ms per decoder step, one token per step (about 17 tokens/s; MeshPad makes 36-38 with its
   speculator).
 - **On the headset with the server**: the app needs no change (it sends sketches whenever `/health` says the server
-  takes them). EdgeControl, Server page, model **MeshInPainting**, then «Avvia server» or «Sessione di misura», as for
-  MeshPad in section 9.1. `--batch` is MeshPad's only.
+  takes them). EdgeControl, Sessione page, «Server Edge», model **MeshInPainting**, then «Avvia solo il server» or
+  «Avvia sessione», as for MeshPad in section 9.1. `--batch` is MeshPad's only.
 
 The six objects of `demo_room` on the GT 1030 (`benchmarks/results/meshinpainting_20261202_110531/`, with
 `confronto.png`), next to MeshPad's results on the same objects (section 9.1, sampled, several seeds):
@@ -942,7 +965,7 @@ itself were already flat.
 ### 9.7 MeshInPainting running *on* the headset
 
 Since 3 December the app can also run **MeshInPainting** with the `spec_long` weights (section 9.6) by itself on the
-Quest (EdgeControl, page **Sul visore**, «Modello» MeshInPainting). It reuses MeshPad's machinery (section 9.2): the
+Quest (EdgeControl, page **Sessione**, «Visore da solo», «Modello» MeshInPainting). It reuses MeshPad's machinery (section 9.2): the
 same RADIO encoder (MeshInPainting's is identical, plus her `vision_norm`), the same sketches, the same cache and
 runtime. What is new is the decoder, written for Sentis in `Assets/Scripts/OnDevice/LlamaNetworks.cs`: Llama layers
 (RMSNorm, rotary positions, 12 query heads sharing 3 key/value heads, SwiGLU MLP, biases), so the cache keeps only the 3

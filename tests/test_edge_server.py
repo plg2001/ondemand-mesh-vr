@@ -299,3 +299,25 @@ def test_requests_and_saved_meshes_can_be_fetched_from_another_pc(tmp_path):
     nothing_saved = create_app(MockBackend(), inputs_dir=tmp_path, log_csv=None, verbose=False)
     with TestClient(nothing_saved) as c:
         assert c.get("/meshes/a.glb").status_code == 404
+
+
+def test_health_tells_the_object_being_reconstructed(tmp_path):
+    pytest.importorskip("httpx")
+    import threading
+    import time as _time
+
+    from fastapi.testclient import TestClient
+
+    from edge.server import create_app
+
+    app = create_app(MockBackend(1.0), inputs_dir=tmp_path, log_csv=None, verbose=False)
+    with TestClient(app) as c:
+        assert c.get("/health").json()["current"] is None
+        xyz, _ = sample_box(256)
+        worker = threading.Thread(target=lambda: c.post("/reconstruct?object_id=box_01", content=encode_points(xyz)))
+        worker.start()
+        _time.sleep(0.4)
+        current = c.get("/health").json()["current"]
+        worker.join()
+        assert current["object"] == "box_01" and current["elapsed_s"] > 0 and "steps" in current
+        assert c.get("/health").json()["current"] is None

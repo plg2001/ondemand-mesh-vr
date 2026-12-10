@@ -1,9 +1,11 @@
-// The headset page: is the Quest connected (and how charged, which app version, which server it uses), install
-// the app, start / restart / close it, point it at a server, live logs, copy its CSVs.
-// It replaces tools\quest\check_headset.bat, install_app.bat, show_logs.bat and pull_results.bat.
+// The headset page: the Quest read at a glance (battery, temperature, free memory and space, the frame rate while a
+// session runs), how it is connected, which app version and which server it uses, the models copied to it; on the right
+// what can be done with it: install, start, restart, close the app, point it at a server, live logs, copy its CSVs,
+// remove the models. It replaced tools\quest\check_headset.bat, install_app.bat, show_logs.bat and pull_results.bat.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -16,11 +18,15 @@ sealed class HeadsetPage : Page
 {
     public override string NavText => "Visore";
 
+    static readonly CultureInfo It = CultureInfo.GetCultureInfo("it-IT");
+
     readonly Dictionary<string, Label> values = new Dictionary<string, Label>();
     readonly ToolTip tips = new ToolTip { AutoPopDelay = 15000, InitialDelay = 400 };
-    Label lblApk, lblApkHint;
+    Label lblName, lblState, lblDetail, lblApk, lblApkHint;
+    Readout rBattery, rTemp, rMemory, rStorage, rFps;
+    PackageList packages;
     FlatButton btnInstall, btnPickApk, btnStartApp, btnRestartApp, btnStopApp, btnRefresh, btnCheck, btnLinkWifi,
-               btnLinkUsb, btnLinkOther, btnLogs, btnStopLogs, btnPull;
+               btnLinkUsb, btnLinkOther, btnLogs, btnStopLogs, btnPull, btnClear;
     TextBox tbOther;
     string apk;
 
@@ -33,44 +39,43 @@ sealed class HeadsetPage : Page
 
     void Build()
     {
-        // state and diagnostics
+        // the headset at a glance
+        lblName = Make.Label("Quest", Theme.Display, Theme.Ink);
+        lblName.Margin = new Padding(0, 0, Theme.S(16), 0);
+        lblState = Make.Label("", Theme.Strong, Theme.Muted);
+        lblState.Margin = new Padding(0, Theme.S(13), 0, 0);
+        lblDetail = Make.Label("", Theme.Small, Theme.Muted);
+        lblDetail.Margin = new Padding(0, 0, 0, Theme.S(14));
+        rBattery = new Readout("batteria");
+        rTemp = new Readout("temperatura");
+        rMemory = new Readout("memoria libera");
+        rStorage = new Readout("spazio libero");
+        rFps = new Readout("fps dell'app");
+        tips.SetToolTip(rTemp, "La temperatura della batteria (dumpsys battery).");
+        tips.SetToolTip(rFps, "Durante una sessione: gli fps dell'app (VrApi), contro i 72 che il visore deve tenere.");
+        var readouts = Make.Row(rBattery, rTemp, rMemory, rStorage, rFps);
+        readouts.Margin = new Padding(0, 0, 0, Theme.S(16));
+
         var grid = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = Color.Transparent, Margin = Padding.Empty };
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        foreach (var key in new[] { "Collegamento", "Visore", "Batteria", "App", "Server dell'app", "Tunnel USB", "Wi-Fi del visore" })
+        foreach (var key in new[] { "Collegamento", "App", "Server dell'app", "Tunnel USB" })
         {
             var name = Make.Label(key, Theme.Ui, Theme.Muted);
             name.Margin = new Padding(0, Theme.S(3), Theme.S(18), Theme.S(3));
-            var value = Make.Label("–", key == "Collegamento" ? Theme.Strong : Theme.Ui, Theme.Ink, 420);
+            var value = Make.Label("–", Theme.Ui, Theme.Ink, 420);
             value.Margin = new Padding(0, Theme.S(3), 0, Theme.S(3));
             values[key] = value;
             grid.Controls.Add(name);
             grid.Controls.Add(value);
         }
-        btnRefresh = new FlatButton("Aggiorna");
-        btnCheck = new FlatButton("Controllo completo");
-        btnRefresh.Click += (s, e) => App.Monitors.KickHeadset();
-        btnCheck.Click += (s, e) => Quest("Controllo del visore", "check");
-        tips.SetToolTip(btnCheck, "quest.py check (era check_headset.bat): autorizzazione, versione di Android, app, indirizzo, tunnel, server.");
-        btnLogs = new FlatButton("Log Unity dal vivo");
-        btnStopLogs = new FlatButton("Ferma il log");
-        btnPull = new FlatButton("Copia i CSV");
-        btnLogs.Click += (s, e) =>
-        {
-            App.ConsoleOf(ConsoleKind.Logs).Clear();
-            App.RunPython(ConsoleKind.Logs, "Log Unity del visore", new[] { @"tools\quest\quest.py", "logs" });
-        };
-        btnStopLogs.Click += (s, e) => App.Stop(ConsoleKind.Logs);
-        btnPull.Click += (s, e) => Pull(App);
-        tips.SetToolTip(btnLogs, "quest.py logs: la Console di Unity dell'app sul visore, dal vivo, nella scheda «Log visore».");
-        tips.SetToolTip(btnPull, @"quest.py pull: edge_timings.csv e ondemand_events.csv dal visore a benchmarks\results\quest\<data_ora>\.");
-        var buttons = Make.Row(btnRefresh, btnCheck, btnLogs, btnStopLogs, btnPull);
-        buttons.WrapContents = true;
-        buttons.MaximumSize = new Size(Theme.S(520), 0);
-        buttons.Margin = new Padding(0, Theme.S(10), 0, 0);
-        var state = Make.Section("Stato", grid, buttons);
+        var modelsTitle = Make.Label("Modelli sul visore", Theme.Name, Theme.Ink);
+        modelsTitle.Margin = new Padding(0, Theme.S(18), 0, Theme.S(6));
+        packages = new PackageList { Width = Theme.S(440) };
+        var state = Make.Stack(Make.Row(lblName, lblState), lblDetail, readouts, grid, modelsTitle, packages);
+        state.Margin = new Padding(0, 0, Theme.S(36), 0);
 
-        // app
+        // what can be done with it
         lblApk = Make.Label("", Theme.Ui, Theme.Ink, 420);
         lblApkHint = Make.Label("", Theme.Ui, Theme.AmberInk, 420);
         btnInstall = new FlatButton("Installa e avvia", Look.Start);
@@ -83,11 +88,10 @@ sealed class HeadsetPage : Page
         btnStartApp.Click += (s, e) => AppAction("Avvio dell'app", StartCommand());
         btnRestartApp.Click += (s, e) => AppAction("Riavvio dell'app", $"am force-stop {App.Monitors.Package}", StartCommand());
         btnStopApp.Click += (s, e) => AppAction("Chiusura dell'app", $"am force-stop {App.Monitors.Package}");
-        tips.SetToolTip(btnInstall, "quest.py install --run (era install_app.bat): installa l'APK (circa un minuto) e avvia l'app.");
-        var appCard = Make.Section("App sul visore", lblApk, lblApkHint, Make.Row(btnInstall, btnPickApk),
-            Make.Row(btnStartApp, btnRestartApp, btnStopApp));
+        tips.SetToolTip(btnInstall, "quest.py install --run: installa l'APK (circa un minuto) e avvia l'app.");
+        var appSection = Make.Section("App sul visore", lblApk, lblApkHint, Make.Row(btnInstall, btnPickApk),
+                                      Make.Row(btnStartApp, btnRestartApp, btnStopApp));
 
-        // link
         btnLinkWifi = new FlatButton("Wi-Fi di questo PC");
         btnLinkUsb = new FlatButton("Cavo USB");
         btnLinkOther = new FlatButton("Imposta");
@@ -101,24 +105,43 @@ sealed class HeadsetPage : Page
                                     "Se generava le mesh da sola, torna al server.");
         tips.SetToolTip(btnLinkOther, "Scrive sul visore l'indirizzo di un server su un altro PC (per esempio quello del laboratorio). " +
                                       "Se l'app generava le mesh da sola, torna al server.");
-        var linkCard = Make.Section("Dove l'app cerca il server",
+        var linkSection = Make.Section("Dove l'app cerca il server",
             Make.Row(btnLinkWifi, btnLinkUsb), Make.Row(Make.Inline("Altro PC"), tbOther, btnLinkOther));
-        linkCard.Margin = new Padding(0, Theme.S(8), Theme.S(28), Theme.S(12));
 
-        var right = Make.Column((appCard, 0), (linkCard, 0));
-        right.AutoSize = true;
-        var root = Make.Column(
-            (Make.Columns((state, 50), (right, 50)), 0),
-            (new Panel { BackColor = Color.Transparent }, 100));
-        Install(root, 940, 380);
+        btnRefresh = new FlatButton("Aggiorna");
+        btnCheck = new FlatButton("Controllo completo");
+        btnLogs = new FlatButton("Log Unity dal vivo");
+        btnStopLogs = new FlatButton("Ferma il log");
+        btnPull = new FlatButton("Copia i CSV");
+        btnClear = new FlatButton("Togli i modelli dal visore");
+        btnRefresh.Click += (s, e) => App.Monitors.KickHeadset();
+        btnCheck.Click += (s, e) => Quest("Controllo del visore", "check");
+        btnLogs.Click += (s, e) =>
+        {
+            App.ConsoleOf(ConsoleKind.Logs).Clear();
+            App.RunPython(ConsoleKind.Logs, "Log Unity del visore", new[] { @"tools\quest\quest.py", "logs" });
+        };
+        btnStopLogs.Click += (s, e) => App.Stop(ConsoleKind.Logs);
+        btnPull.Click += (s, e) => Pull(App);
+        btnClear.Click += (s, e) => Clear();
+        tips.SetToolTip(btnCheck, "quest.py check: autorizzazione, versione di Android, app, indirizzo, tunnel, server.");
+        tips.SetToolTip(btnLogs, "quest.py logs: la Console di Unity dell'app sul visore, dal vivo, nella scheda «Log visore».");
+        tips.SetToolTip(btnPull, @"quest.py pull: edge_timings.csv e ondemand_events.csv dal visore a benchmarks\results\quest\<data_ora>\.");
+        tips.SetToolTip(btnClear, "quest.py ondevice clear: cancella dal visore i file di tutti i modelli copiati " +
+                                  "(MeshPad 1,9 GB, MeshInPainting 1,5 GB, MeshAnything V2 1 GB, FastMesh 1,7 GB).");
+        var tools = Make.Section("Altro", Make.Row(btnRefresh, btnCheck), Make.Row(btnLogs, btnStopLogs), Make.Row(btnPull, btnClear));
+
+        var right = Make.Stack(appSection, linkSection, tools);
+        var root = Make.Column((Make.Columns((state, 56), (right, 44)), 0), (new Panel { BackColor = Color.Transparent }, 100));
+        Install(root, 940, 420);
     }
 
     string StartCommand() => $"monkey -p {App.Monitors.Package} -c android.intent.category.LAUNCHER 1";
 
-    /// <summary>A quest.py command in the Commands console (the port and IP chosen on the Server page).</summary>
+    /// <summary>A quest.py command in the Commands console (with the port of the session page).</summary>
     void Quest(string title, string command, params string[] extra)
     {
-        var args = new List<string> { @"tools\quest\quest.py", "--port", App.ServerPage.ChosenPort.ToString(), command };
+        var args = new List<string> { @"tools\quest\quest.py", "--port", App.Runner.Port.ToString(CultureInfo.InvariantCulture), command };
         args.AddRange(extra);
         App.RunPython(ConsoleKind.Commands, title, args, done => App.Monitors.KickHeadset());
     }
@@ -163,6 +186,16 @@ sealed class HeadsetPage : Page
         App.RunPython(ConsoleKind.Commands, "Server su un altro PC", args, done => App.Monitors.KickHeadset());
     }
 
+    void Clear()
+    {
+        if (MessageBox.Show(App, "Cancellare dal visore i file dei modelli copiati (MeshPad 1,9 GB, MeshInPainting 1,5 GB, MeshAnything V2 1 GB, FastMesh 1,7 GB)?\n\nL'app torna " +
+                                 "al server Edge; per usare di nuovo un modello sul visore vanno ricopiati.", "EdgeControl", MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Question) != DialogResult.Yes)
+            return;
+        App.RunPython(ConsoleKind.Commands, "Modelli tolti dal visore", new[] { @"tools\quest\quest.py", "ondevice", "clear" },
+                      done => App.Monitors.KickHeadset());
+    }
+
     /// <summary>quest.py pull: the app's CSVs to benchmarks\results\quest\&lt;timestamp&gt;\ (also from the Results page).</summary>
     public static void Pull(MainForm app)
     {
@@ -203,7 +236,7 @@ sealed class HeadsetPage : Page
         string connection;
         switch (h.State)
         {
-            case "device": connection = "via cavo USB"; break;
+            case "device": connection = "col cavo USB"; break;
             case "unauthorized": connection = "da autorizzare: nel visore accetta «Consenti debug USB»"; break;
             case "offline": connection = "offline: scollega e ricollega il cavo"; break;
             case "noadb": connection = "adb non trovato: in Unity Hub aggiungi il modulo Android Build Support"; break;
@@ -211,18 +244,45 @@ sealed class HeadsetPage : Page
             case "starting": connection = "controllo…"; break;
             default: connection = "adb non risponde"; break;
         }
-        Set("Collegamento", connection, device ? Theme.Go : h.State == "none" || h.State == "starting" ? Theme.Muted : Theme.AmberInk);
-        Set("Visore", device ? $"{h.Model}, Android {h.Android} (API {h.Api})" : "–");
-        Set("Batteria", device && h.BatteryLevel.HasValue ? $"{h.BatteryLevel}%" + (h.Charging ? ", in carica" : "") : "–",
-            device && h.BatteryLevel < 20 ? Theme.Stop : Theme.Ink);
+        var color = device ? Theme.Go : h.State == "none" || h.State == "starting" ? Theme.Muted : Theme.AmberInk;
+        SetLabel(lblName, device && !string.IsNullOrEmpty(h.Model) ? h.Model : "Quest", device ? Theme.Ink : Theme.Faint);
+        SetLabel(lblState, connection, color);
+        SetLabel(lblDetail, device ? string.Join(", ", new[] { $"Android {h.Android} (API {h.Api})", h.WifiIp != null ? $"Wi-Fi {h.WifiIp}" : "Wi-Fi spento" })
+                                   : "", Theme.Muted);
+        rBattery.Set(device && h.BatteryLevel.HasValue ? h.BatteryLevel.Value.ToString(It) : null, h.Charging ? "% in carica" : "%");
+        rTemp.Set(device && h.TempC.HasValue ? h.TempC.Value.ToString("0.0", It) : null, "°C");
+        rMemory.Set(device && h.MemFreeMb.HasValue ? (h.MemFreeMb.Value / 1024.0).ToString("0.0", It) : null, "GB");
+        rStorage.Set(device && h.StorageFreeGb.HasValue ? h.StorageFreeGb.Value.ToString(h.StorageFreeGb < 10 ? "0.0" : "0", It) : null, "GB");
+        var fps = App.SessionPage.LiveFps;
+        rFps.Set(fps.HasValue ? fps.Value.ToString(It) : null, "fps");
+        rFps.Visible = fps.HasValue;
+
+        Set("Collegamento", device ? (string.IsNullOrEmpty(h.Reverse) ? "cavo USB" : "cavo USB, tunnel acceso") : connection,
+            device ? Theme.Go : color);
         string appText = "–";
         if (device && h.Installed.HasValue)
             appText = h.Installed == false ? "non installata"
-                : (h.Running == true ? "aperta" : "chiusa") + (h.Updated.HasValue ? $", installata il {h.Updated:dd/MM HH:mm}" : "");
+                : (h.Running == true ? "aperta" : "chiusa") + (h.Updated.HasValue ? $", installata il {h.Updated:dd/MM HH:mm}" : "") +
+                  (h.Running == true && h.AppRssMb.HasValue ? $", {(h.AppRssMb.Value / 1024.0).ToString("0.0", It)} GB in memoria" : "");
         Set("App", appText);
-        Set("Server dell'app", !device || h.Override == null ? "–" : h.Override.Length > 0 ? h.Override : "http://127.0.0.1:8000");
+        Set("Server dell'app", !device || h.Override == null ? "–" : string.IsNullOrEmpty(h.OnDevice)
+            ? (h.Override.Length > 0 ? h.Override : "http://127.0.0.1:8000") : "nessuno: genera da sola");
         Set("Tunnel USB", !device ? "–" : string.IsNullOrEmpty(h.Reverse) ? "spento" : "acceso");
-        Set("Wi-Fi del visore", device ? h.WifiIp ?? "non collegato" : "–");
+
+        // the models copied to the headset, the one the app runs lit
+        var active = Json.Parse(h.OnDevice ?? "");
+        var rows = new List<(string Name, string Size, string Note, bool Active)>();
+        if (device)
+            foreach (var model in h.OnDevicePackages.Keys.Union(h.OnDeviceSizesMb.Keys).OrderBy(m => m))
+            {
+                bool on = active != null && Json.Str(active, "model") == model;
+                var size = h.OnDeviceSizesMb.TryGetValue(model, out var mb) ? (mb / 1024.0).ToString("0.0", It) + " GB" : "";
+                var note = on ? $"attivo, {Json.Str(active, "backend")?.ToUpperInvariant()} {Json.Str(active, "precision")}" : "";
+                rows.Add((SessionPage.ModelName(model), size, note, on));
+            }
+        packages.Rows = rows;
+        packages.Empty = device ? "nessun modello copiato" : "–";
+        packages.Invalidate();
 
         bool apkExists = File.Exists(apk);
         var apkName = apk.Equals(App.Repo.DefaultApk, StringComparison.OrdinalIgnoreCase) ? "APK" : Path.GetFileName(apk);
@@ -235,23 +295,63 @@ sealed class HeadsetPage : Page
         lblApkHint.Text = hint;
         lblApkHint.Visible = hint.Length > 0;
 
-        bool commandsFree = !App.IsRunning(ConsoleKind.Commands);
-        btnInstall.Enabled = device && apkExists && commandsFree;
+        bool commandsFree = !App.IsRunning(ConsoleKind.Commands), session = App.IsRunning(ConsoleKind.Session);
+        btnInstall.Enabled = device && apkExists && commandsFree && !session;
         bool canDrive = device && h.Installed == true && App.Monitors.Package != null;
         btnStartApp.Enabled = canDrive && h.Running != true;
         btnRestartApp.Enabled = canDrive;
         btnStopApp.Enabled = canDrive && h.Running == true;
         btnCheck.Enabled = commandsFree && h.State != "noadb";
-        btnLinkWifi.Enabled = btnLinkUsb.Enabled = btnLinkOther.Enabled = device && commandsFree;
+        btnLinkWifi.Enabled = btnLinkUsb.Enabled = btnLinkOther.Enabled = device && commandsFree && !session;
         btnLogs.Enabled = device && !App.IsRunning(ConsoleKind.Logs);
         btnStopLogs.Enabled = App.IsRunning(ConsoleKind.Logs);
         btnPull.Enabled = device && commandsFree;
+        btnClear.Enabled = device && commandsFree && !session && h.OnDevicePackages.Count > 0;
     }
 
-    void Set(string key, string text, Color? color = null)
+    static void SetLabel(Label label, string text, Color color)
     {
-        var label = values[key];
         if (label.Text != text) label.Text = text;
-        label.ForeColor = color ?? Theme.Ink;
+        label.ForeColor = color;
+    }
+
+    void Set(string key, string text, Color? color = null) => SetLabel(values[key], text, color ?? Theme.Ink);
+
+    /// <summary>The models copied to the headset: a lamp (green = the one the app runs), the name, the size.</summary>
+    sealed class PackageList : Control
+    {
+        public List<(string Name, string Size, string Note, bool Active)> Rows = new List<(string, string, string, bool)>();
+        public string Empty = "–";
+
+        public PackageList()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint |
+                     ControlStyles.ResizeRedraw, true);
+            Height = Theme.S(26) * 4;
+            Margin = Padding.Empty;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            var back = Theme.BackOf(this);
+            g.Clear(back);
+            var flags = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter;
+            int row = Theme.S(26);
+            if (Rows.Count == 0)
+            {
+                TextRenderer.DrawText(g, Empty, Theme.Ui, new Rectangle(0, 0, Width, row), Theme.Muted, back, flags);
+                return;
+            }
+            int y = 0, lamp = Theme.S(10), nameX = Theme.S(20), sizeX = Theme.S(190), noteX = Theme.S(260);
+            foreach (var (name, size, note, active) in Rows)
+            {
+                Lamp.Draw(g, new Rectangle(0, y + (row - lamp) / 2, lamp, lamp), active ? Theme.LampGo : Color.Empty);
+                TextRenderer.DrawText(g, name, Theme.Heading, new Rectangle(nameX, y, sizeX - nameX, row), Theme.Ink, back, flags);
+                TextRenderer.DrawText(g, size, Theme.Ui, new Rectangle(sizeX, y, noteX - sizeX, row), Theme.Muted, back, flags);
+                TextRenderer.DrawText(g, note, Theme.Ui, new Rectangle(noteX, y, Width - noteX, row), Theme.Go, back, flags);
+                y += row;
+            }
+        }
     }
 }
