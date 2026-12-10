@@ -283,36 +283,43 @@ static class SelfTest
         });
         Add("setup_steps_parse", _ =>
         {
-            // the lines of a real «tools\setup_pc.py --dry-run» (8 December), then the cases that go wrong
+            // the lines of a real «tools\setup_pc.py --dry-run» (10 December, seven steps), then the cases that go wrong
             var dry = new[]
             {
                 @"[setup] ondemand-mesh-vr in C:\Users\Pierluca\Desktop\ondemand-mesh-vr (win32)  -- DRY RUN", "",
-                "[1/6] Python 3.11 environment (.venv)", @"  already there: C:\x\.venv\Scripts\python.exe", "",
-                "[2/6] PyTorch and the other packages",
+                "[1/7] Python 3.11 environment (.venv)", @"  already there: C:\x\.venv\Scripts\python.exe", "",
+                "[2/7] PyTorch and the other packages",
                 "  GPU: NVIDIA GeForce GT 1030 (compute capability 6.1, driver 582.66) -> PyTorch build: cu118",
                 "  torch 2.7.1+cu118 already installed", @"  $ C:\x\.venv\Scripts\python.exe -m pip install -r C:\x\requirements.txt", "",
-                "[3/6] Models: code at the pinned commits and weights", @"  $ C:\x\.venv\Scripts\python.exe C:\x\models\setup_models.py", "",
-                "[4/6] adb (to install the app on the headset and talk to it)", @"  already there: C:\x\adb.exe", "",
-                "[5/6] Test point clouds and demo scene", "  point clouds already there (data/inputs)",
-                "  demo scene already there (data/scenes/demo_room)", "",
-                "[6/6] Tests", @"  $ C:\x\.venv\Scripts\python.exe -m pytest -q C:\x\tests",
+                "[3/7] Models: code at the pinned commits and weights", @"  $ C:\x\.venv\Scripts\python.exe C:\x\models\setup_models.py", "",
+                "[4/7] adb (to install the app on the headset and talk to it)", @"  already there: C:\x\adb.exe", "",
+                "[5/7] Network and firewall (the headset reaching the Edge server over Wi-Fi)", "  addresses on the network: 192.168.1.16",
+                "  network TIM-35569263 2: Private", "",
+                "[6/7] Test point clouds and demo scene", "  point clouds already there (data/inputs)",
+                "  demo scene already there (data/scenes/demo_room, every object with its reference)", "",
+                "[7/7] Tests", @"  $ C:\x\.venv\Scripts\python.exe -m pytest -q C:\x\tests",
             };
             string States(IEnumerable<string> lines, bool? exitedOk = null) =>
                 string.Join(",", SetupSteps.Parse(lines, exitedOk).Select(s => s.State));
             var steps = SetupSteps.Parse(dry);
-            Expect(steps.Count == 6 && steps[0].Step == "Ambiente Python" && steps[5].Step == "Test", string.Join("|", steps.Select(s => s.Step)));
-            Expect(States(dry) == "ok,ok,ok,ok,ok,running", States(dry));
-            Expect(States(dry, true) == "ok,ok,ok,ok,ok,ok", States(dry, true));
-            var pip = dry.Take(7).Concat(new[] { @"[setup] failed (exit 1): C:\x\python.exe -m pip install torch==2.7.1" });
-            Expect(States(pip) == "ok,failed,todo,todo,todo,todo", States(pip));
+            Expect(steps.Count == 7 && steps[0].Step == "Ambiente Python" && steps[4].Step == "Rete e firewall" && steps[6].Step == "Test",
+                   string.Join("|", steps.Select(s => s.Step)));
+            Expect(States(dry) == "ok,ok,ok,ok,ok,ok,running", States(dry));
+            Expect(States(dry, true) == "ok,ok,ok,ok,ok,ok,ok", States(dry, true));
+            // a step that fails no longer stops the setup: its lamp red, the next ones go on
+            var pip = dry.Take(7).Concat(new[] { "  [warning] packages not installed: open3d==0.18.0", "            -> look at pip's message above",
+                                                 "", "[3/7] Models: code at the pinned commits and weights" });
+            Expect(States(pip) == "ok,failed,running,todo,todo,todo,todo", States(pip));
+            var venv = dry.Take(3).Concat(new[] { "[setup] failed: Python 3.11 not found." });
+            Expect(States(venv) == "failed,todo,todo,todo,todo,todo,todo", States(venv));
             var tests = dry.Concat(new[] { "..F.....", "1 failed, 209 passed in 61.20s", "", "[setup] done. This PC:" });
-            Expect(States(tests) == "ok,ok,ok,ok,ok,failed", States(tests));
-            var adb = dry.Take(14).Concat(new[] { "[4/6] adb (to install the app on the headset and talk to it)",
-                                                  "  [warning] adb not downloaded (no network)", "", "[5/6] Test point clouds and demo scene" });
-            Expect(States(adb) == "ok,ok,ok,failed,running,todo", States(adb));
-            var skipped = dry.Take(dry.Length - 1).Concat(new[] { "  skipped", "", "[setup] done. This PC:" });
-            Expect(States(skipped) == "ok,ok,ok,ok,ok,todo", States(skipped));
-            Expect(States(new string[0]) == "todo,todo,todo,todo,todo,todo", States(new string[0]));
+            Expect(States(tests) == "ok,ok,ok,ok,ok,ok,failed", States(tests));
+            var firewall = dry.Take(17).Concat(new[] { "  [warning] firewall rule not added (it needs an administrator)", "",
+                                                       "[6/7] Test point clouds and demo scene" });
+            Expect(States(firewall) == "ok,ok,ok,ok,failed,running,todo", States(firewall));
+            var skipped = dry.Take(dry.Length - 1).Concat(new[] { "  skipped", "", "[setup] done with 1 problem(s) (the rest is ready):" });
+            Expect(States(skipped) == "ok,ok,ok,ok,ok,ok,todo", States(skipped));
+            Expect(States(new string[0]) == "todo,todo,todo,todo,todo,todo,todo", States(new string[0]));
         });
         Add("forecast_meshinpainting_cpu", repo =>
         {

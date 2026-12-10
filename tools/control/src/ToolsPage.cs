@@ -53,6 +53,11 @@ sealed class ToolsPage : Page
     {
         var saved = App.Settings.Get("setup_states", "").Split(',');
         var when = App.Settings.Get("setup_when", "");
+        if (saved.Length != SetupSteps.Names.Length)  // saved when the setup had other steps (six until 10 Dec)
+        {
+            saved = new string[0];
+            when = "";
+        }
         steps.Show(SetupSteps.Names.Select((n, i) => (n, i < saved.Length && saved[i].Length > 0 ? saved[i] : "todo")).ToList());
         lblLast.Text = when.Length > 0 && DateTime.TryParseExact(when, "yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var t)
             ? $"ultimo controllo {t:dd/MM HH:mm}" : "mai eseguito da qui";
@@ -291,7 +296,7 @@ sealed class StepList : Control
 /// failures marks the tests failed, "skipped" leaves a step not done, "[setup] done" (or a clean exit) closes the last.</summary>
 static class SetupSteps
 {
-    public static readonly string[] Names = { "Ambiente Python", "PyTorch e pacchetti", "Modelli e pesi", "adb", "Nuvole e scena", "Test" };
+    public static readonly string[] Names = { "Ambiente Python", "PyTorch e pacchetti", "Modelli e pesi", "adb", "Rete e firewall", "Nuvole e scena", "Test" };
 
     /// <summary>Each step with its state: todo | running | ok | failed. exitedOk: how the script ended, null while it runs.</summary>
     public static List<(string Step, string State)> Parse(IEnumerable<string> lines, bool? exitedOk = null)

@@ -109,3 +109,70 @@ def test_unpack_platform_tools_replaces_the_folder(tmp_path):
     with pytest.raises(ValueError):
         setup_pc.unpack_platform_tools(broken, dest)
     assert (dest / exe).exists()  # a bad package leaves the working adb alone
+
+
+# ----------------------------------------------------------------------------- fallbacks (10 Dec: a PC that is not ready)
+class FakeRunner:
+    """Records the commands; the ones whose text contains a word of `fail` exit 1."""
+
+    def __init__(self, fail=()):
+        self.dry_run, self.fail, self.calls = False, fail, []
+
+    def run(self, cmd, check=True, retries=0, **kw):
+        line = " ".join(str(c) for c in cmd)
+        self.calls.append(line)
+        rc = 1 if any(word in line for word in self.fail) else 0
+        if rc and check:
+            raise setup_pc.StepFailed(line)
+        return rc
+
+
+def test_requirement_lines_keep_the_index_options(tmp_path):
+    req = tmp_path / "requirements.txt"
+    req.write_text("# a comment\n--extra-index-url https://x/cu118\n\ntorch==2.7.1   # core\nfastapi==0.162.0\n")
+    assert setup_pc.requirement_lines(req) == (["--extra-index-url", "https://x/cu118"], ["torch==2.7.1", "fastapi==0.162.0"])
+
+
+def test_a_package_that_fails_does_not_leave_out_the_others(monkeypatch):
+    monkeypatch.setattr(setup_pc, "PROBLEMS", [])
+    monkeypatch.setattr(setup_pc, "output", lambda cmd: "2.7.1+cu118" if "torch" in " ".join(map(str, cmd)) else "")
+    r = FakeRunner(fail=("-r ", "open3d"))
+    setup_pc.step_packages(r, Path("python"), "cu118")
+    one_by_one = [c for c in r.calls if "fastapi==" in c]
+    assert one_by_one, "the packages were not tried one at a time"
+    assert len(setup_pc.PROBLEMS) == 1 and "open3d" in setup_pc.PROBLEMS[0][0]
+
+
+def test_models_failing_is_a_warning_not_the_end(monkeypatch):
+    monkeypatch.setattr(setup_pc, "PROBLEMS", [])
+    setup_pc.step_models(FakeRunner(fail=("setup_models",)), Path("python"), None, False)
+    assert len(setup_pc.PROBLEMS) == 1 and "models" in setup_pc.PROBLEMS[0][0]
+
+
+def test_the_scene_is_built_again_when_an_object_has_no_reference(tmp_path, monkeypatch):
+    monkeypatch.setattr(setup_pc, "PROBLEMS", [])
+    monkeypatch.setattr(setup_pc, "ROOT", tmp_path)
+    (tmp_path / "data" / "inputs" / "box").mkdir(parents=True)
+    (tmp_path / "data" / "inputs" / "box" / "box.xyz").write_text("0 0 0\n")
+    scene = tmp_path / "data" / "scenes" / "demo_room"
+    scene.mkdir(parents=True)
+    (scene / "box_01_ref.npy").write_bytes(b"")
+    monkeypatch.setattr(setup_pc, "scene_ids", lambda: ["box_01", "laptop_01"])
+    r = FakeRunner()
+    setup_pc.step_data(r, Path("python"), False)
+    assert any("build_scene.py" in c for c in r.calls)
+    r = FakeRunner()
+    (scene / "laptop_01_ref.npy").write_bytes(b"")
+    setup_pc.step_data(r, Path("python"), False)
+    assert not r.calls
+
+
+def test_runner_tries_again_and_then_reports(monkeypatch):
+    codes = iter([1, 0])
+    monkeypatch.setattr(setup_pc.subprocess, "call", lambda *a, **k: next(codes))
+    assert setup_pc.Runner(False).run(["pip", "install", "x"], retries=1) == 0
+    monkeypatch.setattr(setup_pc.subprocess, "call", lambda *a, **k: 1)
+    import pytest
+
+    with pytest.raises(setup_pc.StepFailed):
+        setup_pc.Runner(False).run(["pip", "install", "x"], retries=1)

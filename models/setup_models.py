@@ -143,7 +143,11 @@ def download_hf(key: str, lock: dict, update: bool = False) -> None:
         revision = pinned.pop() if len(pinned) == 1 and not update else HfApi().model_info(repo).sha
         for fname in files:
             print(f"[hf]    {repo}/{fname} @ {revision[:10]}")
-            path = Path(hf_hub_download(repo, fname, revision=revision))
+            try:
+                path = Path(hf_hub_download(repo, fname, revision=revision))
+            except Exception as e:  # offline, a proxy, Hugging Face down: the file already here is enough
+                print(f"[hf]    not reachable ({type(e).__name__}): using the copy already on this PC")
+                path = Path(hf_hub_download(repo, fname, revision=revision, local_files_only=True))
             entry = {"source": f"hf://{repo}/{fname}", "revision": revision, "bytes": path.stat().st_size}
             if fname.endswith(".safetensors"):
                 entry["sha256"] = sha256_file(path)
@@ -245,27 +249,37 @@ def main() -> None:
     lock = load_lock()
     lock.setdefault("repos", {})
     lock.setdefault("weights", {})
+    failed = []  # one model that cannot be set up does not stop the others
     for key in dict.fromkeys(r for m in args.models for r in MODEL_REPOS[m]):  # each repository once, in order
-        setup_repo(key, lock, args.update)
+        try:
+            setup_repo(key, lock, args.update)
+        except (SystemExit, subprocess.CalledProcessError, OSError) as e:
+            print(f"[WARN]  {key}: code not ready ({e})")
+            failed.append(key)
     save_lock(lock)
-    if args.skip_weights:
-        return
-    for key in args.models:
-        if key == "meshanything":
-            download_hf("meshanything", lock, args.update)
-        elif key == "fastmesh":
-            for v in args.fastmesh_variants:
-                download_hf(f"fastmesh:{v}", lock, args.update)
-        elif key == "meshpad":
-            download_hf("meshpad", lock, args.update)
-            download_meshpad(lock)
-        elif key == "meshinpainting":
-            download_meshinpainting(lock, args.meshinpainting_variants)
-        else:
-            for v in args.tmg_variants:
-                download_tmg(v, lock)
-        save_lock(lock)
+    if not args.skip_weights:
+        for key in args.models:
+            try:
+                if key == "meshanything":
+                    download_hf("meshanything", lock, args.update)
+                elif key == "fastmesh":
+                    for v in args.fastmesh_variants:
+                        download_hf(f"fastmesh:{v}", lock, args.update)
+                elif key == "meshpad":
+                    download_hf("meshpad", lock, args.update)
+                    download_meshpad(lock)
+                elif key == "meshinpainting":
+                    download_meshinpainting(lock, args.meshinpainting_variants)
+                else:
+                    for v in args.tmg_variants:
+                        download_tmg(v, lock)
+            except (SystemExit, Exception) as e:  # no network and no copy here, a quota, a full disk
+                print(f"[WARN]  {key}: weights not ready ({type(e).__name__}: {e})")
+                failed.append(key)
+            save_lock(lock)
     print(f"lock file: {LOCK_FILE}")
+    if failed:
+        sys.exit(f"[setup_models] not ready: {', '.join(failed)} (the others are)")
 
 
 if __name__ == "__main__":

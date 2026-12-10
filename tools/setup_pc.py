@@ -23,9 +23,18 @@ Steps
     Developer Hub's, tools/platform-tools), Google's official platform-tools package (~7 MB, Android SDK license) is
     downloaded and unpacked into tools/platform-tools (git-ignored), where quest.py and EdgeControl look last.
     --no-adb skips it.
- 5. Test point clouds (data/inputs) and the demo scene with the reference clouds the server needs to measure
-    accuracy (data/scenes/demo_room; the copy in the Unity project comes out identical).
- 6. The tests (no GPU or weights needed).
+ 5. Network and firewall (Windows): this PC's address on the local network, networks set as public (Windows then
+    blocks the headset), a firewall rule for Python on private networks (needs an administrator; otherwise accept
+    Windows' question when the server starts). Over the USB cable none of this matters.
+ 6. Test point clouds (data/inputs) and the demo scene with the reference clouds the server needs to measure
+    accuracy (data/scenes/demo_room, rebuilt when an object of the Unity scene has no reference).
+ 7. The tests (no GPU or weights needed).
+
+Fallbacks (10 Dec 2026, after a fresh Windows without git): only step 1 stops the setup. In the others a failure is a
+"[warning]" with what to do, and the next steps still run: pip is tried again, then without its cache, then one package
+at a time; PyTorch from PyPI when download.pytorch.org is unreachable; without git the copied third_party folders are
+used as they are; offline the weights already here are used; a .venv copied from another PC is moved aside and made
+again. At the end every problem is listed again (exit code 1).
 """
 from __future__ import annotations
 
@@ -36,6 +45,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -146,17 +156,42 @@ def unpack_platform_tools(archive: Path, dest: Path = PLATFORM_TOOLS) -> Path:
 
 
 # ----------------------------------------------------------------------------- running things
+class StepFailed(Exception):
+    """A command of a step failed: the step is marked failed and the setup goes on with the next one."""
+
+
+# what went wrong, and what to do about it: printed again at the end (EdgeControl shows the step's lamp red)
+PROBLEMS: list[tuple[str, str]] = []
+
+
+def problem(what: str, fix: str) -> None:
+    print(f"  [warning] {what}\n            -> {fix}", flush=True)
+    PROBLEMS.append((what, fix))
+
+
 class Runner:
     def __init__(self, dry_run: bool):
         self.dry_run = dry_run
 
-    def run(self, cmd: list, check: bool = True, **kw) -> int:
+    def run(self, cmd: list, check: bool = True, retries: int = 0, **kw) -> int:
+        """Runs a command in the project folder; a failure is tried again `retries` times (network hiccups), then
+        raises StepFailed (check) or returns the exit code."""
         print("  $ " + " ".join(str(c) for c in cmd), flush=True)
         if self.dry_run:
             return 0
-        rc = subprocess.call([str(c) for c in cmd], cwd=ROOT, **kw)
-        if check and rc != 0:
-            sys.exit(f"\n[setup] failed (exit {rc}): " + " ".join(str(c) for c in cmd))
+        rc = 0
+        for attempt in range(retries + 1):
+            try:
+                rc = subprocess.call([str(c) for c in cmd], cwd=ROOT, **kw)
+            except OSError as e:  # the program itself is missing
+                rc = 127
+                print(f"  cannot run {cmd[0]}: {e}", flush=True)
+            if rc == 0:
+                return 0
+            if attempt < retries:
+                print(f"  failed (exit {rc}), trying again ({attempt + 2}/{retries + 1})", flush=True)
+        if check:
+            raise StepFailed(f"exit {rc}: " + " ".join(str(c) for c in cmd))
         return rc
 
 
@@ -181,29 +216,66 @@ def python311() -> Optional[list]:
 
 
 # ----------------------------------------------------------------------------- steps
+STEPS = 7
+
+
+def header(n: int, title: str) -> None:
+    print(f"\n[{n}/{STEPS}] {title}", flush=True)
+
+
 def step_venv(r: Runner) -> Path:
     py = venv_python()
-    print("\n[1/6] Python 3.11 environment (.venv)")
+    header(1, "Python 3.11 environment (.venv)")
     if py.exists() and output([py, "-c", "import sys; print(sys.version_info[:2] == (3, 11))"]) == "True":
         print(f"  already there: {py}")
         return py
-    if py.exists():
-        sys.exit(f"[setup] {ROOT / '.venv'} exists but is not Python 3.11: rename or delete it, then run this again.")
+    if py.exists() or (ROOT / ".venv").exists():
+        # a .venv copied from another PC, or left half-made: its python points to a Python this PC does not have
+        broken = ROOT / f".venv_broken_{int(time.time())}"
+        print(f"  {ROOT / '.venv'} does not work here (copied from another PC?): moved aside to {broken.name}")
+        if not r.dry_run:
+            shutil.move(str(ROOT / ".venv"), str(broken))
+    made = False
     if shutil.which("uv"):
-        r.run(["uv", "venv", "--python", "3.11", "--seed", ROOT / ".venv"])  # --seed: with pip, as python -m venv
-    else:
+        made = r.run(["uv", "venv", "--python", "3.11", "--seed", ROOT / ".venv"], check=False) == 0  # --seed: with pip
+    if not made:
         base = python311()
         if base is None:
-            sys.exit("[setup] Python 3.11 not found. Install it (or uv, which downloads it by itself):\n"
-                     "  Windows: https://www.python.org/downloads/release/python-3119/ (tick 'Add to PATH')\n"
+            sys.exit("[setup] failed: Python 3.11 not found. Install it (or uv, which downloads it by itself), then "
+                     "run this again:\n"
+                     "  Windows: https://www.python.org/downloads/release/python-3119/ (tick 'Add python.exe to PATH'),\n"
+                     "           or in a terminal: winget install -e --id Python.Python.3.11\n"
                      "  Ubuntu:  sudo add-apt-repository ppa:deadsnakes/ppa && sudo apt install python3.11 "
-                     "python3.11-venv\n  any OS:  https://docs.astral.sh/uv/  then run this again")
-        r.run(base + ["-m", "venv", ROOT / ".venv"])
+                     "python3.11-venv\n  any OS:  https://docs.astral.sh/uv/")
+        if r.run(base + ["-m", "venv", ROOT / ".venv"], check=False) != 0:
+            sys.exit(f"[setup] failed: could not make {ROOT / '.venv'} with {' '.join(base)} (a full disk, or a "
+                     f"Python without venv: on Ubuntu sudo apt install python3.11-venv)")
+    if not r.dry_run and output([py, "-m", "pip", "--version"]) == "":  # some Pythons make a venv without pip
+        r.run([py, "-m", "ensurepip", "--upgrade"], check=False)
     return py
 
 
+def requirement_lines(path: Path) -> tuple[list[str], list[str]]:
+    """(pip options such as --extra-index-url, one requirement per entry) of a requirements file."""
+    options, reqs = [], []
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.split(" #", 1)[0].strip()
+        if not line or line.startswith("#"):
+            continue
+        (options if line.startswith("-") else reqs).append(line)
+    return [o for opt in options for o in opt.split(None, 1)], reqs
+
+
+def pip_install(r: Runner, py: Path, args: list) -> bool:
+    """pip install, tried again once and then without pip's cache (a broken download in the cache fails every time)."""
+    base = [py, "-m", "pip", "install", "--disable-pip-version-check"]
+    if r.run(base + args, check=False, retries=1) == 0:
+        return True
+    return r.run(base + ["--no-cache-dir"] + args, check=False) == 0
+
+
 def step_packages(r: Runner, py: Path, forced_cuda: str) -> None:
-    print("\n[2/6] PyTorch and the other packages")
+    header(2, "PyTorch and the other packages")
     gpu = parse_nvidia_smi(output(["nvidia-smi", "--query-gpu=name,compute_cap,driver_version",
                                    "--format=csv,noheader"])) if shutil.which("nvidia-smi") else None
     variant = torch_variant(gpu, forced=forced_cuda)
@@ -214,27 +286,51 @@ def step_packages(r: Runner, py: Path, forced_cuda: str) -> None:
     if installed.startswith("2.7.1") and (not wanted_suffix or installed.endswith(wanted_suffix)):
         print(f"  torch {installed} already installed")
     else:
-        r.run([py, "-m", "pip", "install", "--upgrade", "pip"])
+        r.run([py, "-m", "pip", "install", "--upgrade", "pip"], check=False, retries=1)
         index = ["--index-url", TORCH_INDEX.format(variant)] if variant else []
-        r.run([py, "-m", "pip", "install", *TORCH, *index])
-    r.run([py, "-m", "pip", "install", "-r", ROOT / "requirements.txt"])
+        if not pip_install(r, py, [*TORCH, *index]):
+            if variant and variant != "cpu" and pip_install(r, py, TORCH):
+                problem(f"PyTorch for {variant} could not be downloaded from download.pytorch.org: installed PyPI's "
+                        "build instead (on Windows it runs on the CPU only)",
+                        "check the internet connection or the proxy, then run this again for the GPU build")
+            elif not r.dry_run:
+                problem("PyTorch is not installed (download failed)",
+                        "check the internet connection (a university network may need its proxy), then run this again")
+    options, reqs = requirement_lines(ROOT / "requirements.txt")
+    if pip_install(r, py, ["-r", ROOT / "requirements.txt"]):
+        return
+    # all together failed: one at a time, so that one broken package does not leave out all the others
+    print("  installing the packages one at a time, to find the ones that fail", flush=True)
+    failed = [req for req in reqs if not pip_install(r, py, [*options, req])]
+    if failed:
+        problem(f"packages not installed: {', '.join(failed)}",
+                "look at pip's message above (network, proxy, a disk full); the server and EdgeControl may still work "
+                "if they are not among its needs (fastapi, uvicorn, torch, transformers, trimesh)")
 
 
 def step_models(r: Runner, py: Path, checkpoints_from: Optional[Path], skip_weights: bool) -> None:
-    print("\n[3/6] Models: code at the pinned commits and weights")
+    header(3, "Models: code at the pinned commits and weights")
     if checkpoints_from:
         if not checkpoints_from.is_dir():
-            sys.exit(f"[setup] --checkpoints-from: {checkpoints_from} is not a folder")
-        print(f"  weights from {checkpoints_from}")
-        copied, skipped, missing = copy_weights(checkpoints_from, ROOT / "checkpoints", r.dry_run)
-        print(f"  {copied} copied, {skipped} already there" +
-              (f"; not in that folder (will be downloaded): {', '.join(missing)}" if missing else ""))
-    # with the weights in place this downloads nothing: it checks them against the lock (sha256), a few minutes
-    r.run([py, ROOT / "models" / "setup_models.py", *(["--skip-weights"] if skip_weights else [])])
+            problem(f"--checkpoints-from: {checkpoints_from} is not a folder", "choose the checkpoints folder of the copy")
+        else:
+            print(f"  weights from {checkpoints_from}")
+            try:
+                copied, skipped, missing = copy_weights(checkpoints_from, ROOT / "checkpoints", r.dry_run)
+                print(f"  {copied} copied, {skipped} already there" +
+                      (f"; not in that folder (will be downloaded): {', '.join(missing)}" if missing else ""))
+            except OSError as e:  # a full disk, a disk unplugged halfway
+                problem(f"weights not copied: {e}", "free some space on this disk, check the external disk, run again")
+    # with the weights in place this downloads nothing: it checks them against the lock (sha256), a few minutes. Without
+    # git it uses the third_party folders as they are; offline it uses the weights already here.
+    if r.run([py, ROOT / "models" / "setup_models.py", *(["--skip-weights"] if skip_weights else [])], check=False):
+        problem("the models' code or weights are not all ready (see the lines above)",
+                "the models whose files are here still work; for the others: copy third_party/ and checkpoints/ from "
+                "a complete copy of the project (Strumenti, «Pesi da»), or connect to the internet and run again")
 
 
 def step_adb(r: Runner, py: Path, skip: bool) -> None:
-    print("\n[4/6] adb (to install the app on the headset and talk to it)")
+    header(4, "adb (to install the app on the headset and talk to it)")
     if skip:
         print("  skipped (--no-adb)")
         return
@@ -248,27 +344,95 @@ def step_adb(r: Runner, py: Path, skip: bool) -> None:
     print(f"  not found: downloading Google's platform-tools (Android SDK license)\n  {url}\n  -> {PLATFORM_TOOLS}")
     if r.dry_run:
         return
+    for attempt in range(2):
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                archive = Path(tmp) / "platform-tools.zip"
+                urllib.request.urlretrieve(url, archive)
+                adb = unpack_platform_tools(archive)
+            print(f"  adb ready: {adb}")
+            return
+        except (OSError, ValueError, zipfile.BadZipFile) as e:  # no network, proxy, broken file: the rest still works
+            err = e
+    problem(f"adb not downloaded ({err})",
+            f"download {url} and unpack it into {PLATFORM_TOOLS.parent}, or copy tools/platform-tools from a complete "
+            f"copy of the project; Unity's Android module or Meta Quest Developer Hub also bring adb")
+
+
+def scene_ids() -> list[str]:
+    """The ids of the objects in the Unity scene (the ones the server needs a reference cloud for)."""
+    path = ROOT / "unity" / "OnDemandMeshVR" / "Assets" / "StreamingAssets" / "Scenes" / "demo_room" / "scene.json"
     try:
-        with tempfile.TemporaryDirectory() as tmp:
-            archive = Path(tmp) / "platform-tools.zip"
-            urllib.request.urlretrieve(url, archive)
-            adb = unpack_platform_tools(archive)
-        print(f"  adb ready: {adb}")
-    except (OSError, ValueError, zipfile.BadZipFile) as e:  # no network, proxy, broken file: the rest still works
-        print(f"  [warning] adb not downloaded ({e}); the headset tools need it. Download {url} and unpack it "
-              f"into {PLATFORM_TOOLS.parent}, then run this again.")
+        return [o["id"] for o in json.loads(path.read_text(encoding="utf-8")).get("objects", [])]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def step_network(r: Runner, py: Path) -> None:
+    """What lets a headset on the Wi-Fi reach the Edge server: an address on the local network, a private network
+    profile (Windows blocks incoming connections on public ones), a firewall rule for Python. Only warnings: over the
+    USB cable none of this matters."""
+    header(5, "Network and firewall (the headset reaching the Edge server over Wi-Fi)")
+    cable = "or connect the headset with the USB cable (EdgeControl: «Collegamento: Cavo USB»), which needs no network"
+    code = ("import sys; sys.path.insert(0, r'" + str(ROOT) + "'); from edge.netinfo import lan_ipv4_addresses as a; "
+            "print(' '.join(a()))")
+    addresses = output([py, "-c", code]) if py.exists() else ""
+    print(f"  addresses on the network: {addresses or 'none'}")
+    if not addresses and not r.dry_run:
+        problem("this PC has no address on a local network: the headset cannot reach it over Wi-Fi",
+                "connect the PC to the same Wi-Fi as the headset, " + cable)
+    if sys.platform != "win32":
+        print("  firewall: not checked (Windows only)")
+        return
+    profiles = output(["powershell", "-NoProfile", "-Command",
+                       "Get-NetConnectionProfile | ForEach-Object { $_.Name + '|' + $_.NetworkCategory }"])
+    for line in profiles.splitlines():
+        name, _, category = line.rpartition("|")
+        print(f"  network {name}: {category}")
+        if category.strip() == "Public":
+            problem(f"the network «{name}» is set as public: Windows blocks the headset's connections to this PC",
+                    "Settings > Network and Internet > the network > «Private network», " + cable)
+    # a rule for the interpreter that really listens: a venv's python.exe starts the base Python's
+    programs = {str(py)}
+    base = output([py, "-c", "import sys; print(getattr(sys, '_base_executable', sys.executable))"]) if py.exists() else ""
+    if base:
+        programs.add(base)
+    if r.dry_run:
+        print(f"  would allow incoming connections to {', '.join(sorted(programs))} (private networks)")
+        return
+    name = "ondemand-mesh-vr edge server"
+    if subprocess.call(["netsh", "advfirewall", "firewall", "show", "rule", f"name={name}"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0:
+        print("  firewall: rule already there")
+        return
+    added = all(subprocess.call(["netsh", "advfirewall", "firewall", "add", "rule", f"name={name}", "dir=in",
+                                 "action=allow", f"program={p}", "enable=yes", "profile=private,domain"],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0 for p in sorted(programs))
+    if added:
+        print("  firewall: incoming connections to Python allowed on private networks")
+    else:
+        problem("firewall rule not added (it needs an administrator)",
+                "when the server starts, Windows asks whether to allow Python: tick private networks and «Allow»; "
+                "or run EdgeControl once as administrator and prepare again; " + cable)
 
 
 def step_data(r: Runner, py: Path, force: bool) -> None:
-    print("\n[5/6] Test point clouds and demo scene")
+    header(6, "Test point clouds and demo scene")
     if force or not any((ROOT / "data" / "inputs").glob("*/*.xyz")):
-        r.run([py, ROOT / "data" / "inputs" / "generate_pointclouds.py"])
+        if r.run([py, ROOT / "data" / "inputs" / "generate_pointclouds.py"], check=False):
+            problem("test point clouds not made", "only the point-cloud tests need them: run again later")
     else:
         print("  point clouds already there (data/inputs)")
-    if force or not any((ROOT / "data" / "scenes" / "demo_room").glob("*_ref.npy")):
-        r.run([py, ROOT / "data" / "scenes" / "build_scene.py"])
+    scene = ROOT / "data" / "scenes" / "demo_room"
+    missing = [i for i in scene_ids() if not (scene / f"{i}_ref.npy").exists()]
+    if force or missing or not any(scene.glob("*_ref.npy")):
+        if missing:
+            print(f"  reference clouds missing for {', '.join(missing)}: building the scene again")
+        if r.run([py, ROOT / "data" / "scenes" / "build_scene.py"], check=False):
+            problem("demo scene not built: the server cannot measure the accuracy (F-score) of every object",
+                    "copy data/scenes/demo_room from a complete copy of the project, or run this again")
     else:
-        print("  demo scene already there (data/scenes/demo_room)")
+        print("  demo scene already there (data/scenes/demo_room, every object with its reference)")
 
 
 def report(py: Path) -> None:
@@ -314,18 +478,29 @@ def main(argv=None) -> int:
 
     r = Runner(args.dry_run)
     print(f"[setup] ondemand-mesh-vr in {ROOT} ({sys.platform})" + ("  -- DRY RUN" if args.dry_run else ""))
-    py = step_venv(r)
-    step_packages(r, py, args.cuda)
-    step_models(r, py, args.checkpoints_from, args.skip_weights)
-    step_adb(r, py, args.no_adb)
-    step_data(r, py, args.force_data)
-    print("\n[6/6] Tests")
+    py = step_venv(r)  # without the environment nothing else can run: the only step that stops the setup
+    steps = ((step_packages, (r, py, args.cuda)), (step_models, (r, py, args.checkpoints_from, args.skip_weights)),
+             (step_adb, (r, py, args.no_adb)), (step_network, (r, py)), (step_data, (r, py, args.force_data)))
+    for step, step_args in steps:
+        try:
+            step(*step_args)
+        except (StepFailed, OSError, ValueError) as e:  # an unexpected failure: the next steps still run
+            problem(f"{step.__name__[5:]}: {e}", "see the lines above; run this again after fixing it")
+    header(7, "Tests")
     if args.no_tests:
         print("  skipped")
-    else:
-        r.run([py, "-m", "pytest", "-q", ROOT / "tests"], check=False)
+    elif r.run([py, "-m", "pytest", "-q", ROOT / "tests"], check=False):
+        problem("some tests failed (see the summary above)", "the project still runs; tell whoever maintains it")
     if not args.dry_run:
-        report(py)
+        try:
+            report(py)
+        except OSError:
+            pass
+    if PROBLEMS:
+        print(f"\n[setup] done with {len(PROBLEMS)} problem(s) (the rest is ready):")
+        for what, fix in PROBLEMS:
+            print(f"  - {what}\n    -> {fix}")
+        return 1
     return 0
 
 
