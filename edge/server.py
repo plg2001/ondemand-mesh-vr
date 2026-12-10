@@ -87,7 +87,7 @@ LOG_FIELDS = ["timestamp", "request_id", "source", "object_id", "status", "backe
               "bytes_in", "bytes_out", "vertices", "triangles", "queue_ms", "preprocess_ms", "inference_ms",
               "postprocess_ms", "export_ms", "server_ms", "decode_steps", "detail", "client", "user_agent",
               "quality_ms", "fscore", "precision", "recall", "chamfer_l2", "mesh_file", "t_epoch", "batch_mean",
-              "batch_max"]
+              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens"]
 MESH_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.glb$")
 KEEP_ROWS = 10000  # requests kept in memory for GET /requests
 
@@ -218,7 +218,10 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                    queue_ms=_ms(queue_ms), preprocess_ms=_ms(tm["preprocess"]), inference_ms=_ms(tm["inference"]),
                    postprocess_ms=_ms(tm["postprocess"]), export_ms=_ms(export_ms), server_ms=_ms(server_ms),
                    decode_steps=rec.info.get("decode_steps") or "", quality_ms=_ms(quality_ms), mesh_file=mesh_file,
-                   **together)
+                   tokens=rec.info.get("tokens") or "", **together)
+        for stage in ("encoder", "prefill", "decode"):  # the model's own stages (sketch models: encoding vs decoding)
+            if rec.info.get(f"{stage}_s") is not None:
+                row[f"{stage}_ms"] = _ms(rec.info[f"{stage}_s"] * 1e3)
         if quality:
             row.update(fscore=f"{quality['fscore@0.01']:.4f}", precision=f"{quality['precision']:.4f}",
                        recall=f"{quality['recall']:.4f}", chamfer_l2=f"{quality['chamfer_l2']:.6f}")

@@ -1,0 +1,15 @@
+[edge] loading meshpad on auto (this takes a while)...
+[edge] backend: backend=model, model=meshpad, model_display=MeshPad, variant=default, device=cuda, device_name=NVIDIA GeForce GT 1030, precision=fp16-full, attn=sdpa-shim, load_s=11.32, time_budget_s=None, input=sketch, encoder_device=cpu
+[edge] request log: benchmarks\results\edge_stadi_20261210\edge_requests_meshpad.csv
+[edge] API docs: http://127.0.0.1:8012/docs
+[edge] accuracy measured for the objects of 'demo_room': bench_01, bookcase_01, box_01, bunny_01, cat_01, chair_01, cylinder_01, lamp_01, laptop_01, microwave_01, monitor_01, puppet_01, roundtable_01, sphere_01, table_01, trashcan_01, wand_01
+INFO:     Started server process [10048]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8012 (Press CTRL+C to quit)
+[edge] 70c0e10b box_01: sketch -> 28 triangles (3.2 KB) | queue 0 ms, inference 6128 ms, total 6329 ms, F-score 0.66
+[edge] 9d2fd1f3 chair_01: sketch -> 197 triangles (17.1 KB) | queue 0 ms, inference 27598 ms, total 27701 ms, F-score 0.67
+[edge] 09c92ccc table_01: sketch -> 116 triangles (10.4 KB) | queue 0 ms, inference 19329 ms, total 19448 ms, F-score 0.49
+[edge] 8f623847 bookcase_01: sketch -> 180 triangles (15.7 KB) | queue 0 ms, inference 31187 ms, total 31311 ms, F-score 0.41
+[edge] 15e87a34 lamp_01: sketch -> 46 triangles (4.7 KB) | queue 0 ms, inference 9799 ms, total 9904 ms, F-score 0.46
+[edge] 6425f5b5 bench_01: sketch -> 97 triangles (8.9 KB) | queue 0 ms, inference 19892 ms, total 20006 ms, F-score 0.64

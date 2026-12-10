@@ -321,3 +321,28 @@ def test_health_tells_the_object_being_reconstructed(tmp_path):
         worker.join()
         assert current["object"] == "box_01" and current["elapsed_s"] > 0 and "steps" in current
         assert c.get("/health").json()["current"] is None
+
+
+def test_log_has_the_sketch_models_encoding_and_decoding(tmp_path):
+    """MeshPad / MeshInPainting on the Edge: the log separates encoder, prefill and decoding (the table for Claudia)."""
+    import csv as _csv
+
+    from edge.reconstruction import Reconstruction
+    from edge.server import create_app
+    from fastapi.testclient import TestClient
+
+    class StagedSketches(MockBackend):
+        def reconstruct_sketch(self, strokes, seed=0):
+            rec = super().reconstruct_sketch(strokes, seed)
+            info = dict(rec.info, encoder_s=2.3, prefill_s=0.4, decode_s=12.5, tokens=350, decode_steps=129)
+            return Reconstruction(rec.mesh, rec.timings_ms, info)
+
+    app = create_app(StagedSketches(), inputs_dir=tmp_path, log_csv=tmp_path / "log.csv", verbose=False)
+    strokes = np.zeros((224, 224), bool)
+    strokes[50:60, 50:150] = True
+    r = TestClient(app).post("/reconstruct?format=sketch&object_id=table_01", content=_png(strokes),
+                             headers={"Content-Type": "image/png"})
+    assert r.status_code == 200
+    row = list(_csv.DictReader((tmp_path / "log.csv").open(encoding="utf-8")))[-1]
+    assert (row["encoder_ms"], row["prefill_ms"], row["decode_ms"], row["tokens"], row["decode_steps"]) == \
+        ("2300.0", "400.0", "12500.0", "350", "129")

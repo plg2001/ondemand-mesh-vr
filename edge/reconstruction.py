@@ -317,7 +317,8 @@ class ModelBackend:
         steps = self.timer.summary()
         info = {"attempts": attempts, "truncated": bool(gen.truncated), "tokens": gen.n_tokens,
                 "detokenize_error": bool(gen.extra.get("detokenize_error")), "decode_steps": steps.get("decode_steps"),
-                "ms_per_token_p50": steps.get("ms_per_token_p50"), "encoder_s": steps.get("encoder_s")}
+                "ms_per_token_p50": steps.get("ms_per_token_p50"), "encoder_s": steps.get("encoder_s"),
+                "prefill_s": steps.get("prefill_s"), "decode_s": steps.get("decode_s")}
         return Reconstruction(mesh, {"preprocess": 0.0, "inference": (t2 - t1) * 1e3, "postprocess": (t3 - t2) * 1e3},
                               info)
 
@@ -367,7 +368,8 @@ class ModelBackend:
 
         steps = self.timer.summary()
         info = {"normals_source": normals_source, "resample": rinfo["resample"], "truncated": bool(gen.truncated),
-                "decode_steps": steps.get("decode_steps"), "ms_per_token_p50": steps.get("ms_per_token_p50")}
+                "decode_steps": steps.get("decode_steps"), "ms_per_token_p50": steps.get("ms_per_token_p50"),
+                "encoder_s": steps.get("encoder_s"), "prefill_s": steps.get("prefill_s"), "decode_s": steps.get("decode_s")}
         return Reconstruction(mesh, {"preprocess": (t1 - t0) * 1e3, "inference": (t2 - t1) * 1e3,
                                      "postprocess": (t3 - t2) * 1e3}, info)
 

@@ -1,0 +1,19 @@
+[edge] loading meshinpainting on auto (this takes a while)...
+C:\Users\Pierluca\Desktop\ondemand-mesh-vr\.venv\Lib\site-packages\transformers\generation\configuration_utils.py:633: UserWarning: `do_sample` is set to `False`. However, `top_p` is set to `0.95` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `top_p`.
+  warnings.warn(
+[edge] backend: backend=model, model=meshinpainting, model_display=MeshInPainting, variant=spec_long, device=cuda, device_name=NVIDIA GeForce GT 1030, precision=fp16-full, attn=sdpa-shim, load_s=21.37, time_budget_s=None, input=sketch, encoder_device=cpu
+[edge] request log: benchmarks\results\edge_stadi_20261210\edge_requests_meshinpainting.csv
+[edge] API docs: http://127.0.0.1:8012/docs
+[edge] accuracy measured for the objects of 'demo_room': bench_01, bookcase_01, box_01, bunny_01, cat_01, chair_01, cylinder_01, lamp_01, laptop_01, microwave_01, monitor_01, puppet_01, roundtable_01, sphere_01, table_01, trashcan_01, wand_01
+INFO:     Started server process [15724]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8012 (Press CTRL+C to quit)
+C:\Users\Pierluca\Desktop\ondemand-mesh-vr\.venv\Lib\site-packages\transformers\generation\configuration_utils.py:633: UserWarning: `do_sample` is set to `False`. However, `top_p` is set to `0.95` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `top_p`.
+  warnings.warn(
+[edge] d0fa8007 box_01: sketch -> 12 triangles (1.9 KB) | queue 1 ms, inference 3716 ms, total 3873 ms, F-score 0.35
+[edge] 86b6ca41 chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 25335 ms, total 25467 ms, F-score 0.32
+[edge] 1dc79bd5 table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 11929 ms, total 12166 ms, F-score 0.39
+[edge] 77a0797b bookcase_01: sketch -> 45 triangles (4.6 KB) | queue 0 ms, inference 37425 ms, total 37575 ms, F-score 0.07
+[edge] d427493f lamp_01: sketch -> 44 triangles (4.5 KB) | queue 0 ms, inference 9787 ms, total 9884 ms, F-score 0.39
+[edge] b0aaebc2 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 21308 ms, total 21437 ms, F-score 0.12
