@@ -46,13 +46,13 @@ Generate da `python -m benchmarks.claudia_tables` (non modificarle a mano). Ogge
 
 ## Per oggetto: MeshPad e MeshInPainting
 
-| Oggetto | MeshPad Edge enc + dec | MeshPad CPU dec | MeshPad GPU dec | MeshInPainting Edge enc + dec | MeshInPainting CPU dec | MeshInPainting GPU dec |
+| Oggetto | MeshPad Edge | MeshPad CPU | MeshPad GPU | MeshInPainting Edge | MeshInPainting CPU | MeshInPainting GPU |
 |---|---|---|---|---|---|---|
-| scatola | 2,7 + 2,8 | 16,1 | 76,3 | 2,4 + 1,0 | 1,5 | 9,6 |
-| lampada | 3,0 + 5,9 | 19,7 | 91,2 | 3,6 + 5,6 | 8,6 | 50,2 |
-| tavolo | 2,2 + 15,4 | 41,0 | 200,5 | 2,1 + 9,1 | 13,8 | 79,6 |
-| panca | 2,7 + 15,5 | 75,3 | 363,9 | 2,7 + 17,1 | 23,7 | 137,0 |
-| libreria | 3,1 + 25,3 | 84,0 | 408,2 | 3,1 + 31,9 | 34,7 | 199,6 |
-| sedia | 2,6 + 22,7 | 101,6 | 502,1 | 2,2 + 21,4 | 34,9 | 204,3 |
+| scatola | 2,7 + 2,8 | 8,7 + 16,1 | 7,6 + 76,3 | 2,4 + 1,0 | 8,8 + 1,5 | 8,2 + 9,6 |
+| lampada | 3,0 + 5,9 | 10,5 + 19,7 | 7,6 + 91,2 | 3,6 + 5,6 | 10,2 + 8,6 | 7,5 + 50,2 |
+| tavolo | 2,2 + 15,4 | 8,7 + 41,0 | 7,5 + 200,5 | 2,1 + 9,1 | 8,6 + 13,8 | 7,5 + 79,6 |
+| panca | 2,7 + 15,5 | 10,5 + 75,3 | 7,5 + 363,9 | 2,7 + 17,1 | 10,3 + 23,7 | 7,5 + 137,0 |
+| libreria | 3,1 + 25,3 | 8,8 + 84,0 | 7,5 + 408,2 | 3,1 + 31,9 | 8,5 + 34,7 | 7,5 + 199,6 |
+| sedia | 2,6 + 22,7 | 8,7 + 101,6 | 7,5 + 502,1 | 2,2 + 21,4 | 8,5 + 34,9 | 7,9 + 204,3 |
 
-- Secondi. Edge = encoding + decoding sulla GT 1030; visore = decoding (l'encoding si fa all'avvio, tabella 2).
+- Secondi, encoding + decoding. Edge = sulla GT 1030, a ogni richiesta; visore CPU / GPU = Quest 2: l'encoding dello schizzo si fa all'avvio dell'app per tutti gli oggetti, il decoding quando l'oggetto è chiesto.

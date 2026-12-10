@@ -109,6 +109,9 @@ def headset_data(model: str, compute: str, session: str) -> dict:
                         "tok_s": f(r, "tokens_per_s"), "rss": f(r, "rss_mb"),
                         "f": q["fscore@0.01"] if q else None}
     encode = [f(r, "seconds") for r in s.device_load if r.get("part") == "encode"]
+    for r in s.device_load:  # each object's encoding at start (its sketch or cloud)
+        if r.get("part") == "encode" and r.get("object") in objects:
+            objects[r["object"]]["encode"] = f(r, "seconds")
     ready = [f(r, "seconds") for r in s.device_load if r.get("part") == "ready"]
     gen = [r for r in s.app_fps if _generating(s.spans, r)]
     done = max((b for _, b in s.spans), default=None)  # at rest: after the last mesh, the headset only draws
@@ -172,7 +175,7 @@ def tables(edge: list[dict], headset: list[dict]) -> dict[str, tuple[list[str], 
     # per object, the two sketch models: encoding and decoding in the three places
     head = ["Oggetto"]
     for m in ("MeshPad", "MeshInPainting"):
-        head += [f"{m} Edge enc + dec", f"{m} CPU dec", f"{m} GPU dec"]
+        head += [f"{m} Edge", f"{m} CPU", f"{m} GPU"]
     per = []
     for oid in OBJECTS:
         row = [NAMES[oid]]
@@ -182,7 +185,7 @@ def tables(edge: list[dict], headset: list[dict]) -> dict[str, tuple[list[str], 
             for c in ("CPU", "GPU"):
                 h = next((x for x in headset if x["model"] == m and x["compute"].startswith(c)), None)
                 o = h["objects"].get(oid) if h else None
-                row.append(num(o["decode"]) if o else "–")
+                row.append(f"{num(o.get('encode'))} + {num(o['decode'])}" if o else "–")
         per.append(row)
     t["objects"] = (head, per)
     return t
@@ -220,7 +223,8 @@ NOTES = {
         "con lo stesso seme cambia solo dove fp16 e fp32 campionano in modo diverso).",
     ],
     "objects": [
-        "Secondi. Edge = encoding + decoding sulla GT 1030; visore = decoding (l'encoding si fa all'avvio, tabella 2).",
+        "Secondi, encoding + decoding. Edge = sulla GT 1030, a ogni richiesta; visore CPU / GPU = Quest 2: l'encoding "
+        "dello schizzo si fa all'avvio dell'app per tutti gli oggetti, il decoding quando l'oggetto è chiesto.",
     ],
 }
 TITLES = {"edge": "1. Edge (server su questo PC)", "headset": "2. Visore (Quest 2, senza server)",
