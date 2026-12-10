@@ -259,10 +259,89 @@ def latex(t) -> str:
     return "\n".join(out)
 
 
+def numeric(edge: list[dict], headset: list[dict]) -> dict:
+    """The same tables as numbers (min and max in their own columns), for a spreadsheet (benchmarks/claudia_xlsx.py)."""
+    def lo(v):
+        v = [x for x in v if x is not None]
+        return round(min(v), 3) if v else None
+
+    def hi(v):
+        v = [x for x in v if x is not None]
+        return round(max(v), 3) if v else None
+
+    def r(x, d=3):
+        return None if x is None else round(x, d)
+
+    out = {}
+    head = ["Modello", "Encoding min [s]", "Encoding max [s]", "Prefill min [s]", "Prefill max [s]", "Decoding min [s]",
+            "Decoding max [s]", "Passo [ms]", "Token/s", "Server min [s]", "Server max [s]", "Rete [ms]",
+            "Carica mesh [ms]", "Totale min [s]", "Totale max [s]", "F medio"]
+    rows = []
+    for e in edge:
+        o = list(e["objects"].values())
+        rows.append([e["model"], lo(x["encode"] for x in o), hi(x["encode"] for x in o), lo(x["prefill"] for x in o),
+                     hi(x["prefill"] for x in o), lo(x["decode"] for x in o), hi(x["decode"] for x in o),
+                     r(med(x["step_ms"] for x in o), 1), r(med(x["tok_s"] for x in o), 2), lo(x["server"] for x in o),
+                     hi(x["server"] for x in o), r(e["network"], 1), r(e["load"], 1), lo(x["total"] for x in o),
+                     hi(x["total"] for x in o), r(mean(x["f"] for x in o))])
+    out["Edge"] = (head, rows, NOTES["edge"])
+    head = ["Modello", "Calcolo", "Encoding [s]", "Prefill min [s]", "Prefill max [s]", "Decoding min [s]",
+            "Decoding max [s]", "Speculatore [% del decoding]", "Passo [ms]", "Token/s", "Totale min [s]",
+            "Totale max [s]", "fps mentre genera", "fps a riposo", "CPU [%]", "GPU [%]", "Temperatura inizio [°C]",
+            "Temperatura max [°C]", "Memoria app [MB]", "Memoria libera min [MB]", "F medio"]
+    rows = []
+    for h in headset:
+        o = list(h["objects"].values())
+        dec = sum(x["decode"] for x in o)
+        spec = sum(x["spec"] for x in o)
+        rows.append([h["model"], h["compute"], r(h["encode"]), lo(x["prefill"] for x in o), hi(x["prefill"] for x in o),
+                     lo(x["decode"] for x in o), hi(x["decode"] for x in o), r(100 * spec / dec, 1) if spec else None,
+                     r(med(x["step_ms"] for x in o), 1), r(med(x["tok_s"] for x in o), 2), lo(x["total"] for x in o),
+                     hi(x["total"] for x in o), r(h["fps_gen"], 1), r(h["fps_idle"], 1),
+                     r(100 * h["cpu"], 1) if h["cpu"] is not None else None,
+                     r(100 * h["gpu"], 1) if h["gpu"] is not None else None, r(h["temp_start"], 1),
+                     r(h["temp_max"], 1), r(h["rss"], 0), r(h["free_min"], 0), r(mean(x["f"] for x in o))])
+    out["Visore"] = (head, rows, NOTES["headset"])
+    head = ["Modello", "Edge min [s]", "Edge max [s]", "Visore CPU min [s]", "Visore CPU max [s]", "Visore GPU min [s]",
+            "Visore GPU max [s]", "fps visore CPU", "fps visore GPU", "F medio"]
+    rows = []
+    for m in ("MeshPad", "MeshInPainting", "FastMesh", "MeshAnything V2"):
+        e = next((x for x in edge if x["model"] == m), None)
+        cpu = next((x for x in headset if x["model"] == m and x["compute"].startswith("CPU")), None)
+        gpu = next((x for x in headset if x["model"] == m and x["compute"].startswith("GPU")), None)
+        cells = []
+        for d in (e, cpu, gpu):
+            o = list(d["objects"].values()) if d else []
+            cells += [lo(x["total"] for x in o), hi(x["total"] for x in o)]
+        rows.append([m] + cells + [r(cpu["fps_gen"], 1) if cpu else None, r(gpu["fps_gen"], 1) if gpu else None,
+                                   r(mean(x["f"] for d in (e, cpu, gpu) if d for x in d["objects"].values()))])
+    out["Riassunto"] = (head, rows, NOTES["summary"])
+    head = ["Oggetto"]
+    for m in ("MeshPad", "MeshInPainting"):
+        for place in ("Edge", "visore CPU", "visore GPU"):
+            head += [f"{m} {place} encoding [s]", f"{m} {place} decoding [s]"]
+    rows = []
+    for oid in OBJECTS:
+        row = [NAMES[oid]]
+        for m in ("MeshPad", "MeshInPainting"):
+            places = [next(x for x in edge if x["model"] == m)] + \
+                [next((x for x in headset if x["model"] == m and x["compute"].startswith(c)), None) for c in ("CPU", "GPU")]
+            for d in places:
+                o = d["objects"].get(oid) if d else None
+                row += [r(o.get("encode")) if o else None, r(o["decode"]) if o else None]
+        rows.append(row)
+    out["Per oggetto"] = (head, rows, NOTES["objects"])
+    return out
+
+
 def main(argv=None) -> int:
+    import json
+
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=ROOT / "docs" / "tabella_claudia.md")
     ap.add_argument("--tex", type=Path, default=ROOT / "docs" / "incontro" / "tabelle_claudia.tex")
+    ap.add_argument("--json", type=Path, default=ROOT / "docs" / "incontro" / "tabelle_claudia.json",
+                    help="the numbers, for benchmarks/claudia_xlsx.py")
     args = ap.parse_args(argv)
     edge = [edge_data(*e) for e in EDGE]
     headset = [headset_data(*h) for h in HEADSET]
@@ -270,7 +349,8 @@ def main(argv=None) -> int:
     args.out.write_text(markdown(t), encoding="utf-8")
     args.tex.parent.mkdir(parents=True, exist_ok=True)
     args.tex.write_text(latex(t), encoding="utf-8")
-    print(f"written {args.out} and {args.tex}")
+    args.json.write_text(json.dumps(numeric(edge, headset), ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"written {args.out}, {args.tex} and {args.json}")
     return 0
 
 
