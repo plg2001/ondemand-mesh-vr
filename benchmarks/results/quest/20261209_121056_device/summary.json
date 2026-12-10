@@ -1,0 +1,48 @@
+{
+ "session": "20261209_121056_device",
+ "link": "device",
+ "where": "headset",
+ "model": "meshpad",
+ "backend": "cpu",
+ "precision": "fp32",
+ "started": "2026-12-09T12:10:58",
+ "duration_s": 325.5032663345337,
+ "ready_s": 116.35,
+ "app_rss_mb": 2293.0,
+ "fps": {
+  "generating_median": 11.0,
+  "idle_median": 28.0
+ },
+ "objects": [
+  {
+   "id": "lamp_01",
+   "seconds": 31.759400000000003,
+   "tokens": 241,
+   "steps": 92,
+   "step_ms": 292.1,
+   "triangles": 38,
+   "fscore": 0.6055146117533361,
+   "mesh": "meshes/20261209_121346_lamp_01_a1.obj"
+  },
+  {
+   "id": "laptop_01",
+   "seconds": 52.452400000000004,
+   "tokens": 435,
+   "steps": 164,
+   "step_ms": 292.1,
+   "triangles": 77,
+   "fscore": 0.6042444403110003,
+   "mesh": "meshes/20261209_121438_laptop_01_a1.obj"
+  },
+  {
+   "id": "monitor_01",
+   "seconds": 64.5285,
+   "tokens": 542,
+   "steps": 201,
+   "step_ms": 299.4,
+   "triangles": 108,
+   "fscore": 0.37710532216579834,
+   "mesh": "meshes/20261209_121543_monitor_01_a1.obj"
+  }
+ ]
+}

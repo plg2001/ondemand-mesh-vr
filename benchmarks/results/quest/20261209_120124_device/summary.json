@@ -1,0 +1,38 @@
+{
+ "session": "20261209_120124_device",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "gpu",
+ "precision": "fp32",
+ "started": "2026-12-09T12:01:25",
+ "duration_s": 377.34974122047424,
+ "ready_s": 100.53,
+ "app_rss_mb": 641.5,
+ "fps": {
+  "generating_median": 14.0,
+  "idle_median": 14.0
+ },
+ "objects": [
+  {
+   "id": "lamp_01",
+   "seconds": 51.637800000000006,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": 668.5,
+   "triangles": 44,
+   "fscore": 0.3887271640998407,
+   "mesh": "meshes/20261209_120416_lamp_01_a1.obj"
+  },
+  {
+   "id": "monitor_01",
+   "seconds": 199.9235,
+   "tokens": 863,
+   "steps": 328,
+   "step_ms": 683.0,
+   "triangles": 143,
+   "fscore": 0.31000217983651224,
+   "mesh": "meshes/20261209_120736_monitor_01_a1.obj"
+  }
+ ]
+}

@@ -1,0 +1,78 @@
+{
+ "session": "20261209_115328_device",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "cpu",
+ "precision": "fp32",
+ "started": "2026-12-09T11:53:30",
+ "duration_s": 309.10670280456543,
+ "ready_s": 124.45,
+ "app_rss_mb": 1364.0,
+ "fps": {
+  "generating_median": 19.0,
+  "idle_median": 24.0
+ },
+ "objects": [
+  {
+   "id": "trashcan_01",
+   "seconds": 35.7157,
+   "tokens": 842,
+   "steps": 315,
+   "step_ms": 110.0,
+   "triangles": 157,
+   "fscore": 0.17861817102137767,
+   "mesh": "meshes/20261209_115630_trashcan_01_a1.obj"
+  },
+  {
+   "id": "table_01",
+   "seconds": 15.096200000000001,
+   "tokens": 350,
+   "steps": 129,
+   "step_ms": 105.5,
+   "triangles": 70,
+   "fscore": 0.39278608100399315,
+   "mesh": "meshes/20261209_115645_table_01_a1.obj"
+  },
+  {
+   "id": "lamp_01",
+   "seconds": 10.2687,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": 105.6,
+   "triangles": 44,
+   "fscore": 0.3887271640998407,
+   "mesh": "meshes/20261209_115655_lamp_01_a1.obj"
+  },
+  {
+   "id": "monitor_01",
+   "seconds": 37.7827,
+   "tokens": 863,
+   "steps": 328,
+   "step_ms": 110.2,
+   "triangles": 143,
+   "fscore": 0.31000217983651224,
+   "mesh": "meshes/20261209_115733_monitor_01_a1.obj"
+  },
+  {
+   "id": "bookcase_01",
+   "seconds": 36.4711,
+   "tokens": 856,
+   "steps": 321,
+   "step_ms": 110.0,
+   "triangles": 157,
+   "fscore": 0.06106498068141904,
+   "mesh": "meshes/20261209_115810_bookcase_01_a1.obj"
+  },
+  {
+   "id": "laptop_01",
+   "seconds": 38.198699999999995,
+   "tokens": 885,
+   "steps": 342,
+   "step_ms": 108.7,
+   "triangles": 127,
+   "fscore": 0.03262520775623269,
+   "mesh": "meshes/20261209_115848_laptop_01_a1.obj"
+  }
+ ]
+}

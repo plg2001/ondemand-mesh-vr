@@ -1,0 +1,142 @@
+timestamp,model,backend,precision,encoder,part,seconds,mb,object,detail
+2026-11-25T11:20:29.195,meshpad,gpu,fp16,start,encoder,4.65,1209.9,,
+2026-11-25T11:20:43.894,meshpad,gpu,fp16,start,encode,14.46,0.0,box_01,
+2026-11-25T11:20:46.785,meshpad,gpu,fp16,start,decoder,2.88,708.2,,
+2026-11-25T11:20:46.785,meshpad,gpu,fp16,start,ready,22.51,708.2,,rss 755 MB
+2026-11-25T11:28:30.911,meshpad,gpu,fp32,start,encoder,6.07,1209.9,,
+2026-11-25T11:28:38.814,meshpad,gpu,fp32,start,encode,7.65,0.0,box_01,
+2026-11-25T11:28:44.530,meshpad,gpu,fp32,start,decoder,5.70,1350.5,,
+2026-11-25T11:28:44.531,meshpad,gpu,fp32,start,ready,20.03,1350.5,,rss 744 MB
+2026-11-25T11:33:24.831,meshpad,cpu,fp32,start,encoder,4.28,1209.9,,
+2026-11-25T11:33:52.549,meshpad,cpu,fp32,start,encode,27.41,0.0,box_01,
+2026-11-25T11:33:57.467,meshpad,cpu,fp32,start,decoder,4.80,1350.5,,
+2026-11-25T11:33:57.467,meshpad,cpu,fp32,start,ready,37.23,1350.5,,rss 1957 MB
+2026-11-25T11:37:39.586,meshpad,cpu,fp32,start,encoder,3.33,1209.9,,
+2026-11-25T11:37:46.749,meshpad,cpu,fp32,start,encode,6.92,0.0,box_01,
+2026-11-25T11:37:53.582,meshpad,cpu,fp32,start,encode,6.83,0.0,chair_01,
+2026-11-25T11:38:00.459,meshpad,cpu,fp32,start,encode,6.87,0.0,table_01,
+2026-11-25T11:38:07.311,meshpad,cpu,fp32,start,encode,6.85,0.0,bookcase_01,
+2026-11-25T11:38:14.186,meshpad,cpu,fp32,start,encode,6.87,0.0,lamp_01,
+2026-11-25T11:38:22.157,meshpad,cpu,fp32,start,encode,7.97,0.0,bench_01,
+2026-11-25T11:38:26.934,meshpad,cpu,fp32,start,decoder,4.70,1350.5,,
+2026-11-25T11:38:26.935,meshpad,cpu,fp32,start,ready,50.92,1350.5,,rss 1890 MB
+2026-11-30T11:28:48.641,meshanything,cpu,fp32,start,failed,0.25,0.0,,model 'meshanything' has no on-device version
+2026-11-30T11:30:59.864,meshanything,cpu,fp32,start,encoder,4.93,343.4,,
+2026-11-30T11:31:04.216,meshanything,cpu,fp32,start,encode,4.03,0.0,box_01,8192 rows; normals 125 ms; input 125 ms
+2026-11-30T11:31:08.943,meshanything,cpu,fp32,start,decoder,4.69,1194.7,,
+2026-11-30T11:31:08.944,meshanything,cpu,fp32,start,ready,14.40,1194.7,,rss 1644 MB
+2026-12-02T11:25:30.432,meshanything,cpu,fp32,start,encoder,1.28,343.4,,
+2026-12-02T11:25:34.467,meshanything,cpu,fp32,start,encode,3.79,0.0,box_01,8192 rows; normals 74 ms; input 75 ms
+2026-12-02T11:25:38.654,meshanything,cpu,fp32,start,decoder,4.15,1194.7,,
+2026-12-02T11:25:38.655,meshanything,cpu,fp32,start,ready,9.82,1194.7,,rss 1608 MB
+2026-12-03T17:41:14.751,meshinpainting,gpu,fp32,start,encoder,7.67,1208.7,,
+2026-12-03T17:41:22.776,meshinpainting,gpu,fp32,start,encode,7.69,0.0,box_01,
+2026-12-03T17:41:30.100,meshinpainting,gpu,fp32,start,encode,7.32,0.0,chair_01,
+2026-12-03T17:41:37.561,meshinpainting,gpu,fp32,start,encode,7.46,0.0,table_01,
+2026-12-03T17:41:45.052,meshinpainting,gpu,fp32,start,encode,7.49,0.0,bookcase_01,
+2026-12-03T17:41:52.549,meshinpainting,gpu,fp32,start,encode,7.49,0.0,lamp_01,
+2026-12-03T17:42:00.006,meshinpainting,gpu,fp32,start,encode,7.46,0.0,bench_01,
+2026-12-03T17:42:03.245,meshinpainting,gpu,fp32,start,decoder,3.23,653.6,,
+2026-12-03T17:42:03.246,meshinpainting,gpu,fp32,start,ready,56.67,653.6,,rss 771 MB
+2026-12-04T15:24:35.128,meshinpainting,cpu,fp32,start,encoder,3.71,1208.7,,
+2026-12-04T15:24:44.126,meshinpainting,cpu,fp32,start,encode,8.75,0.0,box_01,
+2026-12-04T15:24:52.662,meshinpainting,cpu,fp32,start,encode,8.54,0.0,chair_01,
+2026-12-04T15:25:01.224,meshinpainting,cpu,fp32,start,encode,8.56,0.0,table_01,
+2026-12-04T15:25:09.704,meshinpainting,cpu,fp32,start,encode,8.48,0.0,bookcase_01,
+2026-12-04T15:25:19.911,meshinpainting,cpu,fp32,start,encode,10.21,0.0,lamp_01,
+2026-12-04T15:25:30.233,meshinpainting,cpu,fp32,start,encode,10.32,0.0,bench_01,
+2026-12-04T15:25:33.774,meshinpainting,cpu,fp32,start,decoder,3.46,653.6,,
+2026-12-04T15:25:33.774,meshinpainting,cpu,fp32,start,ready,62.84,653.6,,rss 1274 MB
+2026-12-04T16:14:47.811,fastmesh,cpu,fp32,start,encoder,7.40,690.2,,
+2026-12-04T16:14:57.063,fastmesh,cpu,fp32,start,encode,9.00,0.0,box_01,8192 rows; normals 72 ms; input 73 ms
+2026-12-04T16:15:05.728,fastmesh,cpu,fp32,start,encode,8.66,0.0,chair_01,8192 rows; normals 70 ms; input 85 ms
+2026-12-04T16:15:14.276,fastmesh,cpu,fp32,start,encode,8.55,0.0,table_01,8192 rows; normals 73 ms; input 74 ms
+2026-12-04T16:15:24.212,fastmesh,cpu,fp32,start,encode,9.94,0.0,bookcase_01,8192 rows; normals 74 ms; input 74 ms
+2026-12-04T16:15:34.603,fastmesh,cpu,fp32,start,encode,10.39,0.0,lamp_01,8192 rows; normals 91 ms; input 91 ms
+2026-12-04T16:15:45.188,fastmesh,cpu,fp32,start,encode,10.59,0.0,bench_01,8192 rows; normals 90 ms; input 90 ms
+2026-12-04T16:15:55.474,fastmesh,cpu,fp32,start,decoder,10.17,2136.6,,
+2026-12-04T16:15:55.481,fastmesh,cpu,fp32,start,ready,75.60,2136.6,,rss 2684 MB
+2026-12-04T16:50:10.691,meshpad,cpu,fp32,start,encoder,4.24,1209.9,,
+2026-12-04T16:50:20.981,meshpad,cpu,fp32,start,encode,10.04,0.0,box_01,
+2026-12-04T16:50:31.611,meshpad,cpu,fp32,start,encode,10.63,0.0,chair_01,
+2026-12-04T16:50:42.266,meshpad,cpu,fp32,start,encode,10.65,0.0,table_01,
+2026-12-04T16:50:52.852,meshpad,cpu,fp32,start,encode,10.58,0.0,bookcase_01,
+2026-12-04T16:51:03.491,meshpad,cpu,fp32,start,encode,10.64,0.0,lamp_01,
+2026-12-04T16:51:14.020,meshpad,cpu,fp32,start,encode,10.53,0.0,bench_01,
+2026-12-04T16:51:19.818,meshpad,cpu,fp32,start,decoder,5.72,1350.5,,
+2026-12-04T16:51:19.819,meshpad,cpu,fp32,start,ready,73.99,1350.5,,rss 1955 MB
+2026-12-04T16:53:56.306,meshpad,cpu,fp32,start,encoder,3.86,1209.9,,
+2026-12-04T16:54:05.222,meshpad,cpu,fp32,start,encode,8.67,0.0,box_01,
+2026-12-04T16:54:13.913,meshpad,cpu,fp32,start,encode,8.69,0.0,chair_01,
+2026-12-04T16:54:22.560,meshpad,cpu,fp32,start,encode,8.65,0.0,table_01,
+2026-12-04T16:54:31.395,meshpad,cpu,fp32,start,encode,8.83,0.0,bookcase_01,
+2026-12-04T16:54:41.901,meshpad,cpu,fp32,start,encode,10.50,0.0,lamp_01,
+2026-12-04T16:54:52.386,meshpad,cpu,fp32,start,encode,10.48,0.0,bench_01,
+2026-12-04T16:54:57.578,meshpad,cpu,fp32,start,decoder,5.11,1350.5,,
+2026-12-04T16:54:57.581,meshpad,cpu,fp32,start,ready,65.59,1350.5,,rss 2006 MB
+2026-12-04T17:09:00.915,meshinpainting,gpu,fp32,start,encoder,10.77,1208.7,,
+2026-12-04T17:09:09.406,meshinpainting,gpu,fp32,start,encode,8.25,0.0,box_01,
+2026-12-04T17:09:17.337,meshinpainting,gpu,fp32,start,encode,7.93,0.0,chair_01,
+2026-12-04T17:09:24.849,meshinpainting,gpu,fp32,start,encode,7.51,0.0,table_01,
+2026-12-04T17:09:32.296,meshinpainting,gpu,fp32,start,encode,7.45,0.0,bookcase_01,
+2026-12-04T17:09:39.807,meshinpainting,gpu,fp32,start,encode,7.51,0.0,lamp_01,
+2026-12-04T17:09:47.303,meshinpainting,gpu,fp32,start,encode,7.50,0.0,bench_01,
+2026-12-04T17:09:51.238,meshinpainting,gpu,fp32,start,decoder,3.93,653.6,,
+2026-12-04T17:09:51.241,meshinpainting,gpu,fp32,start,ready,61.70,653.6,,rss 769 MB
+2026-12-04T17:30:31.402,meshpad,gpu,fp32,start,encoder,4.75,1209.9,,
+2026-12-04T17:30:39.209,meshpad,gpu,fp32,start,encode,7.56,0.0,box_01,
+2026-12-04T17:30:46.666,meshpad,gpu,fp32,start,encode,7.46,0.0,chair_01,
+2026-12-04T17:30:54.137,meshpad,gpu,fp32,start,encode,7.47,0.0,table_01,
+2026-12-04T17:31:01.613,meshpad,gpu,fp32,start,encode,7.48,0.0,bookcase_01,
+2026-12-04T17:31:09.180,meshpad,gpu,fp32,start,encode,7.57,0.0,lamp_01,
+2026-12-04T17:31:16.652,meshpad,gpu,fp32,start,encode,7.47,0.0,bench_01,
+2026-12-04T17:31:24.914,meshpad,gpu,fp32,start,decoder,8.25,1350.5,,
+2026-12-04T17:31:24.915,meshpad,gpu,fp32,start,ready,58.72,1350.5,,rss 815 MB
+2026-12-07T11:38:17.149,meshinpainting,cpu,fp32,start,encoder,3.80,1208.7,,
+2026-12-07T11:38:26.028,meshinpainting,cpu,fp32,start,encode,8.63,0.0,box_01,
+2026-12-07T11:38:34.512,meshinpainting,cpu,fp32,start,encode,8.48,0.0,chair_01,
+2026-12-07T11:38:43.080,meshinpainting,cpu,fp32,start,encode,8.57,0.0,table_01,
+2026-12-07T11:38:51.582,meshinpainting,cpu,fp32,start,encode,8.50,0.0,bookcase_01,
+2026-12-07T11:39:01.923,meshinpainting,cpu,fp32,start,encode,10.34,0.0,lamp_01,
+2026-12-07T11:39:12.314,meshinpainting,cpu,fp32,start,encode,10.39,0.0,bench_01,
+2026-12-07T11:39:15.979,meshinpainting,cpu,fp32,start,decoder,3.58,653.6,,
+2026-12-07T11:39:15.979,meshinpainting,cpu,fp32,start,ready,63.10,653.6,,rss 1084 MB
+2026-12-09T11:10:24.119,meshinpainting,cpu,fp32,start,encoder,4.47,1208.7,,
+2026-12-09T11:10:31.475,meshinpainting,cpu,fp32,start,encode,7.13,0.0,box_01,
+2026-12-09T11:10:38.474,meshinpainting,cpu,fp32,start,encode,7.00,0.0,chair_01,
+2026-12-09T11:10:45.601,meshinpainting,cpu,fp32,start,encode,7.13,0.0,table_01,
+2026-12-09T11:10:52.521,meshinpainting,cpu,fp32,start,encode,6.92,0.0,bookcase_01,
+2026-12-09T11:10:59.441,meshinpainting,cpu,fp32,start,encode,6.92,0.0,lamp_01,
+2026-12-09T11:11:06.277,meshinpainting,cpu,fp32,start,encode,6.84,0.0,bench_01,
+2026-12-09T11:11:09.672,meshinpainting,cpu,fp32,start,decoder,3.34,653.6,,
+2026-12-09T11:11:09.672,meshinpainting,cpu,fp32,start,ready,50.47,653.6,,rss 1239 MB
+2026-12-09T11:40:56.588,meshinpainting,cpu,fp32,start,encoder,3.51,1208.7,,
+2026-12-09T11:41:05.257,meshinpainting,cpu,fp32,start,encode,8.42,0.0,box_01,
+2026-12-09T11:41:13.672,meshinpainting,cpu,fp32,start,encode,8.42,0.0,chair_01,
+2026-12-09T11:41:22.089,meshinpainting,cpu,fp32,start,encode,8.42,0.0,table_01,
+2026-12-09T11:41:30.467,meshinpainting,cpu,fp32,start,encode,8.38,0.0,bookcase_01,
+2026-12-09T11:41:40.363,meshinpainting,cpu,fp32,start,encode,9.90,0.0,lamp_01,
+2026-12-09T11:41:50.528,meshinpainting,cpu,fp32,start,encode,10.16,0.0,bench_01,
+2026-12-09T11:42:00.727,meshinpainting,cpu,fp32,start,encode,10.20,0.0,cylinder_01,
+2026-12-09T11:42:10.909,meshinpainting,cpu,fp32,start,encode,10.18,0.0,microwave_01,
+2026-12-09T11:42:21.176,meshinpainting,cpu,fp32,start,encode,10.27,0.0,trashcan_01,
+2026-12-09T11:42:31.369,meshinpainting,cpu,fp32,start,encode,10.19,0.0,monitor_01,
+2026-12-09T11:42:41.602,meshinpainting,cpu,fp32,start,encode,10.23,0.0,laptop_01,
+2026-12-09T11:42:51.811,meshinpainting,cpu,fp32,start,encode,10.21,0.0,roundtable_01,
+2026-12-09T11:42:55.018,meshinpainting,cpu,fp32,start,decoder,3.13,653.6,,
+2026-12-09T11:42:55.019,meshinpainting,cpu,fp32,start,ready,122.37,653.6,,rss 1207 MB
+2026-12-09T11:53:53.497,meshinpainting,cpu,fp32,start,encoder,3.06,1208.7,,
+2026-12-09T11:54:02.384,meshinpainting,cpu,fp32,start,encode,8.64,0.0,box_01,
+2026-12-09T11:54:11.064,meshinpainting,cpu,fp32,start,encode,8.68,0.0,chair_01,
+2026-12-09T11:54:19.658,meshinpainting,cpu,fp32,start,encode,8.59,0.0,table_01,
+2026-12-09T11:54:28.378,meshinpainting,cpu,fp32,start,encode,8.72,0.0,bookcase_01,
+2026-12-09T11:54:38.383,meshinpainting,cpu,fp32,start,encode,10.00,0.0,lamp_01,
+2026-12-09T11:54:48.871,meshinpainting,cpu,fp32,start,encode,10.49,0.0,bench_01,
+2026-12-09T11:54:59.285,meshinpainting,cpu,fp32,start,encode,10.41,0.0,cylinder_01,
+2026-12-09T11:55:09.748,meshinpainting,cpu,fp32,start,encode,10.46,0.0,microwave_01,
+2026-12-09T11:55:20.063,meshinpainting,cpu,fp32,start,encode,10.31,0.0,trashcan_01,
+2026-12-09T11:55:30.433,meshinpainting,cpu,fp32,start,encode,10.37,0.0,monitor_01,
+2026-12-09T11:55:40.774,meshinpainting,cpu,fp32,start,encode,10.34,0.0,laptop_01,
+2026-12-09T11:55:51.252,meshinpainting,cpu,fp32,start,encode,10.48,0.0,roundtable_01,
+2026-12-09T11:55:54.465,meshinpainting,cpu,fp32,start,decoder,3.14,653.6,,
+2026-12-09T11:55:54.467,meshinpainting,cpu,fp32,start,ready,124.45,653.6,,rss 1178 MB
