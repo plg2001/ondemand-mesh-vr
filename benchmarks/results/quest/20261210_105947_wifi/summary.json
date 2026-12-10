@@ -1,0 +1,28 @@
+{
+ "session": "20261210_105947_wifi",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshinpainting",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-10T11:00:20",
+ "duration_s": 18.208852529525757,
+ "ready_s": null,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "objects": [
+  {
+   "id": "box_01",
+   "seconds": 3.5696999999999997,
+   "tokens": null,
+   "steps": 14,
+   "step_ms": null,
+   "triangles": 12,
+   "fscore": 0.3538,
+   "mesh": "meshes/27826374_box_01.glb"
+  }
+ ]
+}

@@ -1,0 +1,2 @@
+timestamp,request_id,source,object_id,status,backend,model,points_in,bytes_in,bytes_out,vertices,triangles,queue_ms,preprocess_ms,inference_ms,postprocess_ms,export_ms,server_ms,decode_steps,detail,client,user_agent,quality_ms,fscore,precision,recall,chamfer_l2,mesh_file,t_epoch,batch_mean,batch_max
+2026-12-10T11:00:28.151,27826374,client,box_01,ok,model,meshinpainting,0,1038,1936,8,12,0.2,0.0,3352.7,36.7,4.8,3465.6,14,,192.168.1.8,"UnityPlayer/6000.3.26f1 (UnityWebRequest/1.0, libcurl/8.20.0-DEV)",67.4,0.3538,0.3430,0.3654,0.000480,27826374_box_01.glb,1796896828.153,,

@@ -1,0 +1,48 @@
+{
+ "session": "20261210_105352_wifi",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshinpainting",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-10T10:54:36",
+ "duration_s": 72.43012380599976,
+ "ready_s": null,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "objects": [
+  {
+   "id": "chair_01",
+   "seconds": 26.5145,
+   "tokens": null,
+   "steps": 320,
+   "step_ms": null,
+   "triangles": 184,
+   "fscore": 0.3204,
+   "mesh": "meshes/84907ab4_chair_01.glb"
+  },
+  {
+   "id": "box_01",
+   "seconds": 3.9434,
+   "tokens": null,
+   "steps": 14,
+   "step_ms": null,
+   "triangles": 12,
+   "fscore": 0.3538,
+   "mesh": "meshes/45d759f8_box_01.glb"
+  },
+  {
+   "id": "bench_01",
+   "seconds": 22.2215,
+   "tokens": null,
+   "steps": 220,
+   "step_ms": null,
+   "triangles": 113,
+   "fscore": 0.1164,
+   "mesh": "meshes/86b093e3_bench_01.glb"
+  }
+ ]
+}

@@ -1,0 +1,7 @@
+{"t": 1796896835.564, "object": "cylinder_01", "event": "requested", "where": "edge"}
+{"t": 1796896835.674, "object": "roundtable_01", "event": "requested", "where": "edge"}
+{"t": 1796896835.777, "object": "box_01", "event": "requested", "where": "edge"}
+{"t": 1796896839.595, "object": "box_01", "event": "done", "seconds": 3.5, "triangles": 12, "view_s": 4.0}
+{"t": 1796896839.596, "object": "box_01", "event": "done", "view_s": 4.031}
+{"t": 1796896839.612, "object": "bench_01", "event": "requested", "where": "edge"}
+{"t": 1796896839.712, "object": "chair_01", "event": "requested", "where": "edge"}
