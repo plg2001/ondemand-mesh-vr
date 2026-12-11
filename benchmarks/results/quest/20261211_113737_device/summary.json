@@ -1,0 +1,40 @@
+{
+ "session": "20261211_113737_device",
+ "label": "prova Quest 2, log riavviato",
+ "headset": "Quest 2",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "cpu",
+ "precision": "fp32",
+ "started": "2026-12-11T11:37:38",
+ "duration_s": 99.4054741859436,
+ "ready_s": 23.91,
+ "app_rss_mb": 1299.5,
+ "fps": {
+  "generating_median": 19.5,
+  "idle_median": 72.0
+ },
+ "objects": [
+  {
+   "id": "box_01",
+   "seconds": 2.9794,
+   "tokens": 43,
+   "steps": 14,
+   "step_ms": 105.7,
+   "triangles": 12,
+   "fscore": 0.35382240417872524,
+   "mesh": "meshes/20261211_113822_box_01_a1.obj"
+  },
+  {
+   "id": "lamp_01",
+   "seconds": 9.6011,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": 98.5,
+   "triangles": 44,
+   "fscore": 0.3887271640998407,
+   "mesh": "meshes/20261211_113831_lamp_01_a1.obj"
+  }
+ ]
+}

@@ -714,16 +714,54 @@ def fetch_meshes(base_url: str, server_log: Path, dest: Path) -> int:
     return fetched
 
 
+class LogcatFollower:
+    """The lines of `adb logcat ...` until stop(). adb ends the stream when the cable link drops (the Quest restarts
+    its USB link when it asks for access to its files): it is started again, from the newest line."""
+    RETRY_S = 2.0
+
+    def __init__(self, adb: Adb, options: list, on_drop: Optional[Callable[[], None]] = None):
+        self.cmd = [adb.path, "logcat", "-T", "1", *options]
+        self.on_drop = on_drop
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.proc = self._spawn()
+
+    def _spawn(self) -> subprocess.Popen:
+        return subprocess.Popen(self.cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                encoding="utf-8", errors="replace")
+
+    def lines(self):
+        while True:
+            yield from self.proc.stdout
+            if self.stopped.is_set():
+                return
+            if self.on_drop:
+                self.on_drop()
+            if self.stopped.wait(self.RETRY_S):
+                return
+            with self.lock:
+                if self.stopped.is_set():
+                    return
+                self.proc = self._spawn()  # waits for the device by itself
+
+    def stop(self) -> None:
+        with self.lock:
+            self.stopped.set()
+            if self.proc.poll() is None:
+                self.proc.terminate()
+
+
 class FpsRecorder:
     """Follows `adb logcat -v epoch -s VrApi` and appends one fps.csv row per FPS line, with the process name
     (several processes log VrApi lines: the system menu at 90 Hz, the app at 72 Hz, ...)."""
 
-    def __init__(self, adb: Adb, out: Path, package: str):
-        self.adb, self.out, self.package = adb, out, package
+    def __init__(self, adb: Adb, out: Path, package: str, on_drop: Optional[Callable[[], None]] = None):
+        self.adb, self.out, self.package, self.on_drop = adb, out, package, on_drop
         self.names: dict[int, str] = {}
         self.last_app: Optional[dict] = None
+        self.last_app_at = 0.0  # when the app's last line arrived (PC clock): old = closed, standby or cable
         self.rows = 0
-        self.proc: Optional[subprocess.Popen] = None
+        self.follower: Optional[LogcatFollower] = None
         self.thread: Optional[threading.Thread] = None
 
     def process_name(self, pid: int) -> str:
@@ -735,11 +773,15 @@ class FpsRecorder:
             self.names.setdefault(pid, "?")
         return self.names[pid]
 
+    def _dropped(self) -> None:
+        self.last_app = None
+        print("[session] the cable link dropped (did the headset ask for access to its files?): recording again",
+              flush=True)
+        if self.on_drop:
+            self.on_drop()
+
     def start(self) -> None:
-        # -T 1: start from the newest line, not from what is still in the buffer
-        self.proc = subprocess.Popen([self.adb.path, "logcat", "-T", "1", "-v", "epoch", "-s", "VrApi:I"],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                     encoding="utf-8", errors="replace")
+        self.follower = LogcatFollower(self.adb, ["-v", "epoch", "-s", "VrApi:I"], self._dropped)
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
@@ -747,7 +789,7 @@ class FpsRecorder:
         with self.out.open("w", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=FPS_FIELDS)
             w.writeheader()
-            for line in self.proc.stdout:
+            for line in self.follower.lines():
                 row = parse_vrapi_line(line)
                 if row is None:
                     continue
@@ -756,11 +798,11 @@ class FpsRecorder:
                 f.flush()
                 self.rows += 1
                 if row["process"] == self.package:
-                    self.last_app = row
+                    self.last_app, self.last_app_at = row, time.time()
 
     def stop(self) -> None:
-        if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
+        if self.follower:
+            self.follower.stop()
         if self.thread:
             self.thread.join(timeout=5)
 
@@ -780,7 +822,7 @@ class ProgressPrinter:
         self.adb = adb
         self.events = events
         self.on_done = on_done
-        self.proc: Optional[subprocess.Popen] = None
+        self.follower: Optional[LogcatFollower] = None
         self.thread: Optional[threading.Thread] = None
         self.done: set[str] = set()
 
@@ -854,19 +896,17 @@ class ProgressPrinter:
         return f"{when}{old.group(1)}: done (mesh {int(old.group(2)) / 1000:.1f} s after it came into view)" if old else None
 
     def start(self) -> None:
-        self.proc = subprocess.Popen([self.adb.path, "logcat", "-T", "1", "-v", "time", "-s", "Unity:I"],
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                     encoding="utf-8", errors="replace")
+        self.follower = LogcatFollower(self.adb, ["-v", "time", "-s", "Unity:I"])
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
     def _run(self) -> None:
-        for line in self.proc.stdout:
+        for line in self.follower.lines():
             self.handle(line)
 
     def stop(self) -> None:
-        if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
+        if self.follower:
+            self.follower.stop()
         if self.thread:
             self.thread.join(timeout=5)
 
@@ -881,6 +921,39 @@ def set_wear_sensor(adb: Adb, on: bool) -> None:
     if not on:
         adb.shell("input", "keyevent", "KEYCODE_WAKEUP")  # turning the sensor off does not wake a headset in standby
     adb.shell("am", "broadcast", "-a", WEAR_SENSOR_ON if on else WEAR_SENSOR_OFF)
+
+
+def warm_up_quality(scene: str) -> None:
+    """Loads what the F-score needs (numpy, open3d, scipy) now, in the main thread, by computing one on a throw-away
+    tetrahedron. On Windows the same imports made later by the progress thread hang while the main thread waits for
+    Enter on a pipe (EdgeControl, any script): meshes, events and progress lines then stop until the session ends."""
+    ref = next(iter(sorted((ROOT / "data" / "scenes" / scene).glob("*_ref.npy"))), None)
+    if ref is None:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        mesh = Path(tmp) / f"00000000_000000_{ref.name[:-len('_ref.npy')]}_a1.obj"
+        mesh.write_text("v 0 0 0\nv 1 0 0\nv 0 1 0\nv 0 0 1\n"
+                        "f 1 3 2\nf 1 2 4\nf 1 4 3\nf 2 3 4\n", encoding="utf-8")
+        try:
+            object_quality(mesh, scene)
+        except Exception as e:  # the session still measures times; the accuracy comes with the summary
+            print(f"[session] accuracy not available during the session ({e})", flush=True)
+
+
+def wait_for_headset(adb: Adb, seconds: float = 120) -> bool:
+    """True when the headset answers; one that is away (cable) is waited for, so its files can still be copied."""
+    if adb.device()[0] == "device":
+        return True
+    print(f"The headset does not answer: check the cable (waiting up to {seconds:.0f} s)...", flush=True)
+    try:
+        adb.run("wait-for-device", timeout=seconds)
+    except subprocess.TimeoutExpired:
+        pass
+    if adb.device()[0] == "device":
+        return True
+    print("Still no headset: its timings and meshes stay on it (the CSVs add up: the next session's copy has them), "
+          "but this session is saved without them. Check the cable.")
+    return False
 
 
 def wait_for_server(url: str, seconds: float = 30) -> bool:
@@ -1035,10 +1108,16 @@ def cmd_session(adb: Adb, args) -> int:
 
     # 3. fps, then a fresh start of the app (it reads the server address at start)
     started = time.time()
-    fps = FpsRecorder(adb, dest / "fps.csv", package)
+    def relink() -> None:  # a restarted USB link also loses the tunnel to the server
+        if args.link == "usb":
+            adb.run("wait-for-device", timeout=120)
+            adb.run("reverse", f"tcp:{args.port}", f"tcp:{args.port}")
+
+    fps = FpsRecorder(adb, dest / "fps.csv", package, on_drop=relink)
     fps.start()
     on_done = None
     if args.link == "device":  # each mesh comes to the PC as soon as it is done, with its accuracy
+        warm_up_quality(args.scene)
         def on_done(e: dict) -> dict:
             path = pull_object_mesh(adb, package, e["object"], dest / "meshes")
             if path is not None:
@@ -1062,7 +1141,11 @@ def cmd_session(adb: Adb, args) -> int:
     def report_fps():
         while not stop.wait(10):
             row = fps.last_app
-            if row:
+            if row and time.time() - fps.last_app_at > 15:
+                print(f"[session] {time.time() - started:4.0f} s, no fps from the app for "
+                      f"{time.time() - fps.last_app_at:.0f} s: closed, in standby, or the headset is asking something",
+                      flush=True)
+            elif row:
                 print(f"[session] {time.time() - started:4.0f} s, app fps {row['fps']}/{row['fps_target']}",
                       flush=True)
             else:
@@ -1080,6 +1163,7 @@ def cmd_session(adb: Adb, args) -> int:
     stop.set()
     fps.stop()
     progress.stop()
+    wait_for_headset(adb)  # the sensor and the files need it
     set_wear_sensor(adb, on=True)
     print("Wear sensor back on.")
 

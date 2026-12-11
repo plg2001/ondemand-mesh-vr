@@ -1,0 +1,9 @@
+{"t": 1796985499.102, "object": "chair_01", "event": "requested", "where": "headset"}
+{"t": 1796985499.106, "object": "microwave_01", "event": "requested", "where": "headset"}
+{"t": 1796985499.107, "object": "cylinder_01", "event": "requested", "where": "headset"}
+{"t": 1796985499.108, "object": "box_01", "event": "requested", "where": "headset"}
+{"t": 1796985500.724, "object": "box_01", "event": "generating", "seconds": 1.6, "tokens": 3, "steps": 1}
+{"t": 1796985501.759, "object": "box_01", "event": "generating", "seconds": 2.7, "tokens": 33, "steps": 11}
+{"t": 1796985502.094, "object": "box_01", "event": "done", "seconds": 3.0, "tokens": 43, "steps": 14, "triangles": 12, "view_s": 26.4, "mesh": "meshes/20261211_113822_box_01_a1.obj", "fscore": 0.35382240417872524}
+{"t": 1796985502.095, "object": "box_01", "event": "done", "view_s": 26.353, "mesh": "meshes/20261211_113822_box_01_a1.obj", "fscore": 0.35382240417872524}
+{"t": 1796985502.114, "object": "lamp_01", "event": "requested", "where": "headset"}

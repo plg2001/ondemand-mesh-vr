@@ -1,0 +1,37 @@
+{
+  "label": "prova Quest 2",
+  "link": "device",
+  "server_url": null,
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1796984301.129714,
+  "ended_pc": 1796984982.0241249,
+  "clock_offset_s": {
+    "start": 8.943,
+    "end": 8.965
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "(no server)",
+  "app_restarted": true,
+  "fps_rows": 315,
+  "ondevice": {
+    "model": "meshinpainting",
+    "package": "ondevice/meshinpainting",
+    "backend": "cpu",
+    "precision": "fp32",
+    "encoder": "start",
+    "speculator": true,
+    "sync_readback": false,
+    "max_new_tokens": 4000,
+    "time_budget_s": 300,
+    "attempts": 1,
+    "seed": 0,
+    "scene": "demo_room",
+    "objects": [
+      "box_01",
+      "lamp_01",
+      "laptop_01"
+    ],
+    "all_objects": true
+  }
+}

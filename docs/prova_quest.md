@@ -20,6 +20,15 @@
 L'etichetta resta scritta finché non la si cambia: cambiarla quando cambia la prova. Se è sbagliata, in Risultati
 si seleziona la sessione e si preme **Etichetta…**.
 
+## Durante la sessione (visto il 11 dicembre sul Quest 2)
+
+- Appena parte, **indossare il visore** e confermare il confine (Guardian) se lo chiede, poi appoggiarlo rivolto
+  verso la stanza e **non spostarlo più**: se lo si sposta il confine torna a chiedere conferma e l'app si ferma.
+- **Non premere il tasto Meta** né aprire menu: «Esci» chiude l'app.
+- Se compare **«Consentire l'accesso ai dati»** (trasferimento file USB), il cavo si riavvia per un momento: la
+  sessione scrive «the cable link dropped» e riprende da sola.
+- Se la console scrive «no fps from the app for … s», il visore è in standby o sta chiedendo qualcosa: guardarci.
+
 ## Cosa aspettarsi (misurato sul Quest 2, da rimisurare sul suo)
 
 | Prova | Tempo per oggetto |

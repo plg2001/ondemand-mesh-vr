@@ -339,3 +339,78 @@ def test_events_go_to_a_json_lines_file(tmp_path):
     assert [r["event"] for r in rows] == ["requested", "generating", "done"]
     assert rows[2]["fscore"] == 0.5 and rows[2]["mesh"] == "meshes/x.obj"
     assert [g["event"] for g in got] == ["done"]
+
+
+VRAPI = "         1794393384.004  8362  9205 I VrApi   : FPS=19/72,Stale=0,App=6.31ms\n"
+
+
+def test_recording_starts_again_when_the_cable_link_drops(tmp_path, monkeypatch):
+    # the Quest restarts its USB link when it asks for access to its files: adb logcat ends in mid session
+    spawned, dropped = [], []
+
+    class Proc:
+        def __init__(self, lines):
+            self.stdout = iter(lines)
+
+        def poll(self):
+            return 0
+
+        def terminate(self):
+            pass
+
+    def popen(cmd, **kw):
+        spawned.append(cmd)
+        return Proc([VRAPI] if len(spawned) <= 2 else [])
+
+    class FakeAdb:
+        path = "adb"
+
+        def shell(self, *args):
+            return "PID NAME\n8362 com.example.app"
+
+    monkeypatch.setattr(quest.subprocess, "Popen", popen)
+    monkeypatch.setattr(quest.LogcatFollower, "RETRY_S", 0.01)
+    fps = quest.FpsRecorder(FakeAdb(), tmp_path / "fps.csv", "com.example.app", on_drop=lambda: dropped.append(1))
+    fps.start()
+    deadline = quest.time.time() + 5
+    while fps.rows < 2 and quest.time.time() < deadline:
+        quest.time.sleep(0.01)
+    fps.stop()
+    assert fps.rows == 2 and dropped
+    assert len((tmp_path / "fps.csv").read_text(encoding="utf-8").splitlines()) == 3  # one header, both rows
+
+
+def test_session_end_waits_for_a_headset_that_is_away(capsys):
+    class FakeAdb:
+        def __init__(self, states):
+            self.states, self.waited = states, []
+
+        def device(self):
+            return self.states.pop(0), "SERIAL"
+
+        def run(self, *args, **kw):
+            self.waited.append(args)
+
+    here = FakeAdb(["device"])
+    assert quest.wait_for_headset(here) and not here.waited and capsys.readouterr().out == ""
+    back = FakeAdb(["none", "device"])
+    assert quest.wait_for_headset(back) and back.waited == [("wait-for-device",)]
+    gone = FakeAdb(["none", "none"])
+    assert not quest.wait_for_headset(gone)
+    assert "cable" in capsys.readouterr().out
+
+
+def test_accuracy_libraries_are_loaded_before_the_session_waits_for_enter(tmp_path, monkeypatch):
+    # Windows: importing numpy/open3d in the progress thread while the main thread waits on stdin hangs until Enter
+    scene = tmp_path / "data" / "scenes" / "room"
+    scene.mkdir(parents=True)
+    (scene / "box_01_ref.npy").write_bytes(b"")
+    seen = []
+    monkeypatch.setattr(quest, "ROOT", tmp_path)
+    monkeypatch.setattr(quest, "object_quality", lambda path, name: seen.append((path.name, name, path.read_text())))
+    quest.warm_up_quality("room")
+    assert [(n, s) for n, s, _ in seen] == [("00000000_000000_box_01_a1.obj", "room")]
+    assert seen[0][2].count("\nf ") == 4  # a closed shape with triangles: the whole computation runs
+    quest.warm_up_quality("no_such_room")  # nothing to warm up, nothing raised
+    source = (Path(__file__).resolve().parents[1] / "tools" / "quest" / "quest.py").read_text(encoding="utf-8")
+    assert source.index("warm_up_quality(args.scene)") < source.index("progress.start()")

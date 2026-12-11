@@ -1,0 +1,50 @@
+{
+ "session": "20261211_111820_device",
+ "label": "prova Quest 2",
+ "headset": "Quest 2",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "cpu",
+ "precision": "fp32",
+ "started": "2026-12-11T11:18:21",
+ "duration_s": 680.8944108486176,
+ "ready_s": 35.05,
+ "app_rss_mb": 1323.0,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 23.0
+ },
+ "objects": [
+  {
+   "id": "box_01",
+   "seconds": 3.3844000000000003,
+   "tokens": 43,
+   "steps": 14,
+   "step_ms": 120.4,
+   "triangles": 12,
+   "fscore": 0.35382240417872524,
+   "mesh": "meshes/20261211_112456_box_01_a1.obj"
+  },
+  {
+   "id": "lamp_01",
+   "seconds": 11.8642,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": 125.0,
+   "triangles": 44,
+   "fscore": 0.3887271640998407,
+   "mesh": "meshes/20261211_112508_lamp_01_a1.obj"
+  },
+  {
+   "id": "laptop_01",
+   "seconds": 44.5755,
+   "tokens": 885,
+   "steps": 342,
+   "step_ms": 126.1,
+   "triangles": 127,
+   "fscore": 0.03262520775623269,
+   "mesh": "meshes/20261211_112552_laptop_01_a1.obj"
+  }
+ ]
+}
