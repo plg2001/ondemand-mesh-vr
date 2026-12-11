@@ -47,7 +47,9 @@ sealed class ReportView : Control
     }
 
     /// <summary>"MeshInPainting sul visore, CPU fp32", "MeshPad sull'Edge, Wi-Fi".</summary>
-    public static string Describe(SessionReport r)
+    public static string Describe(SessionReport r) => (r.Label.Length > 0 ? r.Label + ": " : "") + What(r);
+
+    static string What(SessionReport r)
     {
         var model = SessionPage.ModelName(r.Model.Length > 0 ? r.Model : "?");
         if (r.OnHeadset) return $"{model} sul visore" + (r.Backend.Length > 0 ? $", {r.Backend.ToUpperInvariant()} {r.Precision}" : "");

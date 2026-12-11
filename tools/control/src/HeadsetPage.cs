@@ -25,7 +25,7 @@ sealed class HeadsetPage : Page
     Label lblName, lblState, lblDetail, lblApk, lblApkHint;
     Readout rBattery, rTemp, rMemory, rStorage, rFps;
     PackageList packages;
-    FlatButton btnInstall, btnPickApk, btnStartApp, btnRestartApp, btnStopApp, btnRefresh, btnCheck, btnLinkWifi,
+    FlatButton btnPrepare, btnInstall, btnPickApk, btnStartApp, btnRestartApp, btnStopApp, btnRefresh, btnCheck, btnLinkWifi,
                btnLinkUsb, btnLinkOther, btnLogs, btnStopLogs, btnPull, btnClear;
     TextBox tbOther;
     string apk;
@@ -78,7 +78,11 @@ sealed class HeadsetPage : Page
         // what can be done with it
         lblApk = Make.Label("", Theme.Ui, Theme.Ink, 420);
         lblApkHint = Make.Label("", Theme.Ui, Theme.AmberInk, 420);
-        btnInstall = new FlatButton("Installa e avvia", Look.Start);
+        btnPrepare = new FlatButton("Prepara il visore", Look.Start);
+        btnPrepare.Click += (s, e) => Prepare();
+        tips.SetToolTip(btnPrepare, "quest.py prepare: installa l'APK e copia tutti i modelli di questo PC (per un visore nuovo; " +
+                                    "qualche minuto).");
+        btnInstall = new FlatButton("Installa e avvia");
         btnPickApk = new FlatButton("Altro APK…");
         btnStartApp = new FlatButton("Avvia");
         btnRestartApp = new FlatButton("Riavvia");
@@ -89,7 +93,7 @@ sealed class HeadsetPage : Page
         btnRestartApp.Click += (s, e) => AppAction("Riavvio dell'app", $"am force-stop {App.Monitors.Package}", StartCommand());
         btnStopApp.Click += (s, e) => AppAction("Chiusura dell'app", $"am force-stop {App.Monitors.Package}");
         tips.SetToolTip(btnInstall, "quest.py install --run: installa l'APK (circa un minuto) e avvia l'app.");
-        var appSection = Make.Section("App sul visore", lblApk, lblApkHint, Make.Row(btnInstall, btnPickApk),
+        var appSection = Make.Section("App sul visore", lblApk, lblApkHint, Make.Row(btnPrepare, btnInstall, btnPickApk),
                                       Make.Row(btnStartApp, btnRestartApp, btnStopApp));
 
         btnLinkWifi = new FlatButton("Wi-Fi di questo PC");
@@ -156,6 +160,17 @@ sealed class HeadsetPage : Page
         }
         var extra = apk.Equals(App.Repo.DefaultApk, StringComparison.OrdinalIgnoreCase) ? new string[0] : new[] { "--apk", apk };
         Quest("Installazione dell'app", "install", new[] { "--run" }.Concat(extra).ToArray());
+    }
+
+    void Prepare()
+    {
+        if (!File.Exists(apk))
+        {
+            Install();  // says the APK is missing and how to build it
+            return;
+        }
+        var extra = apk.Equals(App.Repo.DefaultApk, StringComparison.OrdinalIgnoreCase) ? new string[0] : new[] { "--apk", apk };
+        Quest("Preparazione del visore", "prepare", extra);
     }
 
     void PickApk()
@@ -296,7 +311,7 @@ sealed class HeadsetPage : Page
         lblApkHint.Visible = hint.Length > 0;
 
         bool commandsFree = !App.IsRunning(ConsoleKind.Commands), session = App.IsRunning(ConsoleKind.Session);
-        btnInstall.Enabled = device && apkExists && commandsFree && !session;
+        btnInstall.Enabled = btnPrepare.Enabled = device && apkExists && commandsFree && !session;
         bool canDrive = device && h.Installed == true && App.Monitors.Package != null;
         btnStartApp.Enabled = canDrive && h.Running != true;
         btnRestartApp.Enabled = canDrive;

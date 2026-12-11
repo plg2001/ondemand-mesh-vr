@@ -20,6 +20,7 @@ sealed class ResultsPage : Page
     {
         public string Dir;
         public DateTime? When;
+        public string Label = "";
         public string Where = "";        // device | wifi | usb | "" (unknown)
         public string Model = "unknown"; // meshpad | meshinpainting | meshanything | fastmesh | treemeshgpt | classical | mock | other | unknown
         public string Detail = "";       // the list's Modello column
@@ -39,7 +40,7 @@ sealed class ResultsPage : Page
     ReportView report;
     readonly Dictionary<string, (DateTime Stamp, SessionReport Report)> reports = new Dictionary<string, (DateTime, SessionReport)>();
     Dictionary<string, string> labels = new Dictionary<string, string>();
-    FlatButton btnFolder, btnSummary, btnRegenerate, btnPull, btnDelete;
+    FlatButton btnFolder, btnSummary, btnRegenerate, btnPull, btnDelete, btnLabel, btnExport;
     ComboBox cbModel, cbWhere, cbObjects, cbDay;
     Label lblCount;
     List<Session> sessions = new List<Session>();
@@ -66,7 +67,7 @@ sealed class ResultsPage : Page
         filters.Margin = new Padding(0, 0, 0, Theme.S(8));
 
         list = new SmoothListView { Dock = DockStyle.Fill, CheckBoxes = true };  // the boxes choose what «Cancella» deletes
-        foreach (var (title, width) in new[] { ("Data", 108), ("Dove", 80), ("Modello", 156), ("Oggetti", 74) })
+        foreach (var (title, width) in new[] { ("Data", 108), ("Etichetta", 104), ("Dove", 80), ("Modello", 156), ("Oggetti", 74) })
             list.Columns.Add(title, Theme.S(width));
         list.SelectedIndexChanged += (s, e) => ShowSelected();
         list.ItemChecked += (s, e) =>
@@ -90,6 +91,10 @@ sealed class ResultsPage : Page
         btnFolder = new FlatButton("Apri la cartella");
         btnSummary = new FlatButton("Apri summary.md");
         btnRegenerate = new FlatButton("Rigenera il riassunto");
+        btnLabel = new FlatButton("Etichetta…");
+        btnExport = new FlatButton("Esporta misure");
+        btnLabel.Click += (s, e) => EditLabel();
+        btnExport.Click += (s, e) => ExportMeasures();
         btnPull = new FlatButton("Copia i CSV dal visore");
         var btnAll = new FlatButton("Tutte le sessioni", Look.Link);
         var btnReload = new FlatButton("Aggiorna");
@@ -108,7 +113,7 @@ sealed class ResultsPage : Page
         // what acts on the selected session, then what does not
         btnRegenerate.Margin = new Padding(0, 0, Theme.S(24), Theme.S(6));
         btnPull.Margin = new Padding(0, 0, Theme.S(24), Theme.S(6));
-        var actions = Make.Row(btnFolder, btnSummary, btnRegenerate, btnDelete, btnPull, btnReload, btnAll);
+        var actions = Make.Row(btnFolder, btnSummary, btnLabel, btnRegenerate, btnDelete, btnExport, btnPull, btnReload, btnAll);
         actions.Margin = new Padding(0, Theme.S(10), 0, 0);
 
         var root = Make.Column(
@@ -186,6 +191,7 @@ sealed class ResultsPage : Page
                 var item = new ListViewItem(new[]
                 {
                     s.When?.ToString("dd/MM/yy HH:mm") ?? Path.GetFileName(s.Dir),
+                    s.Label,
                     WhereNames.FirstOrDefault(w => w.Key == s.Where).Text ?? "–",
                     s.Detail, s.Objects,
                 })
@@ -320,6 +326,7 @@ sealed class ResultsPage : Page
             s.Detail = "solo CSV del visore";
             return s;
         }
+        s.Label = Json.Str(json, "label") ?? "";
         var link = Json.Str(json, "link");
         if (!string.IsNullOrEmpty(link)) s.Where = link;
         if (json.TryGetValue("ondevice", out var od) && od is Dictionary<string, object> device)
@@ -387,6 +394,7 @@ sealed class ResultsPage : Page
         var summary = dir == null ? null : Path.Combine(dir, "summary.md");
         btnSummary.Enabled = summary != null && File.Exists(summary);
         btnRegenerate.Enabled = dir != null && !App.IsRunning(ConsoleKind.Commands);
+        btnLabel.Enabled = dir != null && !App.IsRunning(ConsoleKind.Commands);
         var ticked = Checked.OrderBy(d => Path.GetFileName(d), StringComparer.Ordinal).ToList();
         try
         {
@@ -408,8 +416,53 @@ sealed class ResultsPage : Page
                       done => Reload(dir));
     }
 
+    /// <summary>Names the selected session (session.json and its summaries).</summary>
+    void EditLabel()
+    {
+        var dir = Selected;
+        if (dir == null) return;
+        var label = Ask("Etichetta della sessione", sessions.FirstOrDefault(s => s.Dir == dir)?.Label ?? "");
+        if (label == null) return;
+        App.RunPython(ConsoleKind.Commands, "Etichetta della sessione", new[] { "-m", "benchmarks.quest_report", dir, "--label=" + label },
+                      done => Reload(dir));
+    }
+
+    string Ask(string title, string value)
+    {
+        using var form = new Form
+        {
+            Text = title, FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent,
+            MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, BackColor = Theme.Sheet, Font = Theme.Ui,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = Theme.P(16, 14, 16, 12),
+        };
+        var box = Make.Text(320, value);
+        var ok = new FlatButton("Salva", Look.Start);
+        var cancel = new FlatButton("Annulla");
+        ok.Click += (s, e) => form.DialogResult = DialogResult.OK;
+        cancel.Click += (s, e) => form.DialogResult = DialogResult.Cancel;
+        box.KeyDown += (s, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) form.DialogResult = DialogResult.OK;
+            if (e.KeyCode == Keys.Escape) form.DialogResult = DialogResult.Cancel;
+        };
+        var stack = Make.Stack(box, Make.Row(ok, cancel));
+        stack.Location = new Point(form.Padding.Left, form.Padding.Top);
+        form.Controls.Add(stack);
+        return form.ShowDialog(App) == DialogResult.OK ? box.Text.Trim() : null;
+    }
+
+    /// <summary>Rewrites benchmarks\results\misure.csv from every session and opens it.</summary>
+    void ExportMeasures()
+    {
+        var table = Path.Combine(Path.GetDirectoryName(App.Repo.QuestResults), "misure.csv");
+        App.RunPython(ConsoleKind.Commands, "Tabella delle misure", new[] { "-m", "benchmarks.measures" },
+                      done => { if (File.Exists(table)) Shell.Open(table); });
+    }
+
     public override void StatusChanged()
     {
+        btnLabel.Enabled = Selected != null && !App.IsRunning(ConsoleKind.Commands);
+        btnExport.Enabled = !App.IsRunning(ConsoleKind.Commands);
         btnRegenerate.Enabled = Selected != null && !App.IsRunning(ConsoleKind.Commands);
         btnPull.Enabled = App.Headset.State == "device" && !App.IsRunning(ConsoleKind.Commands);
         UpdateDelete();

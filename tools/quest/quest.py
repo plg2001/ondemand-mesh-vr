@@ -449,6 +449,113 @@ def export_package(model: str, scene: Optional[str]) -> int:
     return subprocess.call(cmd, cwd=ROOT)
 
 
+def copy_files(adb: Adb, folder: Path, manifest: dict, names: list, remote_dir: str) -> Optional[int]:
+    """Copies a package's files that are not on the headset yet (same package id and size): how many were copied,
+    None when one could not be (why printed)."""
+    adb.shell("mkdir", "-p", remote_dir)
+    try:
+        remote_id = json.loads(remote_text(adb, f"{remote_dir}/manifest.json") or "{}").get("id")
+    except ValueError:
+        remote_id = None
+    pushed = 0
+    for name in names:
+        local = folder / name
+        size = local.stat().st_size
+        if remote_id == manifest["id"] and remote_size(adb, f"{remote_dir}/{name}") == size:
+            print(f"{name}: already on the headset ({size / 2**20:.0f} MB)")
+            continue
+        print(f"copying {name} ({size / 2**20:.0f} MB) to the headset...", flush=True)
+        t0 = time.time()
+        if subprocess.call([adb.path, "push", str(local), f"{remote_dir}/{name}"]) != 0:
+            print(f"Could not copy {name}: is there enough space on the headset? ('ondevice status')")
+            return None
+        print(f"  {size / 2**20 / max(time.time() - t0, 1e-3):.0f} MB/s", flush=True)
+        pushed += 1
+    return pushed
+
+
+def local_packages() -> list:
+    """The packages of this PC that can go to a headset: (model, folder, manifest, file names); the random-weights
+    ones (for the checks on this PC) are left out."""
+    found = []
+    for model in ONDEVICE_MODELS:
+        folder = ONDEVICE_PACKAGES / model
+        if not (folder / "manifest.json").exists():
+            continue
+        manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        if manifest.get("random_weights") or manifest.get("model", model) != model:
+            continue
+        names = [f["name"] for f in manifest["files"].values()]
+        if all((folder / n).exists() for n in names):
+            found.append((model, folder, manifest, names))
+    return found
+
+
+def free_bytes(adb: Adb) -> Optional[int]:
+    lines = adb.shell("df", "/sdcard").splitlines()
+    parts = lines[-1].split() if len(lines) > 1 else []
+    return int(parts[3]) * 1024 if len(parts) > 3 and parts[3].isdigit() else None
+
+
+def cmd_prepare(adb: Adb, args) -> int:
+    """Everything a headset needs, in one go (another person's Quest too): the app and every model packaged on this PC.
+    The app's mode is left as it is: a session, or `usb` / `wifi`, choose it."""
+    apk = Path(args.apk) if args.apk else APK
+    packages = local_packages()
+    print("On this PC:")
+    print(f"  APK: {apk.name}, built {dt.datetime.fromtimestamp(apk.stat().st_mtime):%d/%m %H:%M}"
+          if apk.exists() else f"  APK missing: {apk} (build it in Unity: Tools > Quest)")
+    for model, name in ONDEVICE_MODELS.items():
+        found = next((p for p in packages if p[0] == model), None)
+        if found:
+            print(f"  {name}: package ready ({sum((found[1] / n).stat().st_size for n in found[3]) / 2**30:.1f} GB)")
+        else:
+            print(f"  {name}: no package (python models/export_ondevice.py --model {model})")
+    addresses = lan_ipv4_addresses()
+    print(f"  Wi-Fi address of this PC: {addresses[0] if addresses else 'none (not connected to a network)'}")
+    if not apk.exists():
+        return 1
+    if args.pc_only:
+        return 0 if packages else 1
+
+    if not require_device(adb):
+        return 1
+    headset = adb.shell("getprop", "ro.product.model")
+    sdk = adb.shell("getprop", "ro.build.version.sdk")
+    package, min_sdk = project_android_settings()
+    print(f"headset: {headset}, Android API level {sdk}")
+    if min_sdk and sdk.isdigit() and int(sdk) < min_sdk:
+        print(f"PROBLEM: the app needs API level {min_sdk}: update the headset's software.")
+        return 1
+    files = app_files_dir(package)
+    needed = apk.stat().st_size * 2
+    for model, folder, manifest, names in packages:
+        needed += sum((folder / n).stat().st_size for n in names
+                      if remote_size(adb, f"{files}/{ONDEVICE_DIR}/{model}/{n}") != (folder / n).stat().st_size)
+    free = free_bytes(adb)
+    if free is not None:
+        print(f"space on the headset: {free / 2**30:.1f} GB free, {needed / 2**30:.1f} GB needed")
+        if free < needed:
+            print("Not enough space: free some in the headset's library, then run this again.")
+            return 1
+    if cmd_install(adb, argparse.Namespace(apk=str(apk), run=False)) != 0:
+        return 1
+    start_app(adb, package)  # the app creates its data folder at its first start
+    time.sleep(8)
+    adb.shell("am", "force-stop", package)
+    for model, folder, manifest, names in packages:
+        print(f"--- {ONDEVICE_MODELS[model]}", flush=True)
+        remote_dir = f"{files}/{ONDEVICE_DIR}/{model}"
+        if copy_files(adb, folder, manifest, names, remote_dir) is None:
+            return 1
+        if not push_text(adb, json.dumps(manifest, indent=2), f"{remote_dir}/manifest.json"):
+            print(f"Could not write {model}'s manifest on the headset.")
+            return 1
+    print(f"Ready: {headset} has the app and {len(packages)} models "
+          f"({', '.join(ONDEVICE_MODELS[p[0]] for p in packages) or 'none'}).")
+    return 0
+
+
 def push_package(adb: Adb, args, package: str) -> Optional[dict]:
     """Copies the model's package to the headset (only the files that differ) and writes ondevice.json with the
     settings in args: at its next start the app generates the meshes by itself. The settings, or None (why printed)."""
@@ -480,25 +587,9 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
         names.append(cond["name"])
         settings["conditions"] = cond["name"]
     remote_dir = f"{files}/{ONDEVICE_DIR}/{args.model}"
-    adb.shell("mkdir", "-p", remote_dir)
-    try:
-        remote_id = json.loads(remote_text(adb, f"{remote_dir}/manifest.json") or "{}").get("id")
-    except ValueError:
-        remote_id = None
-    pushed = 0
-    for name in names:
-        local = folder / name
-        size = local.stat().st_size
-        if remote_id == manifest["id"] and remote_size(adb, f"{remote_dir}/{name}") == size:
-            print(f"{name}: already on the headset ({size / 2**20:.0f} MB)")
-            continue
-        print(f"copying {name} ({size / 2**20:.0f} MB) to the headset...", flush=True)
-        t0 = time.time()
-        if subprocess.call([adb.path, "push", str(local), f"{remote_dir}/{name}"]) != 0:
-            print(f"Could not copy {name}: is there enough space on the headset? ('ondevice status')")
-            return None
-        print(f"  {size / 2**20 / max(time.time() - t0, 1e-3):.0f} MB/s", flush=True)
-        pushed += 1
+    pushed = copy_files(adb, folder, manifest, names, remote_dir)
+    if pushed is None:
+        return None
     if not push_text(adb, json.dumps(manifest, indent=2), f"{remote_dir}/manifest.json") or \
             not push_text(adb, json.dumps(settings, indent=2), f"{files}/{ONDEVICE_FILE}"):
         print("Could not write the settings on the headset: start the app once (it creates its data folder).")
@@ -995,6 +1086,7 @@ def cmd_session(adb: Adb, args) -> int:
     # 4. results
     offset_end = clock_offset(adb)
     server_offset_end = server_clock_offset(remote) if remote else None
+    info = {} if ondevice else server_health(remote or local)  # what served it, while it still answers
     if remote:
         shift = server_offset_start if server_offset_start is not None else 0.0
         try:
@@ -1015,7 +1107,7 @@ def cmd_session(adb: Adb, args) -> int:
         n = pull_ondevice_meshes(adb, package, dest / "meshes", started + (offset_start or 0.0), utc_offset)
         print(f"copied {n} meshes generated on the headset")
     model = adb.shell("getprop", "ro.product.model")
-    session = {"link": args.link, "server_url": url, "package": package, "headset": model,
+    session = {"label": args.label.strip(), "link": args.link, "server_url": url, "package": package, "headset": model,
                "started_pc": started, "ended_pc": ended,
                "clock_offset_s": {"start": offset_start, "end": offset_end},
                "headset_utc_offset_s": utc_offset,
@@ -1023,16 +1115,22 @@ def cmd_session(adb: Adb, args) -> int:
                "app_restarted": not args.no_restart, "fps_rows": fps.rows}
     if ondevice:
         session["ondevice"] = ondevice
+    if info:
+        session["server"] = {k: info.get(k) for k in ("label", "backend", "model", "variant", "device", "device_name",
+                                                      "precision", "budget_s", "objects") if k in info}
     if remote:
-        info = server_health(remote)
         session.update(server_remote=True, server_clock_offset_s={"start": server_offset_start,
-                                                                   "end": server_offset_end},
-                       server={k: info.get(k) for k in ("label", "backend", "model", "device_name", "precision",
-                                                        "budget_s", "objects") if k in info})
+                                                                   "end": server_offset_end})
     (dest / "session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
     out = write_report(dest)
     print(f"\nsaved in {dest}")
     print(f"summary: {out}")
+    try:
+        from benchmarks import measures
+        measures.write(QUEST_RESULTS, measures.TABLE)
+        print(f"measures table: {measures.TABLE}")
+    except OSError as e:  # open in Excel, most likely
+        print(f"measures table not updated ({e}): close it, then python -m benchmarks.measures")
     return 0
 
 
@@ -1089,7 +1187,12 @@ def build_parser() -> argparse.ArgumentParser:
                         "the edge server (usb, wifi and session usb|wifi do it by themselves); status; clear: remove "
                         "the model files; export: only package it on this PC")
     add_ondevice_options(p)
+    p = sub.add_parser("prepare", help="install the app and copy every model packaged on this PC to the headset")
+    p.add_argument("--apk", default=None, help=f"path of the .apk (default {APK.relative_to(ROOT)})")
+    p.add_argument("--pc-only", action="store_true", help="only say what this PC has ready (no headset needed)")
     p = sub.add_parser("session", help="one measured session: link, server, fps, results and summary")
+    p.add_argument("--label", default="", help="a name for the measure, e.g. 'Claudia, Quest 3': stored in the "
+                                               "session and in benchmarks/results/misure.csv")
     p.add_argument("link", choices=("usb", "wifi", "device"),
                    help="how the app reaches the edge server; device = the app generates by itself (the model is "
                         "copied and set up as by ondevice push, with the options below)")
@@ -1111,7 +1214,7 @@ def main(argv=None) -> int:
               "if it says 'no permissions', add a udev rule for vendor 2833). " + f"See {GUIDE}")
         return 1
     commands = {"check": cmd_check, "install": cmd_install, "usb": cmd_usb, "wifi": cmd_wifi, "logs": cmd_logs,
-                "pull": cmd_pull, "ondevice": cmd_ondevice, "session": cmd_session}
+                "pull": cmd_pull, "ondevice": cmd_ondevice, "session": cmd_session, "prepare": cmd_prepare}
     return commands[args.command](Adb(adb_path), args)
 
 

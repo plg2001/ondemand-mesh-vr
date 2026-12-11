@@ -11,6 +11,7 @@ namespace EdgeControl;
 sealed class SessionSettings
 {
     public string Where = "headset";                    // "edge" | "headset"
+    public string Label = "";                           // a name for the measure (quest.py session --label)
 
     // the model on the headset (quest.py ondevice push / session device)
     public string HeadsetModel = "meshpad", Backend = "gpu", Precision = "fp16", Encoder = "start";
@@ -46,6 +47,7 @@ sealed class SessionSettings
     public void Load(Settings s)
     {
         Where = s.Get("session_where", "headset") == "edge" ? "edge" : "headset";
+        Label = s.Get("session_label", "");
         HeadsetModel = s.Get("od_model", "meshpad");
         Backend = s.Get("od_backend", "gpu");
         Precision = s.Get("od_precision", "fp16");
@@ -82,6 +84,7 @@ sealed class SessionSettings
     public void Save(Settings s)
     {
         s.Set("session_where", Where);
+        s.Set("session_label", Label);
         s.Set("od_model", HeadsetModel);
         s.Set("od_backend", Backend);
         s.Set("od_precision", Precision);
@@ -161,9 +164,13 @@ sealed class SessionSettings
     }
 
     /// <summary>A measured session with the server (quest.py session usb|wifi).</summary>
-    public List<string> EdgeSessionCommand() =>
-        new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", Link == "usb" ? "usb" : "wifi",
-                           ServerArgsOption(ServerArgs(true)) };
+    public List<string> EdgeSessionCommand()
+    {
+        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", Link == "usb" ? "usb" : "wifi",
+                                   ServerArgsOption(ServerArgs(true)) };
+        if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
+        return a;
+    }
 
     // ------------------------------------------------------------------ headset
     /// <summary>quest.py with the headset's options (ondevice push, session device: the same options).</summary>
@@ -177,6 +184,8 @@ sealed class SessionSettings
         if (SyncReadback) a.Add("--sync-readback");
         if (AllObjects) a.Add("--all-objects");
         if (HeadsetObjects.Count > 0) a.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
+        // only a session is a measure; «ondevice push» has no label
+        if (command.Length > 0 && command[0] == "session" && Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;
     }
 

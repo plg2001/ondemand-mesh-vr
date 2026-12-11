@@ -95,6 +95,7 @@ sealed class ReportObject
 sealed class SessionReport
 {
     public string Dir = "", Link = "", Where = "", Model = "", Backend = "", Precision = "";
+    public string Label = "", Headset = "";
     public DateTime? Started;
     public double? DurationS, ReadyS, AppRssMb, FpsGenerating, FpsIdle;
     public bool FromSummary;
@@ -115,6 +116,8 @@ sealed class SessionReport
         var session = SessionFiles.ReadJson(Path.Combine(dir, "session.json"));
         r.Link = Json.Str(session, "link") ?? (name.EndsWith("_device") ? "device" : name.EndsWith("_usb") ? "usb" : name.EndsWith("_wifi") ? "wifi" : "");
         r.Where = r.Link == "device" ? "headset" : "edge";
+        r.Label = Json.Str(session, "label") ?? "";
+        r.Headset = Json.Str(session, "headset") ?? "";
         var cfg = session != null && session.TryGetValue("ondevice", out var c) ? c as Dictionary<string, object> : null;
         if (cfg != null)
         {

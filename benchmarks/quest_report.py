@@ -242,6 +242,8 @@ def summarize(folder: Path) -> str:
     clocks, offset, offset_note, start, end = ses.clocks, ses.offset, ses.offset_note, ses.start, ses.end
 
     lines = [f"# Sessione Quest: {folder.name}", ""]
+    if session.get("label"):
+        lines.append(f"- Etichetta: **{session['label']}**")
     link = session.get("link")
     links = {"usb": "cavo USB", "wifi": "Wi-Fi", "device": "nessuno: il modello gira sul visore"}
     lines.append(f"- Collegamento: **{links.get(link, link) if link else 'non registrato'}**"
@@ -569,6 +571,15 @@ def write_report(folder: Path) -> Path:
     return out
 
 
+def set_label(folder: Path, label: str) -> None:
+    """Names (or renames) a saved session: session.json and both summaries."""
+    path = Path(folder) / "session.json"
+    session = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    session["label"] = label.strip()
+    path.write_text(json.dumps(session, indent=2), encoding="utf-8")
+    write_report(folder)
+
+
 def _int(row: Optional[dict], key: str) -> Optional[int]:
     v = _f(row or {}, key)
     return int(v) if v is not None else None
@@ -605,7 +616,7 @@ def session_data(folder: Path) -> dict:
                 continue
             name = m.get("mesh_file") or ""
             objects.append({"id": m.get("object_id") or a.get("label"), "seconds": (_f(a, "total_ms") or 0) / 1e3,
-                            "tokens": None, "steps": _int(m, "decode_steps"), "step_ms": None,
+                            "tokens": _int(m, "tokens"), "steps": _int(m, "decode_steps"), "step_ms": None,
                             "triangles": _int(m, "triangles"), "fscore": _f(m, "fscore"),
                             "mesh": f"meshes/{name}" if name else None})
         model = statistics.mode(models) if models else None
@@ -616,7 +627,8 @@ def session_data(folder: Path) -> dict:
         idle = _median([_f(r, "fps") for r in s.steady if not _generating(s.spans, r, 1.0)])
     else:
         generating, idle = None, _median([_f(r, "fps") for r in s.steady])
-    return {"session": s.folder.name, "link": s.link, "where": "headset" if on_headset else "edge", "model": model,
+    return {"session": s.folder.name, "label": s.session.get("label") or "", "headset": s.session.get("headset"),
+            "link": s.link, "where": "headset" if on_headset else "edge", "model": model,
             "backend": backend, "precision": precision,
             "started": dt.datetime.fromtimestamp(s.start).isoformat(timespec="seconds") if s.start else None,
             "duration_s": (s.end - s.start) if s.start and s.end else None,
@@ -629,6 +641,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folders", nargs="+", type=Path)
     ap.add_argument("--print", action="store_true", help="also print the summary")
+    ap.add_argument("--label", default=None, help="name (or rename) these sessions")
     args = ap.parse_args(argv)
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")  # Windows console (cp1252)
@@ -636,6 +649,8 @@ def main(argv=None) -> int:
         if not folder.is_dir():
             print(f"not a folder: {folder}", file=sys.stderr)
             return 1
+        if args.label is not None:
+            set_label(folder, args.label)
         out = write_report(folder)
         print(f"written {out}")
         if args.print:

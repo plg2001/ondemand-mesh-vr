@@ -92,7 +92,7 @@ sealed class SessionPage : Page
     Label lblEncoder, lblPackage, lblServer;
     CheckBox chkSpeculator, chkSync, chkUnseen, chkBatch, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
-    TextBox tbExtra;
+    TextBox tbExtra, tbLabel;
     Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
@@ -232,7 +232,11 @@ sealed class SessionPage : Page
         // options and forecast on the right
         side = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet, Padding = Theme.P(22, 12, 22, 6) };
         before = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
-        var options = Make.Stack(Make.Label("Opzioni", Theme.Name, Theme.Ink), BuildHeadsetOptions(), BuildEdgeOptions());
+        tbLabel = Make.Text(240, "", "per esempio: Claudia, Quest 3");
+        tbLabel.TextChanged += (s, e) => { if (loading) return; choices.Label = tbLabel.Text; Save(); };
+        tips.SetToolTip(tbLabel, "Il nome di questa misura: finisce nella sessione, nel suo riassunto e in misure.csv.");
+        var options = Make.Stack(Make.Label("Opzioni", Theme.Name, Theme.Ink), Make.Row(Make.Inline("Etichetta"), tbLabel),
+                                 BuildHeadsetOptions(), BuildEdgeOptions());
         options.Dock = DockStyle.Top;
         options.Controls[0].Margin = new Padding(0, 0, 0, Theme.S(8));
         forecast = new ForecastView { Dock = DockStyle.Fill };
@@ -510,6 +514,7 @@ sealed class SessionPage : Page
             chkQuality.Checked = choices.Quality;
             chkSave.Checked = choices.SaveMeshes;
             tbExtra.Text = choices.Extra;
+            tbLabel.Text = choices.Label;
         }
         finally
         {

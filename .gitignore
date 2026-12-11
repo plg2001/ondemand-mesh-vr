@@ -34,3 +34,6 @@ docs/incontro/
 
 # brainstorming mockups (superpowers visual companion)
 .superpowers/
+
+# measures table of the Quest sessions (rewritten from the session folders)
+benchmarks/results/misure*.csv

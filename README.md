@@ -577,6 +577,14 @@ headset each OBJ is copied as soon as it is done, with its F-score), VrApi's fra
 `/health` says what it is generating (`current`: object, seconds, steps) and `quest_report` writes `summary.json` next
 to `summary.md` (the same numbers, for the Risultati page).
 
+### Another headset, labels and the table of measures
+
+`python tools/quest/quest.py prepare` (EdgeControl: Visore, «Prepara il visore») installs the app and copies every
+model packaged on this PC to the connected headset; `--pc-only` only says what is ready. A session takes a label
+(`session ... --label "..."`, the «Etichetta» field of the Sessione page), stored in `session.json` and the summaries.
+`python -m benchmarks.measures` (Risultati, «Esporta misure»; also run at the end of every session) writes
+`benchmarks/results/misure.csv`: one row per object per session, failed ones included.
+
 ## 9. MeshPad: from sketch to mesh
 
 [MeshPad](https://derkleineli.github.io/meshpad/) (TU Munich with AUDI, ICCV 2025) generates an "artist-like" mesh
