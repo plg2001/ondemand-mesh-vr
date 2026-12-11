@@ -138,6 +138,24 @@
       "path": "checkpoints/meshinpainting/spec_long/speculator.pth",
       "bytes": 82038690,
       "sha256": "ab13568298e72772d1153fe98cf177504c2128a94c357611e35e5215f82ddd9c"
+    },
+    "meshinpainting/spec_point_cloud_cong/addition.pth": {
+      "source": "gdrive://1YJebrnhD_G-mqSuwse-fiuMmT2jGR1lu",
+      "path": "checkpoints/meshinpainting/spec_point_cloud_cong/addition.pth",
+      "bytes": 1351786903,
+      "sha256": "1711639cb95a244d5ba875c66d8c1b2276505b1c9fbfd5ea1e64756e52fc6818"
+    },
+    "meshinpainting/spec_point_cloud_cong/args.yaml": {
+      "source": "gdrive://1xGSmd20rrkRZucx_IUnJFdUM17QHVtde",
+      "path": "checkpoints/meshinpainting/spec_point_cloud_cong/args.yaml",
+      "bytes": 1720,
+      "sha256": "5c8f6e113b7abe2ddc09c2429275fdf0d23885605816d2b5de88c7e81b67c677"
+    },
+    "meshinpainting/spec_point_cloud_cong/speculator.pth": {
+      "source": "gdrive://1IScyIsvl6F-XTIG6j-K5S5Q6EPa1y_EA",
+      "path": "checkpoints/meshinpainting/spec_point_cloud_cong/speculator.pth",
+      "bytes": 82038690,
+      "sha256": "eee71e142f3765c5b4e615b0dcd0516b2d50da2a03aebffa112c93627692f161"
     }
   }
 }

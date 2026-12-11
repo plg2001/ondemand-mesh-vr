@@ -8,6 +8,7 @@ Run from the repository root:
     python -m edge.server --backend model --model meshpad      # MeshPad: sketch image in (format=sketch), mesh out
     python -m edge.server --backend model --model meshpad --batch 3   # MeshPad, up to 3 requests generated together
     python -m edge.server --backend model --model meshinpainting      # MeshInPainting (Claudia's model), sketches
+    python -m edge.server --backend model --model meshinpainting_pc   # the same from point clouds
     python -m edge.server --host 0.0.0.0                       # reachable from other devices on the LAN (Quest)
     python -m edge.server --save-meshes out/meshes             # also keep every mesh sent, as .glb
 
@@ -368,7 +369,8 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--target-faces", type=int, default=None,
                    help="classical: decimate every mesh to this many triangles (e.g. 1000)")
     p.add_argument("--model", default="meshanything",
-                   help="meshanything | fastmesh | treemeshgpt (point clouds) | meshpad | meshinpainting (sketch images)")
+                   help="meshanything | fastmesh | treemeshgpt | meshinpainting_pc (point clouds) | meshpad | meshinpainting "
+                        "(sketch images)")
     p.add_argument("--encoder-device", default="auto",
                    help="MeshPad, MeshInPainting: device of the RADIO image encoder; auto = CPU when the GPU has less than 6 GB")
     p.add_argument("--variant", default=None,

@@ -24,7 +24,13 @@ sealed class SessionPage : Page
         new Choice("meshpad", "MeshPad"), new Choice("meshinpainting", "MeshInPainting"), new Choice("fastmesh", "FastMesh"),
         new Choice("meshanything", "MeshAnything V2", "MeshAnything"), new Choice("other", "Altro…"),
     };
-    static readonly Choice[] Others = { new Choice("treemeshgpt", "TreeMeshGPT"), new Choice("classical", "Metodo classico"), new Choice("mock", "Finto") };
+    static readonly Choice[] Others =
+    {
+        new Choice("meshinpainting_pc", "MeshInPainting punti"), new Choice("treemeshgpt", "TreeMeshGPT"),
+        new Choice("classical", "Metodo classico"), new Choice("mock", "Finto"),
+    };
+    /// <summary>The models of «Altro»: the Edge runs them with --backend model.</summary>
+    static bool IsOtherModel(string model) => model == "treemeshgpt" || model == "meshinpainting_pc";
     static readonly Choice[] Methods =
     {
         new Choice("ball_pivoting", "Ball Pivoting"), new Choice("poisson", "Poisson"), new Choice("alpha", "Alpha shape"),
@@ -39,7 +45,7 @@ sealed class SessionPage : Page
     public static string ModelName(string model) => model switch
     {
         "meshpad" => "MeshPad", "meshinpainting" => "MeshInPainting", "fastmesh" => "FastMesh", "meshanything" => "MeshAnything V2",
-        "treemeshgpt" => "TreeMeshGPT", "classical" => "metodo classico", "mock" => "finto", _ => model ?? "",
+        "treemeshgpt" => "TreeMeshGPT", "meshinpainting_pc" => "MeshInPainting punti", "classical" => "metodo classico", "mock" => "finto", _ => model ?? "",
     };
 
     /// <summary>"MeshInPainting sul visore", "MeshPad sull'Edge": what a session runs.</summary>
@@ -413,16 +419,16 @@ sealed class SessionPage : Page
             choices.EdgeModel = key;
             return;
         }
-        if (lastOther == "treemeshgpt")
+        if (IsOtherModel(lastOther))
         {
             choices.EdgeBackend = "model";
-            choices.EdgeModel = "treemeshgpt";
+            choices.EdgeModel = lastOther;
         }
         else choices.EdgeBackend = lastOther;
     }
 
     static string OtherOf(SessionSettings s) =>
-        s.EdgeBackend == "mock" ? "mock" : s.EdgeBackend == "classical" ? "classical" : s.EdgeModel == "treemeshgpt" ? "treemeshgpt" : null;
+        s.EdgeBackend == "mock" ? "mock" : s.EdgeBackend == "classical" ? "classical" : IsOtherModel(s.EdgeModel) ? s.EdgeModel : null;
 
     /// <summary>A control changed a choice: keep it, save it, show what depends on it.</summary>
     void Choose(Action change, bool placeChanged = false)
@@ -707,7 +713,7 @@ sealed class SessionPage : Page
         // the model key: the place's model; «Altro» only on the Edge, with the name of the other chosen
         keyModel.SetKeyVisible("other", !headset);
         var other = OtherOf(choices);
-        keyModel.SetKeyText("other", !headset && other != null ? (other == "classical" ? "Classico" : Others.First(o => o.Value == other).Text) : "Altro…");
+        keyModel.SetKeyText("other", !headset && other != null ? (other == "classical" ? "Classico" : other == "meshinpainting_pc" ? "MIP punti" : Others.First(o => o.Value == other).Text) : "Altro…");
         bool was = loading;
         loading = true;
         keyModel.Value = headset ? choices.HeadsetModel : other != null ? "other" : choices.EdgeModel;

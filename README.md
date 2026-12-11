@@ -1036,6 +1036,32 @@ the greedy decoding (the Python reference in fp32 writes the headset's 856 token
 CPU, each 3.5-5.6 times slower (box 11.6 s, lamp 52.2 s, table 81.5 s, bench 138.9 s, bookcase 201.5 s, chair 206.2 s). MeshPad on the GPU (fp32, same day, `quest/20261204_173014_device`) also gave the CPU's meshes, 4.0-4.8 times
 slower (box 79.9 s, chair 505.7 s).
 
+### 9.8 MeshInPainting from point clouds
+
+A second checkpoint of the same model, `spec_point_cloud_cong`, is conditioned on a point cloud instead of a sketch:
+MeshAnything V2's frozen point encoder (8192 points with normals, 257 condition tokens) in front of the same decoder.
+It was trained on meshes with fewer than 300 faces.
+
+```powershell
+python models/setup_models.py --models meshinpainting_pc
+```
+
+```powershell
+python models/check_meshinpainting_pc.py
+```
+
+```powershell
+python -m edge.server --backend model --model meshinpainting_pc
+```
+
+```powershell
+python -m benchmarks.points_scene --model meshinpainting_pc
+```
+
+On the six-plus-six objects of `demo_room` (GT 1030, 180 s limit) it finishes 9 of 12 in 4-36 s with a mean F-score of
+0.17 (0.24 from 8192 true points and normals). FastMesh on the CPU finishes 12 of 12 in 52-254 s with 0.60;
+MeshAnything V2 on the GPU finishes only the box. The wrapper produces the same tokens as the author's pipeline.
+
 ## Notes and known limits
 
 - **Windows and VRAM**: with the driver's "CUDA Sysmem Fallback Policy" (on by default), allocations beyond the VRAM

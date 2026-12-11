@@ -275,7 +275,8 @@ def run_real(args, wrapper, spec, device: str, precision: str, cloud: dict, ref_
         result["memory"]["vram_spill_bytes"] = peak_res - total_vram
     stats = mesh_stats(mesh)
     if stats["triangles"]:
-        stats["tokens_per_face"] = steps / stats["triangles"] if steps else None
+        tokens = gen.extra.get("n_tokens") or steps  # a speculator writes more than one token per step
+        stats["tokens_per_face"] = tokens / stats["triangles"] if tokens else None
     result["mesh"] = stats
     result["generation"] = {"truncated": truncated, "load_info": {k: v for k, v in load_info.items() if k != "config"},
                             **{k: v for k, v in gen.extra.items() if isinstance(v, (int, float, str, bool, type(None)))}}

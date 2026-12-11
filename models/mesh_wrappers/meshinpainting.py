@@ -178,12 +178,12 @@ class MeshInPaintingWrapper(MeshPadWrapper):
         # no extra kwargs = her greedy branch of MeshPadAdd.generate; speculator is its own parameter
         return {"speculator": self.speculator, **(dict(SAMPLING) if sampling else {})}
 
-    def generate_sketch(self, strokes, max_new_tokens=None, seed=0, sampling=None):
+    def _run(self, condition, max_new_tokens, seed, sampling):
         """Her _sample uses a speculator only with MESHPAD_SPECULATOR=1 (read at every call)."""
         old = os.environ.get("MESHPAD_SPECULATOR")
         os.environ["MESHPAD_SPECULATOR"] = "1" if self.speculator is not None else "0"
         try:
-            return super().generate_sketch(strokes, max_new_tokens, seed, sampling)
+            return super()._run(condition, max_new_tokens, seed, sampling)
         finally:
             if old is None:
                 os.environ.pop("MESHPAD_SPECULATOR", None)

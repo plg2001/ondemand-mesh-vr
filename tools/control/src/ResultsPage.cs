@@ -29,7 +29,7 @@ sealed class ResultsPage : Page
 
     static readonly (string Key, string Text)[] ModelNames =
     {
-        ("meshpad", "MeshPad"), ("meshinpainting", "MeshInPainting"), ("meshanything", "MeshAnything V2"), ("fastmesh", "FastMesh"), ("treemeshgpt", "TreeMeshGPT"),
+        ("meshpad", "MeshPad"), ("meshinpainting", "MeshInPainting"), ("meshinpainting_pc", "MeshInPainting punti"), ("meshanything", "MeshAnything V2"), ("fastmesh", "FastMesh"), ("treemeshgpt", "TreeMeshGPT"),
         ("classical", "metodi classici"), ("mock", "finto (mock)"), ("other", "server su un altro PC"), ("unknown", "non registrato"),
     };
     static readonly (string Key, string Text)[] WhereNames =

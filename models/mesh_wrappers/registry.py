@@ -9,8 +9,10 @@ _REGISTRY = {
     "treemeshgpt": ("treemeshgpt", "TreeMeshGPTWrapper"),
     "meshpad": ("meshpad", "MeshPadWrapper"),  # sketch image -> mesh (input_kind = "sketch")
     "meshinpainting": ("meshinpainting", "MeshInPaintingWrapper"),  # Claudia's MeshPad fork, sketch -> mesh
+    "meshinpainting_pc": ("meshinpainting_pc", "MeshInPaintingPCWrapper"),  # the same decoder, point cloud -> mesh
 }
-ALIASES = {"meshanythingv2": "meshanything", "mav2": "meshanything", "tmg": "treemeshgpt", "mip": "meshinpainting"}
+ALIASES = {"meshanythingv2": "meshanything", "mav2": "meshanything", "tmg": "treemeshgpt", "mip": "meshinpainting",
+           "mip_pc": "meshinpainting_pc"}
 MODEL_NAMES = tuple(_REGISTRY)
 
 

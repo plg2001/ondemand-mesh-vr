@@ -1,0 +1,402 @@
+{
+  "run_id": "3d870cbb55",
+  "timestamp": "2026-12-10T17:14:45",
+  "model": "meshinpainting_pc",
+  "model_display": "MeshInPainting (points)",
+  "variant": "spec_point_cloud_cong",
+  "device": "cuda",
+  "device_name": "NVIDIA GeForce GT 1030",
+  "precision": "fp16-full",
+  "status": "ok",
+  "args": {
+    "model": "meshinpainting_pc",
+    "variant": null,
+    "points": 2048,
+    "input": null,
+    "shape": "bunny",
+    "mode": "real",
+    "device": "cuda",
+    "precision": "fp16-full",
+    "attn": "auto",
+    "normals": "estimate",
+    "upsample": "repeat",
+    "max_new_tokens": null,
+    "max_seq_len": null,
+    "time_budget_s": 180.0,
+    "assume_faces": null,
+    "surrogate_layers": 0,
+    "repeats": 1,
+    "warmup": 0,
+    "seed": 0,
+    "quality": true,
+    "force": true,
+    "no_export": false,
+    "formats": [
+      "obj",
+      "glb"
+    ],
+    "out_dir": "data/outputs",
+    "json_out": "benchmarks/results/points_inputs_20261210/runs/real_meshinpainting_pc_bunny_n2048_normals-estimate.json",
+    "csv_out": "benchmarks/results/points_inputs_20261210/results.csv",
+    "quiet": true
+  },
+  "upstream": null,
+  "input": {
+    "input_points": 2048,
+    "model_points": 8192,
+    "resample": "up-repeat",
+    "duplication_factor": 4.0,
+    "path": "data/inputs/bunny/bunny_n2048.ply",
+    "normals_source": "estimated-open3d",
+    "storage_bytes_xyz_f32": 24576,
+    "file_bytes": 98508,
+    "preprocess_s": 1.1148352999998679,
+    "shape": "bunny",
+    "normalizer": {
+      "name": "meshanything_v2",
+      "center": [
+        0.000469401478767395,
+        -0.0020632892847061157,
+        -0.0007461458444595337
+      ],
+      "scale": 2.0028861005511964
+    }
+  },
+  "preflight": {
+    "repo_available": true,
+    "weights": "~\\Desktop\\ondemand-mesh-vr\\checkpoints\\meshinpainting\\spec_point_cloud_cong",
+    "required_bytes_estimate": 1270608032.0,
+    "free_bytes": 1717678695
+  },
+  "mode": "real",
+  "attn_backend": "sdpa-shim",
+  "timings": {
+    "preprocess_s": 1.1148352999998679,
+    "load_s": 2.1662147999995796,
+    "inference_s": 30.65842899999916,
+    "inference_s_std": 0.0,
+    "inference_s_runs": [
+      30.65842899999916
+    ],
+    "postprocess_s": 0.0078080000002955785,
+    "generate_s": 30.65842899999916,
+    "encoder_s": 0.29724829999940994,
+    "encoder_calls": 1,
+    "prefill_s": 0.22263380000003963,
+    "decode_s": 27.54740629999378,
+    "ms_per_token_mean": 66.37929228914165,
+    "ms_per_token_p50": 66.51629999942088,
+    "ms_per_token_p95": 77.23769999938668,
+    "ms_per_token_first10pct": 66.36084390245786,
+    "ms_per_token_last10pct": 71.6365390243282,
+    "detokenize_s": 0.6384058000003279,
+    "detokenize_calls": 1,
+    "decode_steps": 415,
+    "tokens_per_s": 15.064939162715064
+  },
+  "memory": {
+    "host_rss_baseline_bytes": 604483584,
+    "host_rss_after_load_bytes": 793354240,
+    "host_rss_peak_bytes": 1968123904,
+    "host_os_peak_bytes": 1993601024,
+    "host_private_peak_bytes": 3307790336,
+    "vram_weights_bytes": 788573696,
+    "vram_peak_allocated_bytes": 1114045440,
+    "vram_peak_reserved_bytes": 1228931072,
+    "gpu_device_mem_peak_bytes": 1794142208
+  },
+  "energy": {
+    "gpu_energy_source": "unsupported_by_device",
+    "cpu_energy_source": "unavailable"
+  },
+  "mesh": {
+    "vertices": 92,
+    "triangles": 72,
+    "watertight": false,
+    "euler_number": -6,
+    "area": 2.871252952332532,
+    "bbox_extent": [
+      0.7563421428203583,
+      0.9902623891830444,
+      0.7485448122024536
+    ],
+    "gpu_buffer_bytes": 1968,
+    "tokens_per_face": 14.847222222222221,
+    "files": {
+      "obj": {
+        "path": "data/outputs/meshinpainting_pc/bunny_n2048_meshinpainting_pc_spec_point_cloud_cong_cuda.obj",
+        "bytes": 4193
+      },
+      "glb": {
+        "path": "data/outputs/meshinpainting_pc/bunny_n2048_meshinpainting_pc_spec_point_cloud_cong_cuda.glb",
+        "bytes": 2748
+      }
+    }
+  },
+  "generation": {
+    "truncated": false,
+    "load_info": {
+      "loaded": 799,
+      "missing": [],
+      "unexpected": [],
+      "encoder_device": "cuda",
+      "params_encoder": 185249409,
+      "params_decoder": 150841344,
+      "params_speculator": 20508672
+    },
+    "max_new_tokens": 10083,
+    "sampling": false,
+    "detokenize_error": false,
+    "faces_raw": 149,
+    "n_tokens": 1069
+  },
+  "flops": {
+    "total": 319179691008.0,
+    "by_component": {
+      "point_encoder": 60233637888.0,
+      "decoder": 258946053120.0
+    },
+    "note": "analytic model evaluated at the measured number of AR steps"
+  },
+  "workload": {
+    "params_total": 358370000,
+    "flops_total": 319179691008.0,
+    "flops_by_component": {
+      "point_encoder": 60233637888.0,
+      "decoder": 258946053120.0
+    },
+    "decode_steps": 415,
+    "cond_tokens": 257,
+    "kv_bytes_per_token": {
+      "fp32": 46080.0,
+      "fp16": 23040.0,
+      "bf16": 23040.0,
+      "int8": 11520.0,
+      "int4": 5760.0
+    },
+    "weights_bytes": {
+      "fp32": 1433480000.0,
+      "fp16": 716740000.0,
+      "bf16": 716740000.0,
+      "int8": 358370000.0,
+      "int4": 179185000.0
+    },
+    "peak_kv_bytes": {
+      "fp32": 30965760.0,
+      "fp16": 15482880.0,
+      "bf16": 15482880.0,
+      "int8": 7741440.0,
+      "int4": 3870720.0
+    },
+    "decoder": {
+      "d_model": 768,
+      "n_layers": 30,
+      "n_heads": 12,
+      "ffn_dim": 1536,
+      "vocab": 132,
+      "params": 150841344,
+      "ffn": "glu",
+      "head_mlp_params": 0
+    },
+    "one_shot_flops": 60233637888.0,
+    "activation_bytes_fp16": 8421376.0
+  },
+  "roofline_validation": {
+    "device_profile": "local_gt1030",
+    "compute_ms": 1.0044857446270543,
+    "memory_ms": 11.964693333333333,
+    "overhead_ms": 0.3,
+    "predicted_ms": 12.264693333333334,
+    "bound": "memory",
+    "measured_p50_ms": 66.51629999942088,
+    "ratio_measured_over_predicted": 5.423396915978403
+  },
+  "quality": {
+    "chamfer_l2": 0.010855645004226908,
+    "chamfer_l1": 0.11473631070422963,
+    "fscore@0.01": 0.1110948502671396,
+    "precision": 0.11685,
+    "recall": 0.10588
+  },
+  "headset": {
+    "headsets": {
+      "quest2": {
+        "nominal_fp16": {
+          "device": "quest2",
+          "label": "Meta Quest 2 (Snapdragon XR2 Gen 1, Adreno 650)",
+          "precision": "fp16",
+          "case": "nominal",
+          "memory": {
+            "weights": 716740000.0,
+            "kv_cache": 15482880.0,
+            "activations": 8421376.0,
+            "runtime": 400000000,
+            "total": 1140644256.0
+          },
+          "memory_budget_bytes": 4724464025,
+          "fits_memory": true,
+          "latency_s": 10.472130137092106,
+          "decode_s": 10.369691977418638,
+          "one_shot_s": 0.10243815967346939,
+          "energy_j": 62.832780822552635,
+          "battery_pct_per_mesh": 0.12466821591776316,
+          "meshes_per_charge": 802.1290692566304,
+          "frames_stalled": 942.4917123382896
+        },
+        "best_int4": {
+          "device": "quest2",
+          "label": "Meta Quest 2 (Snapdragon XR2 Gen 1, Adreno 650)",
+          "precision": "int4",
+          "case": "best",
+          "memory": {
+            "weights": 179185000.0,
+            "kv_cache": 15482880.0,
+            "activations": 8421376.0,
+            "runtime": 400000000,
+            "total": 603089256.0
+          },
+          "memory_budget_bytes": 4724464025,
+          "fits_memory": true,
+          "latency_s": 1.7768899932352094,
+          "decode_s": 1.6972158690447332,
+          "one_shot_s": 0.07967412419047619,
+          "energy_j": 7.107559972940837,
+          "battery_pct_per_mesh": 0.014102301533612773,
+          "meshes_per_charge": 7091.041115639915,
+          "frames_stalled": 159.92009939116886
+        },
+        "worst_fp16": {
+          "device": "quest2",
+          "label": "Meta Quest 2 (Snapdragon XR2 Gen 1, Adreno 650)",
+          "precision": "fp16",
+          "case": "worst",
+          "memory": {
+            "weights": 716740000.0,
+            "kv_cache": 15482880.0,
+            "activations": 8421376.0,
+            "runtime": 400000000,
+            "total": 1140644256.0
+          },
+          "memory_budget_bytes": 4724464025,
+          "fits_memory": true,
+          "latency_s": 17.150982191928946,
+          "decode_s": 17.00756876838609,
+          "one_shot_s": 0.14341342354285713,
+          "energy_j": 137.20785753543157,
+          "battery_pct_per_mesh": 0.2722378125703007,
+          "meshes_per_charge": 367.3259017763255,
+          "frames_stalled": 1543.588397273605
+        }
+      },
+      "quest3s": {
+        "nominal_fp16": {
+          "device": "quest3s",
+          "label": "Meta Quest 3S (Snapdragon XR2 Gen 2, Adreno 740)",
+          "precision": "fp16",
+          "case": "nominal",
+          "memory": {
+            "weights": 716740000.0,
+            "kv_cache": 15482880.0,
+            "activations": 8421376.0,
+            "runtime": 400000000,
+            "total": 1140644256.0
+          },
+          "memory_budget_bytes": 6174015488,
+          "fits_memory": true,
+          "latency_s": 7.011857356261226,
+          "decode_s": 6.970882092391838,
+          "one_shot_s": 0.04097526386938776,
+          "energy_j": 49.08300149382858,
+          "battery_pct_per_mesh": 0.08144663728565742,
+          "meshes_per_charge": 1227.797774501978,
+          "frames_stalled": 631.0671620635103
+        },
+        "best_int4": {
+          "device": "quest3s",
+          "label": "Meta Quest 3S (Snapdragon XR2 Gen 2, Adreno 740)",
+          "precision": "int4",
+          "case": "best",
+          "memory": {
+            "weights": 179185000.0,
+            "kv_cache": 15482880.0,
+            "activations": 8421376.0,
+            "runtime": 400000000,
+            "total": 603089256.0
+          },
+          "memory_budget_bytes": 6174015488,
+          "fits_memory": true,
+          "latency_s": 1.4296135687587301,
+          "decode_s": 1.3977439190825396,
+          "one_shot_s": 0.03186964967619048,
+          "energy_j": 7.148067843793651,
+          "battery_pct_per_mesh": 0.011861256876068054,
+          "meshes_per_charge": 8430.809740050878,
+          "frames_stalled": 128.6652211882857
+        },
+        "worst_fp16": {
+          "device": "quest3s",
+          "label": "Meta Quest 3S (Snapdragon XR2 Gen 2, Adreno 740)",
+          "precision": "fp16",
+          "case": "worst",
+          "memory": {
+            "weights": 716740000.0,
+            "kv_cache": 15482880.0,
+            "activations": 8421376.0,
+            "runtime": 400000000,
+            "total": 1140644256.0
+          },
+          "memory_budget_bytes": 6174015488,
+          "fits_memory": true,
+          "latency_s": 13.305557212093506,
+          "decode_s": 13.233850500322077,
+          "one_shot_s": 0.07170671177142857,
+          "energy_j": 119.75001490884155,
+          "battery_pct_per_mesh": 0.1987090384123881,
+          "meshes_per_charge": 503.24837158371406,
+          "frames_stalled": 1197.5001490884156
+        }
+      }
+    },
+    "offload": {
+      "edge": "edge_rtx4090",
+      "link": "wifi6_local_edge",
+      "edge_compute_s": 1.8331552506407531,
+      "network_s": 0.006038,
+      "total_s": 1.8391932506407531,
+      "headset_radio_energy_j": 0.006038,
+      "upload_bytes": 24576,
+      "download_bytes": 2748
+    }
+  },
+  "system": {
+    "os": "Windows 10 (10.0.26300)",
+    "python": "3.11.0",
+    "torch": "2.7.1+cu118",
+    "cpu": "Intel(R) Core(TM) i5-9400 CPU @ 2.90GHz",
+    "cpu_cores_physical": 6,
+    "cpu_threads": 6,
+    "torch_threads": 6,
+    "ram_total_bytes": 8524222464,
+    "ram_available_bytes_at_start": 3464765440,
+    "cuda_available": true,
+    "transformers": "4.47.0",
+    "gpu": "NVIDIA GeForce GT 1030",
+    "gpu_compute_capability": "6.1",
+    "gpu_total_bytes": 2147352576,
+    "cuda_runtime": "11.8",
+    "cuda_arch_list": [
+      "sm_37",
+      "sm_50",
+      "sm_60",
+      "sm_61",
+      "sm_70",
+      "sm_75",
+      "sm_80",
+      "sm_86",
+      "sm_90",
+      "compute_37"
+    ],
+    "gpu_driver": "582.66",
+    "repo_commit": "61b698d2a2b0dcf4f3032587102a7f01237535c4"
+  }
+}

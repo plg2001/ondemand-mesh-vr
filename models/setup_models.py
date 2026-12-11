@@ -6,6 +6,7 @@
     python models/setup_models.py --fastmesh-variants V1K V4K
     python models/setup_models.py --models meshpad     # MeshPad (sketch -> mesh): 4 repos, ~4.2 GB of weights
     python models/setup_models.py --models meshinpainting  # MeshInPainting (sketch -> mesh): 3 repos, ~5.4 GB
+    python models/setup_models.py --models meshinpainting_pc  # the same from point clouds, ~1.4 GB
 
 Upstream sources are never modified: compatibility is handled at runtime (models/mesh_wrappers).
 Pinned commits and weight hashes live in models/upstream.lock.json.
@@ -21,7 +22,8 @@ MeshInPainting (Allyjuke96/MeshInPainting, Claudia's MeshPad fork: same RADIO, a
 MeshAnythingV2 (meshanything_train), RADIO and, for the speculator of `spec_long`, IBM's foundation-model-stack and
 fms-extras at the commits of its README; weights from the author's Google Drive: `ss_ctrl` (the reference model:
 addition.pth, which holds RADIO's weights too, and args.yaml) and `spec_long` (trained with its speculator: + speculator.pth),
-and RADIO's torch.hub file as for MeshPad (its hub code reads the architecture from it).
+and RADIO's torch.hub file as for MeshPad (its hub code reads the architecture from it). `meshinpainting_pc` is the same
+code with `spec_point_cloud_cong`'s weights (point clouds through MeshAnything V2's encoder, no RADIO).
 """
 from __future__ import annotations
 
@@ -54,6 +56,7 @@ MODEL_REPOS = {  # --models choice -> repositories it needs
     "treemeshgpt": ["treemeshgpt"],
     "meshpad": ["meshpad", "meshanything", "fms", "fms_extras", "radio"],
     "meshinpainting": ["meshinpainting", "meshanything", "radio", "fms_mip", "fms_extras_mip"],
+    "meshinpainting_pc": ["meshinpainting", "meshanything", "fms_mip", "fms_extras_mip"],  # no RADIO
 }
 HF_WEIGHTS = {
     "meshanything": [("Yiwen-ntu/meshanythingv2", ["config.json", "model.safetensors"]),
@@ -75,6 +78,10 @@ MESHINPAINTING_GDRIVE = {
     "spec_long": {"addition.pth": "1DOHM38z_yMN6mnitJSQa9m8UgkQvThSP", "args.yaml": "1Ct7i1Y0yjmxW93OvMdzZ1vb_Ad_eITdr",
                   "speculator.pth": "12_YCwRCckP_7aajMt5MDcEvujWwSTvoP"},
 }
+# MeshInPainting from point clouds (her README, 9 Dec): MeshAnything V2's point encoder is inside addition.pth
+MESHINPAINTING_PC_GDRIVE = {"addition.pth": "1YJebrnhD_G-mqSuwse-fiuMmT2jGR1lu",
+                            "args.yaml": "1xGSmd20rrkRZucx_IUnJFdUM17QHVtde",
+                            "speculator.pth": "1IScyIsvl6F-XTIG6j-K5S5Q6EPa1y_EA"}
 RADIO_URL = "https://huggingface.co/nvidia/RADIO/resolve/main/radio_v2.5-h.pth.tar"  # RESOURCE_MAP["radio_v2.5-h"]
 
 
@@ -270,6 +277,9 @@ def main() -> None:
                     download_meshpad(lock)
                 elif key == "meshinpainting":
                     download_meshinpainting(lock, args.meshinpainting_variants)
+                elif key == "meshinpainting_pc":
+                    download_gdrive_folder(CHECKPOINTS / "meshinpainting" / "spec_point_cloud_cong",
+                                           MESHINPAINTING_PC_GDRIVE, lock)
                 else:
                     for v in args.tmg_variants:
                         download_tmg(v, lock)

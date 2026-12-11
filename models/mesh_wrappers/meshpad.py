@@ -264,20 +264,25 @@ class MeshPadWrapper(MeshModelWrapper):
             raise RuntimeError(f"{self.display_name}: parameters not in {self.checkpoint_file().name}: "
                                f"{leftovers[:10]}")
 
-        radio = model.vision_tower
-        if enc_dev == "cpu":  # the checkpoint is fp16 anyway: nothing is lost by storing it so
-            for block in radio.model.blocks:
-                _upcast_while_running(block)
-        model.vision_tower = _Encoder(radio, enc_dev, self.device)
+        encoder = self.finish_encoder(model, enc_dev)
         model.eval()
 
         self.speculator = self.load_speculator(args)
         self.model = model
         info = {"loaded": len(loaded), "missing": missing, "unexpected": unexpected, "encoder_device": enc_dev,
-                "params_encoder": count_parameters(radio), "params_decoder": count_parameters(model.transformer)}
+                "params_encoder": count_parameters(encoder), "params_decoder": count_parameters(model.transformer)}
         if self.speculator is not None:
             info["params_speculator"] = count_parameters(self.speculator)
         return info
+
+    def finish_encoder(self, model, enc_dev: str) -> torch.nn.Module:
+        """After the weights are in: put RADIO on its own device. Returns the encoder network."""
+        radio = model.vision_tower
+        if enc_dev == "cpu":  # the checkpoint is fp16 anyway: nothing is lost by storing it so
+            for block in radio.model.blocks:
+                _upcast_while_running(block)
+        model.vision_tower = _Encoder(radio, enc_dev, self.device)
+        return radio
 
     def stage_targets(self):
         m = self.model
@@ -300,6 +305,11 @@ class MeshPadWrapper(MeshModelWrapper):
                         sampling: Optional[bool] = None) -> GenerationResult:
         """strokes: (224, 224) bool, True = black stroke (sketch.load_sketch / sketch.render_sketch).
         sampling: None = the model's own way (MeshPad: the demo's sampling; MeshInPainting: greedy)."""
+        return self._run({"image": self.sketch_image(strokes).to(self.device)}, max_new_tokens, seed, sampling)
+
+    def _run(self, condition: dict, max_new_tokens: Optional[int], seed: int,
+             sampling: Optional[bool]) -> GenerationResult:
+        """The author's generate() from an empty mesh; ``condition`` = what the model sees (image or points)."""
         m = self.model
         sampling = self.default_sampling if sampling is None else sampling
         full = self.max_new_tokens_full()
@@ -307,8 +317,7 @@ class MeshPadWrapper(MeshModelWrapper):
         m.max_generation_length = m.cond_length + limit
         torch.manual_seed(seed)
         cond = torch.tensor([[-1]], device=self.device)  # empty mesh: generation from scratch
-        data = {"image": self.sketch_image(strokes).to(self.device), "conditional_sequence": cond,
-                "conditional_id_sequence": cond.clone()}
+        data = dict(condition, conditional_sequence=cond, conditional_id_sequence=cond.clone())
         with self.autocast():
             out = m.generate(data, **self.generate_kwargs(sampling))
         tri = out[0].float().cpu().numpy()  # (F, 3, 3), NaN rows = padding

@@ -125,7 +125,8 @@ def estimate_workload(spec: dict, n_faces: Optional[int] = None, n_steps: Option
         by_comp[c["name"]] = fl
     assert dec is not None, "spec without an autoregressive decoder"
     total_params = int(measured.get("total") or sum(params.values()))
-    kv_tok = {p: 2 * dec["n_layers"] * dec["d_model"] * b for p, b in BYTES.items()}
+    kv_width = dec.get("kv_d_model", dec["d_model"])  # grouped-query attention keeps fewer key-value heads
+    kv_tok = {p: 2 * dec["n_layers"] * kv_width * b for p, b in BYTES.items()}
     return WorkloadEstimate(
         params_total=total_params,
         flops_total=float(sum(by_comp.values())),

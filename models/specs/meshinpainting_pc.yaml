@@ -1,0 +1,37 @@
+# MeshInPainting from point clouds (spec_point_cloud_cong), used by mock mode and by the headset estimator.
+# Values from third_party/MeshInPainting @ upstream.lock.json (meshpad/models/base.py) and the weights' args.yaml.
+model: MeshInPainting (points)
+repo: https://github.com/Allyjuke96/MeshInPainting
+license: Automotive Development Public Non-Commercial License 1.0 (MeshPad's)
+input: {points: 8192, normals: true}
+output: {max_faces: 1600}
+generation:
+  cond_tokens: 257             # MeshAnything V2's encoder: 1 global + 256 shape latents
+  max_new_tokens: 10083        # int(1600*9*0.70 + 3)
+  tokens_per_face: 4.5         # Adjacent Mesh Tokenization, as MeshAnything V2; trained up to 1790 tokens
+  default_faces: 300           # trained on meshes under 300 faces
+components:
+  - name: point_encoder
+    measured_keys: [point_encoder, cond_proj]
+    kind: perceiver
+    n_points: 8192
+    point_dim: 54
+    width: 768
+    n_latents: 257
+    n_layers: 8
+    ffn_mult: 4
+  - name: decoder
+    measured_keys: [transformer]
+    kind: decoder_ar           # ShapeLlama: Llama with gated MLP, 12 heads / 3 key-value heads, rotary positions
+    d_model: 768
+    n_layers: 30
+    n_heads: 12
+    ffn_dim: 1536
+    ffn: glu
+    vocab: 132
+    kv_d_model: 192            # 3 key-value heads of 64
+params_measured:               # official architecture on the meta device; total includes the speculator (~20.5 M)
+  total: 358370000
+  point_encoder: 185249409
+  transformer: 150841344
+  cond_proj: 1180416

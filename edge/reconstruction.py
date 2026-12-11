@@ -213,8 +213,8 @@ class ClassicalBackend:
 
 
 class ModelBackend:
-    """MeshAnything V2 / FastMesh / TreeMeshGPT (point clouds) or MeshPad / MeshInPainting (sketches), loaded once and
-    reused."""
+    """MeshAnything V2 / FastMesh / TreeMeshGPT / MeshInPainting (points) (point clouds) or MeshPad / MeshInPainting
+    (sketches), loaded once and reused."""
 
     SKETCH_ATTEMPTS = 3  # MeshPad's demo: when a sampled sequence does not decode, "try again with different sampling"
     flat_shading = True  # low-poly "artist" meshes: sent with one normal per triangle (export_glb)
@@ -368,6 +368,7 @@ class ModelBackend:
 
         steps = self.timer.summary()
         info = {"normals_source": normals_source, "resample": rinfo["resample"], "truncated": bool(gen.truncated),
+                "tokens": gen.extra.get("n_tokens"),  # None: the model does not say (one token per decoder step)
                 "decode_steps": steps.get("decode_steps"), "ms_per_token_p50": steps.get("ms_per_token_p50"),
                 "encoder_s": steps.get("encoder_s"), "prefill_s": steps.get("prefill_s"), "decode_s": steps.get("decode_s")}
         return Reconstruction(mesh, {"preprocess": (t1 - t0) * 1e3, "inference": (t2 - t1) * 1e3,
