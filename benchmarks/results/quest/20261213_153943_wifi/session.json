@@ -1,0 +1,28 @@
+{
+  "label": "Primo test con la svolta interessante",
+  "link": "wifi",
+  "server_url": "http://192.168.1.16:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1797172831.5996997,
+  "ended_pc": 1797172891.6109443,
+  "clock_offset_s": {
+    "start": 12.419,
+    "end": 12.425
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 8",
+  "app_restarted": true,
+  "fps_rows": 63,
+  "server": {
+    "label": "MeshInPainting",
+    "backend": "model",
+    "model": "meshinpainting",
+    "variant": "spec_long",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce GT 1030",
+    "precision": "fp32",
+    "budget_s": 300.0,
+    "objects": "all"
+  }
+}

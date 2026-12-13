@@ -1,0 +1,82 @@
+[
+ {
+  "label": "eager fp32 unfused",
+  "batch": 1,
+  "wall_ms": 59.16,
+  "events_ms": 59.16,
+  "no_sync_ms": 57.6,
+  "per_object_ms": 59.16
+ },
+ {
+  "label": "graph fp32 unfused",
+  "batch": 1,
+  "wall_ms": 36.63,
+  "events_ms": 36.62,
+  "no_sync_ms": 36.36,
+  "per_object_ms": 36.63
+ },
+ {
+  "label": "eager fp32 fused",
+  "batch": 1,
+  "wall_ms": 56.38,
+  "events_ms": 56.38,
+  "no_sync_ms": 52.8,
+  "per_object_ms": 56.38
+ },
+ {
+  "label": "graph fp32 fused",
+  "batch": 1,
+  "wall_ms": 36.03,
+  "events_ms": 36.02,
+  "no_sync_ms": 35.85,
+  "per_object_ms": 36.03
+ },
+ {
+  "label": "eager fp16 fused",
+  "batch": 1,
+  "wall_ms": 62.48,
+  "events_ms": 62.48,
+  "no_sync_ms": 61.4,
+  "per_object_ms": 62.48
+ },
+ {
+  "label": "graph fp16 fused",
+  "batch": 1,
+  "wall_ms": 42.06,
+  "events_ms": 42.05,
+  "no_sync_ms": 41.62,
+  "per_object_ms": 42.06
+ },
+ {
+  "label": "graph fp16 fused C1024 B1",
+  "batch": 1,
+  "wall_ms": 35.55,
+  "events_ms": 35.55,
+  "no_sync_ms": 35.3,
+  "per_object_ms": 35.55
+ },
+ {
+  "label": "graph fp16 fused C1024 B2",
+  "batch": 2,
+  "wall_ms": 37.69,
+  "events_ms": 37.68,
+  "no_sync_ms": 37.54,
+  "per_object_ms": 18.84
+ },
+ {
+  "label": "graph fp16 fused C1024 B4",
+  "batch": 4,
+  "wall_ms": 46.73,
+  "events_ms": 46.73,
+  "no_sync_ms": 46.38,
+  "per_object_ms": 11.68
+ },
+ {
+  "label": "graph fp16 fused C1024 B8",
+  "batch": 8,
+  "wall_ms": 51.79,
+  "events_ms": 51.78,
+  "no_sync_ms": 51.42,
+  "per_object_ms": 6.47
+ }
+]

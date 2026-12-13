@@ -1,0 +1,311 @@
+{
+ "8": {
+  "same": 11,
+  "of": 12,
+  "payload_bytes": 153230,
+  "rows": [
+   {
+    "object": "bench_01",
+    "rel_err": 0.0246,
+    "same": true,
+    "tokens": 591,
+    "base_tokens": 591,
+    "first_diff": null
+   },
+   {
+    "object": "bookcase_01",
+    "rel_err": 0.0247,
+    "same": true,
+    "tokens": 856,
+    "base_tokens": 856,
+    "first_diff": null
+   },
+   {
+    "object": "box_01",
+    "rel_err": 0.025,
+    "same": true,
+    "tokens": 43,
+    "base_tokens": 43,
+    "first_diff": null
+   },
+   {
+    "object": "chair_01",
+    "rel_err": 0.0258,
+    "same": true,
+    "tokens": 873,
+    "base_tokens": 873,
+    "first_diff": null
+   },
+   {
+    "object": "cylinder_01",
+    "rel_err": 0.0253,
+    "same": true,
+    "tokens": 360,
+    "base_tokens": 360,
+    "first_diff": null
+   },
+   {
+    "object": "lamp_01",
+    "rel_err": 0.0259,
+    "same": true,
+    "tokens": 223,
+    "base_tokens": 223,
+    "first_diff": null
+   },
+   {
+    "object": "laptop_01",
+    "rel_err": 0.0269,
+    "same": true,
+    "tokens": 885,
+    "base_tokens": 885,
+    "first_diff": null
+   },
+   {
+    "object": "microwave_01",
+    "rel_err": 0.0243,
+    "same": true,
+    "tokens": 480,
+    "base_tokens": 480,
+    "first_diff": null
+   },
+   {
+    "object": "monitor_01",
+    "rel_err": 0.0269,
+    "same": true,
+    "tokens": 863,
+    "base_tokens": 863,
+    "first_diff": null
+   },
+   {
+    "object": "roundtable_01",
+    "rel_err": 0.0268,
+    "same": true,
+    "tokens": 333,
+    "base_tokens": 333,
+    "first_diff": null
+   },
+   {
+    "object": "table_01",
+    "rel_err": 0.0255,
+    "same": true,
+    "tokens": 350,
+    "base_tokens": 350,
+    "first_diff": null
+   },
+   {
+    "object": "trashcan_01",
+    "rel_err": 0.0253,
+    "same": false,
+    "tokens": 1021,
+    "base_tokens": 842,
+    "first_diff": 64
+   }
+  ]
+ },
+ "6": {
+  "same": 7,
+  "of": 12,
+  "payload_bytes": 115022,
+  "rows": [
+   {
+    "object": "bench_01",
+    "rel_err": 0.0984,
+    "same": true,
+    "tokens": 591,
+    "base_tokens": 591,
+    "first_diff": null
+   },
+   {
+    "object": "bookcase_01",
+    "rel_err": 0.0989,
+    "same": false,
+    "tokens": 1044,
+    "base_tokens": 856,
+    "first_diff": 697
+   },
+   {
+    "object": "box_01",
+    "rel_err": 0.0998,
+    "same": true,
+    "tokens": 43,
+    "base_tokens": 43,
+    "first_diff": null
+   },
+   {
+    "object": "chair_01",
+    "rel_err": 0.1026,
+    "same": false,
+    "tokens": 930,
+    "base_tokens": 873,
+    "first_diff": 121
+   },
+   {
+    "object": "cylinder_01",
+    "rel_err": 0.1008,
+    "same": true,
+    "tokens": 360,
+    "base_tokens": 360,
+    "first_diff": null
+   },
+   {
+    "object": "lamp_01",
+    "rel_err": 0.1033,
+    "same": true,
+    "tokens": 223,
+    "base_tokens": 223,
+    "first_diff": null
+   },
+   {
+    "object": "laptop_01",
+    "rel_err": 0.1056,
+    "same": false,
+    "tokens": 841,
+    "base_tokens": 885,
+    "first_diff": 308
+   },
+   {
+    "object": "microwave_01",
+    "rel_err": 0.097,
+    "same": true,
+    "tokens": 480,
+    "base_tokens": 480,
+    "first_diff": null
+   },
+   {
+    "object": "monitor_01",
+    "rel_err": 0.1062,
+    "same": false,
+    "tokens": 1250,
+    "base_tokens": 863,
+    "first_diff": 315
+   },
+   {
+    "object": "roundtable_01",
+    "rel_err": 0.1055,
+    "same": true,
+    "tokens": 333,
+    "base_tokens": 333,
+    "first_diff": null
+   },
+   {
+    "object": "table_01",
+    "rel_err": 0.1013,
+    "same": true,
+    "tokens": 350,
+    "base_tokens": 350,
+    "first_diff": null
+   },
+   {
+    "object": "trashcan_01",
+    "rel_err": 0.1008,
+    "same": false,
+    "tokens": 835,
+    "base_tokens": 842,
+    "first_diff": 756
+   }
+  ]
+ },
+ "4": {
+  "same": 4,
+  "of": 12,
+  "payload_bytes": 76814,
+  "rows": [
+   {
+    "object": "bench_01",
+    "rel_err": 0.3485,
+    "same": false,
+    "tokens": 591,
+    "base_tokens": 591,
+    "first_diff": 286
+   },
+   {
+    "object": "bookcase_01",
+    "rel_err": 0.3509,
+    "same": false,
+    "tokens": 534,
+    "base_tokens": 856,
+    "first_diff": 0
+   },
+   {
+    "object": "box_01",
+    "rel_err": 0.3608,
+    "same": false,
+    "tokens": 43,
+    "base_tokens": 43,
+    "first_diff": 1
+   },
+   {
+    "object": "chair_01",
+    "rel_err": 0.3556,
+    "same": false,
+    "tokens": 801,
+    "base_tokens": 873,
+    "first_diff": 121
+   },
+   {
+    "object": "cylinder_01",
+    "rel_err": 0.3576,
+    "same": false,
+    "tokens": 360,
+    "base_tokens": 360,
+    "first_diff": 49
+   },
+   {
+    "object": "lamp_01",
+    "rel_err": 0.3763,
+    "same": true,
+    "tokens": 223,
+    "base_tokens": 223,
+    "first_diff": null
+   },
+   {
+    "object": "laptop_01",
+    "rel_err": 0.3614,
+    "same": false,
+    "tokens": 310,
+    "base_tokens": 885,
+    "first_diff": 2
+   },
+   {
+    "object": "microwave_01",
+    "rel_err": 0.3476,
+    "same": true,
+    "tokens": 480,
+    "base_tokens": 480,
+    "first_diff": null
+   },
+   {
+    "object": "monitor_01",
+    "rel_err": 0.3697,
+    "same": false,
+    "tokens": 1129,
+    "base_tokens": 863,
+    "first_diff": 1
+   },
+   {
+    "object": "roundtable_01",
+    "rel_err": 0.3652,
+    "same": true,
+    "tokens": 333,
+    "base_tokens": 333,
+    "first_diff": null
+   },
+   {
+    "object": "table_01",
+    "rel_err": 0.3603,
+    "same": true,
+    "tokens": 350,
+    "base_tokens": 350,
+    "first_diff": null
+   },
+   {
+    "object": "trashcan_01",
+    "rel_err": 0.3589,
+    "same": false,
+    "tokens": 1801,
+    "base_tokens": 842,
+    "first_diff": 1
+   }
+  ]
+ }
+}

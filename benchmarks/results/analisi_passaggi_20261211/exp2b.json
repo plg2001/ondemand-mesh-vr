@@ -1,0 +1,42 @@
+[
+ {
+  "label": "graph fp32 fused C1024 B1",
+  "batch": 1,
+  "wall_ms": 29.93,
+  "events_ms": 29.92,
+  "no_sync_ms": 29.5,
+  "per_object_ms": 29.93
+ },
+ {
+  "label": "graph fp32 fused C1024 B2",
+  "batch": 2,
+  "wall_ms": 34.85,
+  "events_ms": 34.84,
+  "no_sync_ms": 34.57,
+  "per_object_ms": 17.42
+ },
+ {
+  "label": "graph fp32 fused C1024 B4",
+  "batch": 4,
+  "wall_ms": 44.13,
+  "events_ms": 44.13,
+  "no_sync_ms": 43.66,
+  "per_object_ms": 11.03
+ },
+ {
+  "label": "graph fp32 fused C1024 B6",
+  "batch": 6,
+  "wall_ms": 47.56,
+  "events_ms": 47.55,
+  "no_sync_ms": 47.16,
+  "per_object_ms": 7.93
+ },
+ {
+  "label": "graph fp32 fused C1024 B8",
+  "batch": 8,
+  "wall_ms": 56.57,
+  "events_ms": 56.55,
+  "no_sync_ms": 56.35,
+  "per_object_ms": 7.07
+ }
+]

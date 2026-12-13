@@ -1,0 +1,1 @@
+[{"batch": 1, "pass_ms": 105.7, "per_object_ms": 105.7}, {"batch": 2, "pass_ms": 106.8, "per_object_ms": 53.4}, {"batch": 4, "pass_ms": 141.1, "per_object_ms": 35.3}, {"batch": 8, "pass_ms": 152.2, "per_object_ms": 19.0}]

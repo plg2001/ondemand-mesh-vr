@@ -1,0 +1,122 @@
+{
+ "bench_01": {
+  "fp32_tokens": 591,
+  "fp32_f": 0.104,
+  "int8_same": true,
+  "int8_tokens": 591,
+  "int8_f": 0.104,
+  "q4_same": false,
+  "q4_tokens": 591,
+  "q4_f": 0.17
+ },
+ "bookcase_01": {
+  "fp32_tokens": 856,
+  "fp32_f": 0.129,
+  "int8_same": false,
+  "int8_tokens": 982,
+  "int8_f": 0.099,
+  "q4_same": false,
+  "q4_tokens": 1802,
+  "q4_f": 0.104
+ },
+ "box_01": {
+  "fp32_tokens": 43,
+  "fp32_f": 0.357,
+  "int8_same": false,
+  "int8_tokens": 43,
+  "int8_f": 0.354,
+  "q4_same": false,
+  "q4_tokens": 43,
+  "q4_f": 0.355
+ },
+ "chair_01": {
+  "fp32_tokens": 873,
+  "fp32_f": 0.32,
+  "int8_same": false,
+  "int8_tokens": 873,
+  "int8_f": 0.321,
+  "q4_same": false,
+  "q4_tokens": 547,
+  "q4_f": 0.218
+ },
+ "cylinder_01": {
+  "fp32_tokens": 360,
+  "fp32_f": 0.229,
+  "int8_same": true,
+  "int8_tokens": 360,
+  "int8_f": 0.229,
+  "q4_same": true,
+  "q4_tokens": 360,
+  "q4_f": 0.229
+ },
+ "lamp_01": {
+  "fp32_tokens": 223,
+  "fp32_f": 0.493,
+  "int8_same": true,
+  "int8_tokens": 223,
+  "int8_f": 0.493,
+  "q4_same": true,
+  "q4_tokens": 223,
+  "q4_f": 0.493
+ },
+ "laptop_01": {
+  "fp32_tokens": 885,
+  "fp32_f": 0.057,
+  "int8_same": false,
+  "int8_tokens": 352,
+  "int8_f": 0.379,
+  "q4_same": false,
+  "q4_tokens": 425,
+  "q4_f": 0.368
+ },
+ "microwave_01": {
+  "fp32_tokens": 480,
+  "fp32_f": 0.229,
+  "int8_same": true,
+  "int8_tokens": 480,
+  "int8_f": 0.229,
+  "q4_same": false,
+  "q4_tokens": 532,
+  "q4_f": 0.459
+ },
+ "monitor_01": {
+  "fp32_tokens": 863,
+  "fp32_f": 0.31,
+  "int8_same": false,
+  "int8_tokens": 1800,
+  "int8_f": 0.44,
+  "q4_same": false,
+  "q4_tokens": 1233,
+  "q4_f": 0.346
+ },
+ "roundtable_01": {
+  "fp32_tokens": 333,
+  "fp32_f": 0.255,
+  "int8_same": true,
+  "int8_tokens": 333,
+  "int8_f": 0.255,
+  "q4_same": false,
+  "q4_tokens": 333,
+  "q4_f": 0.255
+ },
+ "table_01": {
+  "fp32_tokens": 350,
+  "fp32_f": 0.393,
+  "int8_same": true,
+  "int8_tokens": 350,
+  "int8_f": 0.393,
+  "q4_same": false,
+  "q4_tokens": 387,
+  "q4_f": 0.168
+ },
+ "trashcan_01": {
+  "fp32_tokens": 842,
+  "fp32_f": 0.251,
+  "int8_same": false,
+  "int8_tokens": 1038,
+  "int8_f": 0.102,
+  "q4_same": false,
+  "q4_tokens": 1166,
+  "q4_f": 0.187
+ }
+}

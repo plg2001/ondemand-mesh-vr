@@ -1,0 +1,142 @@
+[
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Edge oggi (server, uno alla volta)",
+  "median_latency_s": 108.2,
+  "max_latency_s": 212.4,
+  "median_visible_s": 108.2,
+  "max_visible_s": 212.4,
+  "scene_done_s": 212.4,
+  "fps": "72"
+ },
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Edge + CUDA graph, uno alla volta, streaming",
+  "median_latency_s": 39.0,
+  "max_latency_s": 77.1,
+  "median_visible_s": 32.7,
+  "max_visible_s": 67.8,
+  "scene_done_s": 77.1,
+  "fps": "72"
+ },
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Edge + CUDA graph + gruppo fino a 8, streaming",
+  "median_latency_s": 15.9,
+  "max_latency_s": 24.9,
+  "median_visible_s": 1.9,
+  "max_visible_s": 12.5,
+  "scene_done_s": 24.9,
+  "fps": "72"
+ },
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Visore da solo oggi (CPU)",
+  "median_latency_s": 212.6,
+  "max_latency_s": 358.4,
+  "median_visible_s": 212.6,
+  "max_visible_s": 358.4,
+  "scene_done_s": 358.4,
+  "fps": "19"
+ },
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Split del prof (encoder Edge, decoder visore CPU)",
+  "median_latency_s": 153.8,
+  "max_latency_s": 299.6,
+  "median_visible_s": 153.8,
+  "max_visible_s": 299.6,
+  "scene_done_s": 299.6,
+  "fps": "19"
+ },
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Split + gruppo sul visore (stima prudente)",
+  "median_latency_s": 92.8,
+  "max_latency_s": 160.8,
+  "median_visible_s": 92.8,
+  "max_visible_s": 160.8,
+  "scene_done_s": 160.8,
+  "fps": "<19?"
+ },
+ {
+  "scenario": "tutti insieme (t=0)",
+  "policy": "Split + gruppo sul visore (stima dal PC)",
+  "median_latency_s": 63.1,
+  "max_latency_s": 94.3,
+  "median_visible_s": 63.1,
+  "max_visible_s": 94.3,
+  "scene_done_s": 94.3,
+  "fps": "<19?"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Edge oggi (server, uno alla volta)",
+  "median_latency_s": 90.0,
+  "max_latency_s": 190.4,
+  "median_visible_s": 90.0,
+  "max_visible_s": 190.4,
+  "scene_done_s": 212.4,
+  "fps": "72"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Edge + CUDA graph, uno alla volta, streaming",
+  "median_latency_s": 25.6,
+  "max_latency_s": 55.1,
+  "median_visible_s": 20.0,
+  "max_visible_s": 45.0,
+  "scene_done_s": 77.1,
+  "fps": "72"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Edge + CUDA graph + gruppo fino a 8, streaming",
+  "median_latency_s": 9.6,
+  "max_latency_s": 15.7,
+  "median_visible_s": 0.3,
+  "max_visible_s": 0.3,
+  "scene_done_s": 35.1,
+  "fps": "72"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Visore da solo oggi (CPU)",
+  "median_latency_s": 190.4,
+  "max_latency_s": 336.4,
+  "median_visible_s": 190.4,
+  "max_visible_s": 336.4,
+  "scene_done_s": 358.4,
+  "fps": "19"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Split del prof (encoder Edge, decoder visore CPU)",
+  "median_latency_s": 131.6,
+  "max_latency_s": 277.6,
+  "median_visible_s": 131.6,
+  "max_visible_s": 277.6,
+  "scene_done_s": 299.6,
+  "fps": "19"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Split + gruppo sul visore (stima prudente)",
+  "median_latency_s": 83.7,
+  "max_latency_s": 141.5,
+  "median_visible_s": 83.7,
+  "max_visible_s": 141.5,
+  "scene_done_s": 163.5,
+  "fps": "<19?"
+ },
+ {
+  "scenario": "girandosi: uno ogni 2 s",
+  "policy": "Split + gruppo sul visore (stima dal PC)",
+  "median_latency_s": 46.7,
+  "max_latency_s": 75.4,
+  "median_visible_s": 46.7,
+  "max_visible_s": 75.4,
+  "scene_done_s": 92.1,
+  "fps": "<19?"
+ }
+]
