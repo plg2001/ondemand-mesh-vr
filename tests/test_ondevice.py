@@ -464,3 +464,27 @@ def test_server_generates_sketch_requests_together(tmp_path, monkeypatch):
             assert len(rows) == 4 and "batch_max" in rows[0]
     finally:
         backend.close()
+
+
+def test_strip_decoder_matches_loop_detokenize():
+    """StripDecoder (the growing mesh: triangles as their tokens arrive) against detokenize on whole sequences and on
+    prefixes, broken strips and specials included: a break that stops loop_detokenize stops it for good."""
+    rng = np.random.default_rng(0)
+    for _ in range(40):
+        seq = []
+        for _ in range(rng.integers(1, 10)):
+            n = 3 * int(rng.integers(3, 9)) if rng.random() < 0.85 else int(rng.integers(1, 20))
+            seq += [int(c) for c in rng.integers(3, 131, n)] + [ondevice.SEP]
+        if rng.random() < 0.3:
+            seq.insert(int(rng.integers(0, len(seq))), ondevice.PAD)
+        seq.append(ondevice.EOS)
+        for k in {len(seq), *(int(i) for i in rng.integers(0, len(seq) + 1, 4))}:
+            want, _ = ondevice.detokenize(ondevice.mesh_tokens([ondevice.BOS] + seq[:k] + [ondevice.EOS], k + 3))
+            first_strip = next((i for i, t in enumerate(seq[:k]) if t in ondevice.SPECIAL), k)
+            if first_strip < 9:  # loop_detokenize then returns one triangle of its own start values: not a mesh
+                want = want[:0]
+            decoder = ondevice.StripDecoder()
+            completed = [decoder.add(t) for t in seq[:k]]
+            got = np.asarray(decoder.triangles, np.float32).reshape(-1, 3, 3)
+            assert np.array_equal(got, want)
+            assert sum(completed) == len(want)  # add() says when a triangle is complete

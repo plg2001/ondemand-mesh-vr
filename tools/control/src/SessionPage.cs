@@ -68,6 +68,7 @@ sealed class SessionPage : Page
     readonly Dictionary<string, (string Dir, Dictionary<string, double> Seconds)> forecasts =
         new Dictionary<string, (string, Dictionary<string, double>)>();
     string lastOther = "mock", forecastsFor;
+    SessionReport forecastReport;        // the session the forecast comes from
     bool loading = true;
 
     // the row of keys
@@ -345,8 +346,8 @@ sealed class SessionPage : Page
         rowLimits = OptionRow("Limiti", Unit("rinuncia dopo"), nBudget, Unit("s"), Unit("max"), nTokens, Unit("token"));
         rowBatch = OptionRow("Insieme", chkBatch, nBatch, Unit("oggetti"));
         tips.SetToolTip(nTokens, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
-        tips.SetToolTip(chkBatch, "MeshPad, --batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per " +
-                                  "tutti. Spento: un oggetto alla volta.");
+        tips.SetToolTip(chkBatch, "--batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per tutti. " +
+                                  "Spento: un oggetto alla volta.");
         tips.SetToolTip(keyOther, "TreeMeshGPT (dai punti), un metodo classico con Open3D (decimi di secondo) o il finto " +
                                   "(l'involucro convesso dopo l'attesa scelta, per provare l'app).");
 
@@ -722,6 +723,8 @@ sealed class SessionPage : Page
         bool was = loading;
         loading = true;
         keyModel.Value = headset ? choices.HeadsetModel : other != null ? "other" : choices.EdgeModel;
+        chkBatch.Checked = choices.BatchOn;  // the model's own
+        nBatch.Value = Clamp(nBatch, choices.Batch);
         loading = was;
         fieldCompute.Shown = headset;
         fieldLink.Shown = !headset;
@@ -736,7 +739,7 @@ sealed class SessionPage : Page
         rowMethod.Visible = rowFaces.Visible = choices.EdgeBackend == "classical";
         rowDelay.Visible = choices.EdgeBackend == "mock";
         rowLimits.Visible = choices.EdgeBackend == "model";
-        rowBatch.Visible = choices.EdgeBackend == "model" && choices.EdgeModel == "meshpad";
+        rowBatch.Visible = choices.CanBatch;
         nFaces.Enabled = chkFaces.Checked;
         nBatch.Enabled = chkBatch.Checked;
         FillVariants();
@@ -793,6 +796,8 @@ sealed class SessionPage : Page
         forecast.Source = last.Dir == null ? "nessuna sessione con questo modello" : dated ? $"dalla sessione del {when:dd/MM HH:mm}" : folder;
         forecast.Rows = allIds.Where(Chosen.Contains)
                               .Select(id => (NameOf(id), last.Seconds.TryGetValue(id, out var s) ? s : (double?)null)).ToList();
+        if (last.Dir != null && forecastReport?.Dir != last.Dir) forecastReport = SessionReport.Load(last.Dir);
+        forecast.Total = last.Dir == null ? null : forecastReport.TotalOf(Chosen.Where(last.Seconds.ContainsKey).ToList());
         forecast.Invalidate();
     }
 
@@ -949,11 +954,17 @@ sealed class SessionPage : Page
         ClearRoom();
     }
 
+    /// <summary>Sketches of the scene the Edge has still to prepare (MeshInPainting with «Insieme»): quest.py waits for
+    /// them before it starts the app.</summary>
+    int SketchesLeft => !replaying && sessionChoices?.OnHeadset == false && App.Server.Up && App.Server.Health != null &&
+                        Json.Num(App.Server.Health, "preparing") is double n ? (int)n : 0;
+
     void ShowWaiting()
     {
         now.Waiting = true;
         now.Title = "in attesa";
-        now.State = "";
+        int left = SketchesLeft;
+        now.State = left > 0 ? Format.Count(left, "schizzo da preparare", "schizzi da preparare") : "";
         now.Readings = new (string, string, string)[0];
         now.Progress = -1;
         now.Invalidate();
@@ -1024,9 +1035,11 @@ sealed class SessionPage : Page
         if (s == null || o == null) return;
         var ids = IdsOf(s);
 
-        // the object being generated
-        var current = o.Current;
-        var (serverId, serverElapsed, serverSteps) = ServerCurrent();
+        // the object being generated; of several made together by the Edge, the one that has waited longest
+        var making = o.Generating;
+        bool together = making.Count > 1;
+        var current = together ? making[0] : o.Current;
+        var (serverId, serverElapsed, serverSteps) = together ? (null, null, null) : ServerCurrent();
         string id = current?.Id ?? serverId;
         double elapsed = serverId != null && serverId == id && serverElapsed.HasValue ? serverElapsed.Value : o.ElapsedOf(current);
         int? tokens = current?.Tokens, steps = serverId != null && serverId == id ? serverSteps ?? current?.Steps : current?.Steps;
@@ -1043,7 +1056,7 @@ sealed class SessionPage : Page
         else
         {
             now.Waiting = false;
-            now.Title = NameOf(id);
+            now.Title = NameOf(id) + (together ? $" e altri {making.Count - 1}" : "");
             now.State = "in generazione";
             now.Lit = blink || replaying;
             string Per(double? count) => count is double c && c > 0 && elapsed > 0 ? (c / elapsed).ToString("0.0", It) : "–";
@@ -1053,6 +1066,12 @@ sealed class SessionPage : Page
                 {
                     (Numbers.Seconds(elapsed), "s", "dall'inizio"), (tokens?.ToString(It) ?? "–", "", "token scritti"),
                     (Per(tokens), "token/s", "velocità"), (StepMs(steps), "ms", "per passo"),
+                }
+                : together || o.FirstMedian.HasValue  // the Edge makes several at once and sends them piece by piece
+                ? new[]
+                {
+                    (Numbers.Seconds(elapsed), "s", "dall'inizio"), (making.Count.ToString(It), "", "insieme"),
+                    (o.FirstMedian is double piece ? Numbers.Piece(piece) : "–", "s", "primo pezzo"),
                 }
                 : new[]
                 {
@@ -1135,7 +1154,8 @@ sealed class SessionPage : Page
         gBattery.Set(App.Headset.BatteryLevel?.ToString(It) ?? "–", "%");
         double? appMb = replaying ? replayRssMb : App.Headset.AppRssMb;
         gApp.Set(appMb is double mb ? (mb / 1024.0).ToString("0.0", It) : "–", "GB");
-        var stale = !replaying && o.HeadsetStale ? "il visore non risponde" : "";
+        bool starting = !s.OnHeadset && (!App.Server.Up || SketchesLeft > 0);  // the app starts after the Edge
+        var stale = !replaying && !starting && o.HeadsetStale ? "il visore non risponde" : "";
         if (lblStale.Text != stale) lblStale.Text = stale;
     }
 
@@ -1176,15 +1196,17 @@ sealed class SessionPage : Page
         var seconds = rows.Where(r => r.Seconds.HasValue).Select(r => r.Seconds.Value).OrderBy(v => v).ToList();
         double? median = seconds.Count == 0 ? (double?)null
             : seconds.Count % 2 == 1 ? seconds[seconds.Count / 2] : (seconds[seconds.Count / 2 - 1] + seconds[seconds.Count / 2]) / 2;
-        double? fps = data != null && data.TryGetValue("fps", out var f) && f is Dictionary<string, object> fd ? Json.Num(fd, "generating_median") : null;
+        var report = SessionReport.Load(dir);
         summary.Folder = Path.GetFileName(dir);
-        summary.Readings = new[]
+        var readings = new List<(string, string, string)>
         {
             ($"{rows.Count} di {Math.Max(rows.Count, ids.Count)}", "", "pronte"),
-            (seconds.Count > 0 ? Numbers.Duration(seconds.Sum()) : "–", "", "in tutto"),
+            (report.TotalS is double total ? Numbers.Duration(total) : "–", "", "in tutto"),
             (median.HasValue ? Numbers.Seconds(median.Value) : "–", "s", "mediana per oggetto"),
-            (fps.HasValue ? fps.Value.ToString("0", It) : "–", "fps", "mentre genera"),
         };
+        if (report.FirstS is double piece) readings.Add((Numbers.Piece(piece), "s", "primo pezzo"));
+        readings.Add((report.FpsGenerating.HasValue ? report.FpsGenerating.Value.ToString("0", It) : "–", "fps", "mentre genera"));
+        summary.Readings = readings.ToArray();
         summary.Invalidate();
         readyAfter.Rows = rows;
         readyAfter.Count = $"{rows.Count} di {Math.Max(rows.Count, ids.Count)}";
@@ -1446,6 +1468,7 @@ sealed class SessionPage : Page
     {
         public string Source = "";
         public List<(string Name, double? Seconds)> Rows = new List<(string, double?)>();
+        public double? Total;   // less than the sum when the Edge made them together
 
         public ForecastView()
         {
@@ -1496,7 +1519,7 @@ sealed class SessionPage : Page
             if (known.Count == 0) return;
             int totalTop = y + perColumn * rowHeight + Theme.S(6);
             using (var rule = new Pen(Theme.RuleSoft)) g.DrawLine(rule, 0, totalTop, Width, totalTop);
-            var total = known.Sum(r => r.Seconds.Value);
+            var total = Total ?? known.Sum(r => r.Seconds.Value);
             var label = known.Count == Rows.Count ? "in tutto" : $"in tutto, {known.Count} di {Rows.Count}";
             TextRenderer.DrawText(g, label, Theme.Ui, new Point(0, totalTop + Theme.S(8)), Theme.Muted, Theme.Sheet, TextFormatFlags.NoPadding);
             var text = Seconds(total);

@@ -613,7 +613,7 @@ public class PointCloudScene : MonoBehaviour
                 await ServeOnDevice(o, durationKey, waitedMs);
                 return;
             }
-            var row = await o.ReconstructAsync(_client, "on-demand", cacheMeshes);
+            var row = await o.ReconstructAsync(_client, "on-demand", cacheMeshes, _health?.stream ?? false);
             if (this == null || o == null)
                 return;
             if (row == null)
@@ -667,7 +667,7 @@ public class PointCloudScene : MonoBehaviour
         var how = $"generated on the headset ({_onDevice.Settings.Label}): {g.Tokens.Count} tokens in {g.Steps} steps, " +
                   $"{g.TokensPerSecond:F1} tokens/s, prefill {g.PrefillMs:F0} ms, attempt {r.Attempts}, " +
                   $"{o.MeshTriangles} triangles, mesh built in {o.LastLoadMs:F1} ms";
-        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, how,
+        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, double.NaN, how,
                  $"{o.objectId}: {r.TotalMs / 1000:F1} s on the headset ({g.Tokens.Count} tokens, {g.TokensPerSecond:F0}/s)",
                  $", {g.Tokens.Count} tokens, {g.Steps} steps");
     }
@@ -693,15 +693,18 @@ public class PointCloudScene : MonoBehaviour
         var fromCache = row == null;
         if (!fromCache && logToCsv)
             EdgeTimingLog.Append(row.Value);
+        var streamed = !fromCache && row.Value.FirstMs < row.Value.TotalMs;
         LogEvent(o, fromCache ? "cache" : "edge", row?.RoundTripMs ?? 0, row?.ServerMs ?? 0, row?.BytesDown ?? 0, waitedMs,
+                 streamed ? row.Value.FirstMs : double.NaN,
                  fromCache ? "from the cache, no request" : EdgeTimingLog.Describe(row.Value),
                  fromCache ? null : $"{o.objectId}: {{0:F2}} s (round trip {row.Value.RoundTripMs:F0} ms, network {row.Value.NetworkMs:F0} ms)");
     }
 
     /// <summary>The on-demand event of an object that has just got its mesh: Console, panel and ondemand_events.csv.
-    /// source: edge, device (generated on the headset) or cache; panelLine null = "<id>: N ms (cache)", {0} = seconds.</summary>
+    /// source: edge, device (generated on the headset) or cache; firstMs: from the request to the first piece of a
+    /// streamed mesh (NaN: the mesh came whole); panelLine null = "<id>: N ms (cache)", {0} = seconds.</summary>
     void LogEvent(SceneObject o, string source, double roundTripMs, double serverMs, int bytesDown, double waitedMs,
-                  string how, string panelLine, string progressExtra = "")
+                  double firstMs, string how, string panelLine, string progressExtra = "")
     {
         var visibleToMeshMs = o.VisibleSince >= 0 ? (Time.realtimeSinceStartupAsDouble - o.VisibleSince) * 1e3 : 0;
         o.VisibleSince = -1;  // served: the next waiting period starts the next time it needs a mesh
@@ -719,6 +722,7 @@ public class PointCloudScene : MonoBehaviour
         {
             ObjectId = o.objectId, Source = source,
             VisibleToMeshMs = visibleToMeshMs, WaitedMs = waitedMs,
+            VisibleToFirstMs = double.IsNaN(firstMs) ? visibleToMeshMs : waitedMs + firstMs,
             RoundTripMs = roundTripMs, ServerMs = serverMs, LoadMs = o.LastLoadMs,
             Triangles = o.MeshTriangles, BytesDown = bytesDown,
             ObjectsInView = inView, MeshesShown = shown
@@ -750,11 +754,14 @@ public class PointCloudScene : MonoBehaviour
             var inView = _objects.Count(o => o != null && o.inView);
             var shown = _objects.Count(o => o != null && o.state == SceneObject.State.MeshReady);
             var givenUp = _objects.Count(o => o != null && o.state == SceneObject.State.Failed && !o.WillRetry);
+            var partial = _objects.Count(o => o != null && o.ShowsPartialMesh);
             var waiting = _objects.Count(o => o != null && o.inView && o.state != SceneObject.State.MeshReady &&
                                               !(o.state == SceneObject.State.Failed && !o.WillRetry));
             sb.Append($"Objects {_objects.Count} | in view {inView} | meshes {shown} | waiting {waiting}");
-            if (givenUp > 0)
-                sb.Append($" | not served {givenUp}");
+            if (partial > 0)
+                sb.Append($" | incomplete {partial}");
+            if (givenUp > partial)
+                sb.Append($" | not served {givenUp - partial}");
             sb.Append('\n');
             AppendInFlight(sb);
         }
@@ -796,6 +803,8 @@ public class PointCloudScene : MonoBehaviour
         var g = _onDevice?.Current;
         if (g != null)
             sb.Append($", {g.Tokens.Count} tokens, {g.TokensPerSecond:F1}/s");
+        else if (o.StreamedTokens > 0)
+            sb.Append($", {o.StreamedTokens} tokens");
         var (estimate, source) = EstimateSeconds(o);
         if (estimate <= 0)
             sb.Append(", no estimate yet");
@@ -905,7 +914,7 @@ public class PointCloudScene : MonoBehaviour
                         done++;
                     continue;
                 }
-                var row = await obj.ReconstructAsync(_client, "scene", cacheMeshes);
+                var row = await obj.ReconstructAsync(_client, "scene", cacheMeshes, _health?.stream ?? false);
                 if (row == null)
                     continue;
                 if (obj != null)  // in On Demand mode an object out of view is released only after the usual delay

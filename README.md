@@ -329,7 +329,7 @@ python -m edge.server --no-quality                          # no accuracy measur
   the points, at the same position and size as the object. The **model** backend loads the network only once at
   startup and reuses it for every request.
 - Requests are served **one at a time** (the model occupies the GPU): the waiting ones see it in `X-Queue-Ms`. The
-  exception is MeshPad with `--batch N` (section 9.3).
+  exceptions are MeshPad and MeshInPainting with `--batch N` (sections 9.3 and 9.3b).
 - With `--host 0.0.0.0` the server is reachable by the other devices on the network (for the Quest); the port also has
   to be opened in the Windows firewall.
 
@@ -337,6 +337,7 @@ python -m edge.server --no-quality                          # no accuracy measur
 |---|---|
 | `GET /health` | server status, loaded backend and model |
 | `POST /reconstruct?format=xyz&object_id=...` | body = little-endian float32 points (N×3, or N×6 with `format=xyzn`) → `.glb` |
+| `POST /reconstruct?format=sketch&object_id=...` | body = a sketch (PNG; MeshPad, MeshInPainting, the mock) → `.glb`; with `&stream=1` the tokens while they are generated (section 9.3b) |
 | `GET /shapes` | clouds stored on the server (`data/inputs/manifest.json`) |
 | `GET /shapes/{name}/points?points=2048` | points of a cloud stored on the Edge ("the scene lives on the Edge" scenario) |
 | `GET /shapes/{name}/mesh?points=2048` | mesh reconstructed from a cloud stored on the Edge |
@@ -397,7 +398,7 @@ again), magenta = error, not requested again.
 
 | Mode | What it does |
 |---|---|
-| `OnDemand` (default) | every *Check Interval Seconds* (0.1 s) it checks which objects are in the camera's field of view; it asks the Edge only for those without a mesh, one at a time (up to N at a time with a `--batch N` server, section 9.3), **the one closest to the centre of the view first** (*Queue Order* = `CenterOfView`; with `Nearest`, the nearest first), and replaces the points with the mesh. A failed object is requested again only if that can help: server unreachable (when it comes back) or temporary error (a pause that doubles at each error, at most 5 minutes). Those the server gave up on because of the time limit (504) or refused (4xx, for example `--objects`) stay as points. A mesh that stays out of view for *Release After Seconds* (3 s) is removed and the object goes back to points. With *Cache Meshes* the `.glb` received stays in memory: when the object comes back into view it reappears at once, with no new request and without waiting for those in progress to the Edge. The measured wait starts when the object enters the view without a mesh and is not reset if it briefly leaves and comes back, nor while its request is in progress |
+| `OnDemand` (default) | every *Check Interval Seconds* (0.1 s) it checks which objects are in the camera's field of view; it asks the Edge only for those without a mesh, one at a time (up to N at a time with a `--batch N` server, sections 9.3 and 9.3b), **the one closest to the centre of the view first** (*Queue Order* = `CenterOfView`; with `Nearest`, the nearest first), and replaces the points with the mesh. A failed object is requested again only if that can help: server unreachable (when it comes back) or temporary error (a pause that doubles at each error, at most 5 minutes). Those the server gave up on because of the time limit (504) or refused (4xx, for example `--objects`) stay as points. A mesh that stays out of view for *Release After Seconds* (3 s) is removed and the object goes back to points. With *Cache Meshes* the `.glb` received stays in memory: when the object comes back into view it reappears at once, with no new request and without waiting for those in progress to the Edge. The measured wait starts when the object enters the view without a mesh and is not reset if it briefly leaves and comes back, nor while its request is in progress |
 | `ReconstructAllOnStart` | requests all objects at start, nearest first, without looking at the field of view |
 | `Manual` | nothing automatic: the component's menu is used |
 
@@ -419,7 +420,10 @@ far.
 Every time a mesh appears, the Console prints **how long it has been since the object entered the view** (the perceived
 latency), how much of that time the object waited for its turn and whether the mesh comes from the Edge or from the
 cache. The same measurements go into `ondemand_events.csv`, next to `edge_timings.csv` in
-`Application.persistentDataPath`.
+`Application.persistentDataPath`. When the server streams the mesh (section 9.3b) both files also have the time of the
+**first piece** (`first_ms` from the request, `visible_to_first_ms` from entering the view; equal to the mesh's when it
+comes whole), and the Console a line `[Progress] chair_01: first piece after 0.2 s`. A file written by an older app has
+other columns: it is put aside as `*_old.csv`.
 
 If *Point Material* is empty the component creates at runtime a `Universal Render Pipeline/Particles/Unlit` material:
 fine in the editor, but for a headset build it is better to assign a material, because Unity may leave unused shaders
@@ -442,7 +446,7 @@ build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/Q
 | `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi | Sessione → Server Edge, Wi-Fi, Avvia solo il server |
 | `logs` | the Console of the app on the headset, live | Visore → Log Unity dal vivo |
 | `pull` | copies the timing CSVs from the headset to `benchmarks/results/quest/<date_time>/` | Visore or Risultati → Copia i CSV |
-| `session usb` / `session wifi` | a complete measured session: link, server with its own log, app restart, fps recorded from the headset; on Enter it copies everything to `benchmarks/results/quest/<date_time>_usb` (or `_wifi`) and writes `summary.md` | Sessione → Server Edge, Avvia sessione, then Termina e salva |
+| `session usb` / `session wifi` | a complete measured session: the app updated when the headset has another build than this folder's, link, server with its own log, app restart, fps recorded from the headset; on Enter it copies everything to `benchmarks/results/quest/<date_time>_usb` (or `_wifi`) and writes `summary.md` | Sessione → Server Edge, Avvia sessione, then Termina e salva |
 
 Server options are passed with `--server-args`, for example
 `quest.py wifi --serve --server-args "--backend model --model meshanything --time-budget-s 300 --objects box_01"`.
@@ -498,9 +502,10 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: limits in seconds and
   tokens, where the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
   `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
-  for MeshPad = `--batch N`, the method of the classical reconstruction, the mock's wait, and «Avanzate»: port,
-  device, precision, variant, accuracy, saving the meshes, other server options, «Copia il comando», «API») and the
-  **forecast**: for each chosen object the time of the last saved session with the same model in the same place.
+  for MeshPad and MeshInPainting = `--batch N` (on with 8 for MeshInPainting), the method of the classical
+  reconstruction, the mock's wait, and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
+  server options, «Copia il comando», «API») and the **forecast**: for each chosen object the time of the last saved
+  session with the same model in the same place.
   «Avvia sessione» starts `quest.py session device` (headset: packages the model on this PC if needed, copies what is
   missing, writes the settings) or `quest.py session usb|wifi` (Edge: starts the server with its log in the session's
   folder); on the Edge «Avvia solo il server» starts the server alone (the simulator, free use) and becomes «Ferma il
@@ -509,12 +514,14 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   confirmation) and the red «Termina e salva» (sends the Enter: quest.py copies the results and writes the summary).
   The room shows the state of each object: in queue, **being generated** (amber, with a ring that fills against the last
   time), ready (drawn with its own mesh, seconds and F-score under the name), failed. On the right the object being
-  generated with big numbers (seconds, tokens, tokens/s, ms per step; on the Edge the server's steps), a bar against the
-  last time, the headset's traces of the last 3 minutes like a chart recorder (fps against 72, CPU and GPU; on the Edge
+  generated with big numbers (seconds, tokens, tokens/s, ms per step; on the Edge the server's steps, or, when it makes
+  several together, «sedia e altri 7»: the one waiting longest, how many, and the time to the first piece), a bar against
+  the last time, the headset's traces of the last 3 minutes like a chart recorder (fps against 72, CPU and GPU; on the Edge
   also this PC's GPU), temperature, free memory, battery, the app's memory, and the **meshes ready** with a shaded 3D
   preview, time, tokens and F-score. «il visore non risponde» (the headset does not answer) when no frame-rate sample
   arrives for 10 s. With an APK older than 8 December the object being generated shows only its seconds.
-- **Sessione**, after: the summary (ready out of chosen, total time, median per object, median fps while generating)
+- **Sessione**, after: the summary (ready out of chosen, total time = the seconds in which at least one mesh was being
+  made, median per object, first piece when the Edge streamed the meshes, median fps while generating)
   with «Apri in Risultati» and «Nuova sessione»; the room keeps the meshes. Closing the app during a session asks
   whether to end and save it first.
 - **Visore** (headset): the headset at a glance (battery, temperature, free memory, free space; the app's fps during a
@@ -524,9 +531,9 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   app, where the app looks for the server (this PC's Wi-Fi, USB cable, another PC), «Controllo completo», live Unity
   log, CSV copy, «Togli i modelli dal visore».
 - **Risultati** (results): the folders of `benchmarks/results/quest` with date, place and model, filtered by model,
-  place, objects and day; the selected session **drawn**: what ran where, the four numbers, one row per object (preview,
-  time as a bar, tokens or the server's steps, F-score) and the app's fps over the session with the generation spans
-  shaded. **Ticking two sessions** shows their comparison object by object (the two times, how many times slower, the two
+  place, objects and day; the selected session **drawn**: what ran where, the same numbers, one row per object (preview,
+  time as a bar with a tick where its first piece appeared, tokens or the server's steps, F-score) and the app's fps over
+  the session with the generation spans shaded. **Ticking two sessions** shows their comparison object by object (the two times, how many times slower, the two
   F-scores), e.g. CPU against GPU. Sessions saved before 7 December have no `summary.json`: they are read from their
   CSVs and the F-score shows «–» until «Rigenera il riassunto». Also: open the folder, open `summary.md`, «Cancella»
   (the ticked folders go to the Windows Recycle Bin, after a confirmation), CSV copy.
@@ -544,7 +551,8 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
 - Closing the app also stops, after a confirmation, the processes it started (even if the app closed because of an
   error: no server stays on in hiding). The choices are remembered
   (`%LOCALAPPDATA%\ondemand-mesh-vr\EdgeControl.ini`; the keys of the old Server and «Modello sul visore» pages are
-  kept); a second double click brings the already open one to the front.
+  kept); a second double click brings the already open one to the front (each copy of the project has its own window, with
+  the folder's name in the title).
 
 | Before (removed files) | In EdgeControl |
 |---|---|
@@ -759,6 +767,62 @@ entering the view to the mesh of the two tours **cannot be compared**: with `--b
 within 32 s, with `--batch 1` the last one after 98 s, hence with less queueing. Estimate obtained by redoing the first
 tour one object at a time (same instants of entering the view, in order of arrival, durations of the `--batch 1`
 session): median about 60 s instead of 28.5 s, last mesh about 113 s instead of 64.5 s.
+
+### 9.3b MeshInPainting: several objects per decoder pass (pass engine)
+
+`docs/analisi_svolta.md` found that a decoder pass costs almost the same whatever it carries: it reads every weight and
+launches about a thousand small operations. `models/mesh_wrappers/passes.py` therefore puts several objects in each pass
+and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-device package in fp32: every object gets
+**exactly the tokens of the headset** (`MeshInPaintingReference`), alone or together.
+
+- **Server**: `python -m edge.server --backend model --model meshinpainting --batch 8` (EdgeControl: Sessione, «Server
+  Edge», MeshInPainting: «Insieme fino a 8 oggetti» is on by default for this model). Without `--batch` the server is as
+  before. The engine uses the `spec_long` package (written at start if missing; `--variant ss_ctrl` is refused with
+  `--batch`), as many rows as the GPU memory holds (fewer than N if other programs fill it: the log says so) and the
+  RADIO encoder on the CPU, each sketch encoded once. The app keeps up to `max_batch` requests open.
+- **Rows**: each object in the group has its row of the key/value cache, 46 KB per position. On a GPU under 4 GB the rows
+  are short, 1280 positions (about 1070 tokens, 56 MB; the 12 objects of `demo_room` take 43 to 885), so that 8 fit next
+  to the desktop's own programs; a sequence that outgrows its row is set aside and goes on, with the same tokens, when
+  the others have finished, in the same memory laid out as fewer rows of 2048. Larger GPUs have rows of 2048 only.
+- **What depends on the sketch only is done before anybody looks**: at start, in the background, the scene's sketches
+  (`data/scenes/<--scene>/*_sketch.png`) are encoded and the start of their generation (the prefill and the first step)
+  is computed and kept, 9.5 MB per sketch, so a request joins the group in 5 ms instead of 250. `/health`: `engine:
+  passes`, `max_batch` (the rows), `graphs`, `conditions` (sketches already encoded), `preparing` (the scene's sketches
+  not ready yet: `quest.py session` waits for them before it starts the app).
+- **The mesh grows in the headset** (12 December, `"stream": true` in `/health`): `POST
+  /reconstruct?format=sketch&stream=1` answers while it generates, one JSON object per line: `{"t": [token ids]}` after
+  every pass, `{"wait": n}` after a second of silence, and at the end `{"done": {...}}` (times, tokens, accuracy, and the
+  transform that puts the tokens' triangles in the object's frame) or `{"error": ..., "status": ...}`. A client that
+  leaves frees its place in the group. Without `stream=1` the answer is the usual `.glb`, so older apps keep working. In
+  the app `TokenStream` reads the lines, `StripDecoder` turns the tokens into triangles one at a time (checked against
+  MeshPad's detokenizer), `GrowingMesh` adds them to the mesh on screen at most every 100 ms, the sketch stays until the
+  first triangle, and at the end the finished mesh, equal to the server's `.glb`, takes its place. A server that gives up
+  in the middle (time limit) leaves the pieces received, labelled «incomplete», and the object is not asked for again; a
+  connection that drops takes the object back to its sketch, asked for again when the server answers.
+- **Same meshes**: `python models/check_passes.py` (the 12 objects of `demo_room` against the reference on the CPU,
+  alone, in a group, from the kept starts, and in rows so short that most outgrow them): 12/12 identical on the GT 1030.
+- **Measure**: `python -m benchmarks.passes_scene --server-args "--backend model --model meshinpainting --batch 8"
+  --every 0` (all at once) or `--every 2` (an object entering the view every 2 s), sending the app's sketches with at
+  most `max_batch` open requests, as the app; `--stream` as the new app, with the time to the first triangle;
+  `--compare DIR1 DIR2` writes `confronto.md`.
+- **The app without a headset**: `Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod
+  StreamingSelfTest.RunFromCommandLine` checks the decoder, the lines split at any byte and the growing mesh;
+  `StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamExpect growing|whole|partial|restart
+  -streamOutput DIR` runs the scene in Play mode against a running server (every mesh against the server's `.glb`,
+  pictures while they grow; a server that does not stream, one that gives up, one stopped and started again).
+
+The 12 objects of `demo_room` on the GT 1030 (11-12 December, `benchmarks/results/passaggi_scena_*`), from the request
+(the object entering the view), without the headset's network and loading; the waits are medians over the objects:
+
+| Server | All at once: first piece | mesh | scene ready | One every 2 s: first piece | mesh | scene ready |
+|---|---|---|---|---|---|---|
+| as before (one at a time, fp16) | = the mesh | 103.8 s | 206.1 s | = the mesh | 109.8 s | 251.0 s |
+| pass engine, `--batch 8` (fp32) | = the mesh | 15.9 s | 27.8 s | = the mesh | 13.4 s | 41.7 s |
+| the same, starts prepared, streamed | **0.15 s** | **13.0 s** | **23.6 s** | **0.10 s** | **10.1 s** | **36.1 s** |
+
+With twelve objects at once the last four wait for one of the group's eight places: they show their first piece after
+1-7 s. 11 of the 12 meshes are byte-identical to the previous server's; the bookcase is the
+headset's (856 tokens), because the fp16 server takes another branch at a near-tie (1043 tokens).
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

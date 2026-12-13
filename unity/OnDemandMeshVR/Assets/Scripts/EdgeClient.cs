@@ -59,8 +59,9 @@ public class EdgeClient
         public bool ConnectionFailed;  // the server could not be reached at all (off, wrong address, firewall)
         public long StatusCode;        // HTTP status of the answer (0 = no answer)
         public string Error = "";
-        public byte[] Glb;
-        public int BytesUp;
+        public byte[] Glb;             // null when the mesh was streamed (Done tells how to place its tokens' triangles)
+        public StreamDone Done;
+        public int BytesUp, BytesDown;
         public double RoundTripMs;
         public double ServerMs = double.NaN, QueueMs = double.NaN, InferenceMs = double.NaN;
         public string Backend = "", Model = "", ModelLabel = "";
@@ -85,6 +86,7 @@ public class EdgeClient
         public float typical_s;    // median server time of the last meshes (mock: its delay); 0 = no idea yet
         public float budget_s;     // the server gives up on a mesh after this many seconds; 0 = never
         public string input = "";  // what the backend takes: "points", "sketch" (MeshPad) or "both" (mock); "" = older server: points
+        public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated (MeshInPainting, --batch)
         public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
     }
 
@@ -141,6 +143,69 @@ public class EdgeClient
         return SendAsync(request, png.Length);
     }
 
+    /// <summary>POST /reconstruct?format=sketch&amp;stream=1: the tokens as they are generated, then Response.Done.
+    /// onTokens runs on the main thread. A server that gives up in the middle (time budget) answers Ok = false with its
+    /// status and message, after the tokens already received.</summary>
+    public async Task<Response> ReconstructSketchStreamAsync(byte[] png, string objectId, Action<int[]> onTokens)
+    {
+        var url = $"{BaseUrl}/reconstruct?format=sketch&stream=1&object_id={UnityWebRequest.EscapeURL(objectId)}";
+        var handler = new TokenDownloadHandler();
+        using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
+        {
+            uploadHandler = new UploadHandlerRaw(png) { contentType = "image/png" },
+            downloadHandler = handler, timeout = TimeoutSeconds
+        };
+        var r = new Response { BytesUp = png.Length };
+        string failure = null;
+        var status = 0;
+        handler.Parser.Tokens += onTokens;
+        handler.Parser.Done += d => r.Done = d;
+        handler.Parser.Failed += (message, code) => (failure, status) = (message, code);
+        var timer = Stopwatch.StartNew();
+        try
+        {
+            var op = request.SendWebRequest();
+            while (!op.isDone)
+                await Task.Yield();
+        }
+        catch (InvalidOperationException e)
+        {
+            r.ConnectionFailed = true;
+            r.Error = e.Message;
+            return r;
+        }
+        timer.Stop();
+        r.RoundTripMs = timer.Elapsed.TotalMilliseconds;
+        r.BytesDown = (int)handler.Received;
+        r.StatusCode = status != 0 ? status : request.responseCode;
+        if (r.Done == null)
+        {
+            var detail = failure ?? ErrorDetail(handler.Parser.Rest);
+            r.ConnectionFailed = failure == null && request.result == UnityWebRequest.Result.ConnectionError;
+            r.Error = detail.Length > 0 ? $"HTTP {r.StatusCode}: {detail}"
+                : request.result == UnityWebRequest.Result.Success ? "the server ended the stream without a mesh"
+                : request.error + (r.ConnectionFailed ? UnreachableHint : "");
+            return r;
+        }
+        var d2 = r.Done;
+        r.ServerMs = d2.server_ms;
+        r.QueueMs = d2.queue_ms;
+        r.InferenceMs = d2.inference_ms;
+        r.Backend = d2.backend;
+        r.Model = d2.model;
+        r.ModelLabel = d2.label;
+        r.BatchMax = Math.Max(1, d2.batch_max);
+        r.FScore = d2.fscore;
+        r.Precision = d2.precision;
+        r.Recall = d2.recall;
+        r.ChamferL2 = d2.chamfer_l2;
+        r.Ok = true;
+        return r;
+    }
+
+    string UnreachableHint => $"\nIs the server running and reachable at {BaseUrl}? On the PC: EdgeControl.exe, page Sessione " +
+                              "(or python -m edge.server).";
+
     async Task<Response> SendAsync(UnityWebRequest request, int bytesUp)
     {
         var r = new Response { BytesUp = bytesUp };
@@ -173,8 +238,7 @@ public class EdgeClient
                 if (request.result == UnityWebRequest.Result.ConnectionError)
                 {
                     r.ConnectionFailed = true;
-                    r.Error += $"\nIs the server running and reachable at {BaseUrl}? On the PC: EdgeControl.exe, page Server " +
-                               "(or python -m edge.server).";
+                    r.Error += UnreachableHint;
                 }
                 return r;
             }
@@ -182,6 +246,7 @@ public class EdgeClient
             var headers = new Dictionary<string, string>(
                 request.GetResponseHeaders() ?? new Dictionary<string, string>(), StringComparer.OrdinalIgnoreCase);
             r.Glb = request.downloadHandler.data;
+            r.BytesDown = r.Glb?.Length ?? 0;
             r.ServerMs = Number(headers, "X-Server-Ms");
             r.QueueMs = Number(headers, "X-Queue-Ms");
             r.InferenceMs = Number(headers, "X-Inference-Ms");

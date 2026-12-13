@@ -493,3 +493,199 @@ class BatchedSketchBackend:
                 "queue_ms": queue_s * 1e3, "batch_mean": fin.rows_mean, "batch_max": fin.rows_max}
         return Reconstruction(mesh, {"preprocess": 0.0, "inference": (t2 - t0 - queue_s) * 1e3,
                                      "postprocess": (t3 - t2) * 1e3}, info)
+
+
+class PassesBackend:
+    """MeshInPainting (spec_long) generating the sketches of several requests in the same decoder passes (``--batch N``
+    with ``--model meshinpainting``; mesh_wrappers.passes): fp32, a fixed-size cache, every pass replayed from a CUDA
+    graph on the GPU, a request that arrives while others are generating joins them between two passes. Each object
+    gets the tokens of MeshInPaintingReference (fp32), that is the headset's: the meshes are today's, sooner. The
+    on-device package's weights (exported here the first time); the image encoder on the CPU, one sketch at a time, its
+    output and the start of the generation kept per sketch (prefetch: the scene's sketches in the background at start, so
+    that their requests begin with a pass that already writes their mesh)."""
+
+    input_kind = "sketch"
+    batching = True
+    flat_shading = True
+    streams = True  # reconstruct_sketch(on_tokens=...): the mesh can be shown while it is generated
+
+    def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
+                 max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print):
+        """encode: strokes (224, 224) bool -> condition embeddings (cond_length, hidden); default = the package's RADIO
+        encoder on the CPU with red strokes, as the headset (tests pass their own: the tiny package has none)."""
+        import threading
+        from pathlib import Path
+
+        import torch
+
+        from mesh_wrappers import ondevice
+        from mesh_wrappers.passes import PassEngine, PassWorker
+
+        self._torch = torch
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        elif device.startswith("cuda") and not torch.cuda.is_available():
+            raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+        self.device, self.time_budget_s, self.max_new_tokens, self._log = device, time_budget_s, max_new_tokens, log
+        folder = Path(folder) if folder is not None else ondevice.PACKAGES / "meshinpainting"
+        t0 = time.perf_counter()
+        if not (folder / ondevice.MANIFEST).exists():
+            from mesh_wrappers.ondevice_meshinpainting import export_meshinpainting
+
+            log(f"[edge] MeshInPainting package not found: writing it once in {folder} (about a minute)")
+            try:
+                export_meshinpainting(folder, log=log)
+            except FileNotFoundError as e:
+                raise RuntimeError(f"{e}; run: python models/setup_models.py --models meshinpainting") from e
+        self.manifest = ondevice.read_manifest(folder)
+        if encode is None:
+            from mesh_wrappers.sketch import sketch_tensor
+
+            reference = ondevice.MeshPadReference(folder, parts=("encoder",))
+            red = bool(self.manifest.get("sketch", {}).get("red"))
+            encode = lambda strokes: reference.encode(sketch_tensor(strokes, red=red)[0])  # noqa: E731
+        self._encode = encode
+        self._encoder_lock = threading.Lock()  # one sketch at a time: the encoder uses every CPU core
+        self._asking, self._asking_lock = 0, threading.Lock()  # requests waiting for the encoder
+        self._conds: dict = {}  # sha1 of the strokes -> condition embeddings
+        self._preparing, self._preparing_lock = 0, threading.Lock()  # prefetch: sketches not ready yet
+        try:
+            self.engine = PassEngine(folder, device, rows=int(max_batch))
+        except ValueError as e:
+            raise RuntimeError(str(e)) from e
+        if self.engine.rows < int(max_batch):
+            log(f"[edge] the GPU memory holds {self.engine.rows} objects at a time, not {max_batch}")
+        self.max_batch = self.engine.rows
+        self.worker = PassWorker(self.engine)
+        if warm_up:  # encoder pages now, not in the first request
+            square = np.zeros((224, 224), bool)
+            square[[60, 164], 60:165] = square[60:165, [60, 164]] = True
+            try:
+                self.worker.submit(self._encode(square), max_new_tokens=12).result()
+            except Exception:  # only a warm-up: whatever happens the server starts
+                pass
+        self.load_s = time.perf_counter() - t0
+
+    def describe(self) -> dict:
+        name = self._torch.cuda.get_device_name(self.device) if self.device.startswith("cuda") else "cpu"
+        return {"backend": "model", "model": "meshinpainting", "model_display": "MeshInPainting",
+                "variant": self.manifest.get("variant"), "device": self.device, "device_name": name,
+                "precision": "fp32", "attn": "sdpa", "load_s": round(self.load_s, 2),
+                "time_budget_s": self.time_budget_s, "input": self.input_kind, "encoder_device": "cpu",
+                "max_batch": self.max_batch, "engine": "passes", "graphs": self.engine.describe()["graphs"]}
+
+    def state(self) -> dict:
+        """For /health: sequences being generated now, requests waiting for a place, sketches already encoded, and
+        those of the scene still to be prepared in the background (prefetch)."""
+        return {"generating": self.worker.running, "waiting": self.worker.waiting(), "conditions": len(self._conds),
+                "preparing": self._preparing}
+
+    def close(self) -> None:
+        self.worker.close()
+
+    def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0) -> Reconstruction:
+        raise ReconstructionError("MeshInPainting generates from a sketch image: send format=sketch", 400)
+
+    @staticmethod
+    def sketch_key(strokes: np.ndarray) -> str:
+        import hashlib
+
+        return hashlib.sha1(np.ascontiguousarray(strokes, dtype=bool).tobytes()).hexdigest()
+
+    def condition(self, strokes: np.ndarray, background: bool = False) -> tuple[object, float]:
+        """The sketch's condition embeddings, encoded once per sketch; and the seconds spent encoding it now (0 when
+        it was already there). background: the scene's sketches at start, after any request waiting for the encoder."""
+        key = self.sketch_key(strokes)
+        if key in self._conds:  # before the lock: another sketch may keep the encoder busy for seconds
+            return self._conds[key], 0.0
+        if background:
+            while self._asking:
+                time.sleep(0.01)
+        else:
+            with self._asking_lock:
+                self._asking += 1
+        try:
+            with self._encoder_lock:
+                if key in self._conds:  # encoded while this call waited
+                    return self._conds[key], 0.0
+                t0 = time.perf_counter()
+                cond = self._encode(strokes)
+                self._conds[key] = cond
+                return cond, time.perf_counter() - t0
+        finally:
+            if not background:
+                with self._asking_lock:
+                    self._asking -= 1
+
+    def prefetch(self, pngs) -> None:
+        """Encodes these sketches (PNG bytes) and prepares the start of their generation in a background thread, so
+        their requests skip both."""
+        import threading
+
+        def add(n: int) -> None:
+            with self._preparing_lock:
+                self._preparing += n
+
+        def run():
+            for png in pngs:
+                try:
+                    strokes = decode_sketch(png)
+                    cond, _ = self.condition(strokes, background=True)
+                    self.worker.prepare(self.sketch_key(strokes), cond).add_done_callback(lambda _: add(-1))
+                except Exception as e:  # a bad file must not stop the server
+                    self._log(f"[edge] a scene sketch could not be prepared: {e}")
+                    add(-1)
+
+        pngs = list(pngs)
+        add(len(pngs))
+        threading.Thread(target=run, name="sketch-prefetch", daemon=True).start()
+
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None) -> Reconstruction:
+        """As ModelBackend.reconstruct_sketch (one attempt: greedy), with the waits in info["queue_ms"]. on_tokens(ids)
+        gets the new tokens after every pass (passes.PassWorker.submit; returning False drops the object, 499). info:
+        "centre" and "scale" of canonical (the tokens' triangles -> the mesh's frame), "raw_triangles" (the tokens'
+        triangles before the clean-up), "first_triangle_s" since the request."""
+        from mesh_wrappers.mesh_io import canonical
+        from mesh_wrappers.ondevice import StripDecoder
+        from mesh_wrappers.passes import BudgetExceeded, Cancelled, complete
+
+        torch = self._torch
+        t0 = time.perf_counter()
+        decoder, first = StripDecoder(), []
+
+        def listen(ids):
+            if not first and any([decoder.add(t) for t in ids]):
+                first.append(time.perf_counter() - t0)
+            return on_tokens(ids) if on_tokens is not None else None
+
+        try:
+            cond, encoder_s = self.condition(strokes)
+            t_enc = time.perf_counter()
+            fin = self.worker.submit(cond, self.time_budget_s, self.max_new_tokens, listen,
+                                     self.sketch_key(strokes)).result()
+        except BudgetExceeded as e:
+            raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded ({e})", 504) from e
+        except Cancelled as e:
+            raise ReconstructionError(str(e), 499) from e
+        except (torch.OutOfMemoryError, MemoryError) as e:
+            raise ReconstructionError(f"out of memory on {self.device}: {str(e).splitlines()[0][:200]}", 503) from e
+        t2 = time.perf_counter()
+        result = fin.result
+        triangles, error = complete(result)
+        if len(triangles) < 2:
+            raise ReconstructionError("MeshInPainting produced no mesh from this sketch")
+        mesh = triangles_to_mesh(triangles)
+        if len(mesh.faces) == 0:
+            raise ReconstructionError("the model produced an empty mesh")
+        lo, hi = mesh.bounds  # canonical's transform, so that a client can apply it to the tokens' triangles
+        mesh = canonical(mesh)
+        t3 = time.perf_counter()
+        queue_s = (t_enc - t0 - encoder_s) + (fin.t_join - fin.t_submit)
+        info = {"attempts": 1, "truncated": bool(result.truncated), "tokens": len(result.tokens),
+                "detokenize_error": bool(error), "decode_steps": result.steps, "encoder_s": encoder_s,
+                "prefill_s": result.prefill_s, "decode_s": result.decode_s, "queue_ms": queue_s * 1e3,
+                "batch_mean": result.rows_mean, "batch_max": result.rows_max, "raw_triangles": len(triangles),
+                "centre": [float(c) for c in (lo + hi) / 2], "scale": 1.0 / max(float((hi - lo).max()), 1e-9),
+                "first_triangle_s": first[0] if first else None}
+        return Reconstruction(mesh, {"preprocess": 0.0, "inference": (t2 - t0 - queue_s) * 1e3,
+                                     "postprocess": (t3 - t2) * 1e3}, info)

@@ -6,6 +6,8 @@ app's CSVs are cumulative):
 - time per object = the app's round trip (ondemand_events.csv, the first mesh of each object, not from the cache):
   for the Edge the request until the .glb arrives (sketch encoding included), on the headset the generation (the
   sketches were encoded at start);
+- first piece = the app's (edge_timings.csv first_ms) for the meshes the Edge streamed while it generated them; the
+  column is there only when a session of RUNS has it;
 - F-score = the server's (Edge) or computed here from the OBJ the headset saved (quest_report.ondevice_quality);
 - step, tokens/s, ready time, memory and fps are the summaries' own (summary.md, written by quest_report).
 
@@ -23,7 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from benchmarks.quest_report import _read_csv, _session_offset, clocks_of, ondevice_quality  # noqa: E402
+from benchmarks.quest_report import (_read_csv, _session_offset, clocks_of, first_piece_ms,  # noqa: E402
+                                     ondevice_quality)
 
 QUEST = ROOT / "benchmarks" / "results" / "quest"
 OBJECTS = ("box_01", "lamp_01", "table_01", "bench_01", "bookcase_01", "chair_01")
@@ -83,6 +86,10 @@ def run_data(folder: Path) -> dict:
             if r.get("fscore"):
                 o["f"] = float(r["fscore"])
             o["step"] = None  # the server's inference_ms also holds the sketch's encoding: no step time from it
+        for r in _in_session(folder, _read_csv(folder / "edge_timings.csv")):
+            piece = first_piece_ms(r)
+            if r.get("source") == "on-demand" and r["label"] in objects and piece is not None:
+                objects[r["label"]].setdefault("first", piece / 1e3)
     summary = (folder / "summary.md").read_text(encoding="utf-8")
     gen = re.search(r"\*\*Mentre il visore genera\*\*[^\n]*", summary)
     return {
@@ -104,6 +111,7 @@ def fmt(v, spec="{:.1f}", none="–") -> str:
 
 def build() -> str:
     data = {(m, p): run_data(QUEST / f) for m, p, f in RUNS}
+    streamed = any("first" in o for d in data.values() for o in d["objects"].values())
     out = ["# Tabella per la tesi: Edge contro visore", "",
            "Generata da `python -m benchmarks.thesis_table` dalle sessioni in `benchmarks/results/quest/` (non "
            "modificarla a mano). Visore: Quest 2. Edge: il server su questo PC (GeForce GT 1030, PyTorch), raggiunto "
@@ -113,11 +121,13 @@ def build() -> str:
            "- **F** = F-score all'1% della diagonale contro la mesh originale (calcolato dal server o, per il visore, su "
            "questo PC dalla mesh che il visore ha salvato).",
            "- MeshPad campiona (un seme: mesh diverse tra Edge e visore), MeshInPainting e MeshAnything V2 sono greedy "
-           "(stesse mesh, tranne la libreria di MeshInPainting: il server in fp16 gira un quasi-pareggio).", "",
+           "(stesse mesh, tranne la libreria di MeshInPainting: il server in fp16 gira un quasi-pareggio).",
+           *(["- **Primo pezzo** = dall'invio della richiesta al primo pezzo di mesh visibile, mediana sugli oggetti, "
+              "quando l'Edge manda la mesh mentre la genera."] if streamed else []), "",
            "## Riassunto", "",
-           "| Modello | Dove | Oggetti | Tempo per oggetto [s] | Passo [ms] | Token/s | F medio | fps mentre genera | "
-           "Pronto dopo [s] | Memoria app [MB] | Sessione |",
-           "|---|---|---|---|---|---|---|---|---|---|---|"]
+           "| Modello | Dove | Oggetti | Tempo per oggetto [s] | " + ("Primo pezzo [s] | " if streamed else "") +
+           "Passo [ms] | Token/s | F medio | fps mentre genera | Pronto dopo [s] | Memoria app [MB] | Sessione |",
+           "|---|---|---|---|---|---|---|---|---|---|---|" + ("---|" if streamed else "")]
     for m, p, f in RUNS:
         d = data[(m, p)]
         objs = d["objects"]
@@ -126,7 +136,9 @@ def build() -> str:
         t = f"{fmt(min(times))}-{fmt(max(times))}" if len(times) > 1 else fmt(times[0]) if times else "–"
         step = f"{fmt(min(d['steps']), '{:.0f}')}-{fmt(max(d['steps']), '{:.0f}')}" if len(d["steps"]) > 1 else \
             fmt(d["steps"][0], "{:.0f}") if d["steps"] else "–"
-        out.append(f"| {m} | {p} | {len(objs)} | {t} | {step} | {fmt(d['tok_s'])} | "
+        firsts = [o["first"] for o in objs.values() if "first" in o]
+        piece = f"{fmt(statistics.median(firsts), '{:.2f}') if firsts else '–'} | " if streamed else ""
+        out.append(f"| {m} | {p} | {len(objs)} | {t} | {piece}{step} | {fmt(d['tok_s'])} | "
                    f"{fmt(statistics.mean(fs), '{:.2f}') if fs else '–'} | {fmt(d['fps'], '{:.0f}')} | "
                    f"{fmt(d['ready_s']) if d['device'] else '–'} | {fmt(d['rss_mb'], '{:.0f}') if d['device'] else '–'} | "
                    f"`{f}` |")

@@ -97,6 +97,13 @@ sealed class ReportView : Control
             g.FillRectangle(ink, new Rectangle(box.X, box.Y, (int)Math.Round(box.Width * Math.Max(0, Math.Min(1, fraction))), box.Height));
     }
 
+    /// <summary>The moment of the first piece on a time bar.</summary>
+    static void Tick(Graphics g, int x, int middle)
+    {
+        using var ink = new SolidBrush(Theme.AmberInk);
+        g.FillRectangle(ink, x - Theme.S(1), middle - Theme.S(7), Theme.S(2), Theme.S(14));
+    }
+
     static void TextRight(Graphics g, string text, Font font, Color color, int right, int y, int height) =>
         TextRenderer.DrawText(g, text, font, new Rectangle(right - Theme.S(200), y, Theme.S(200), height), color, Theme.Sheet,
                               Middle | TextFormatFlags.Right);
@@ -116,14 +123,17 @@ sealed class ReportView : Control
         TextRenderer.DrawText(g, string.Join(", ", facts), Theme.Small, new Point(0, y), Theme.Muted, Theme.Sheet, Line);
         y += Theme.LineHeight(Theme.Small) + Theme.S(12);
 
-        var seconds = r.Objects.Where(o => o.Seconds.HasValue).Select(o => o.Seconds.Value).ToList();
         var median = r.Median();
-        y = Readouts(g, y,
+        var readings = new List<(string, string, string)>
+        {
             (r.Objects.Count.ToString(Numbers.It), "", r.Objects.Count == 1 ? "mesh" : "mesh pronte"),
-            (seconds.Count > 0 ? Numbers.Duration(seconds.Sum()) : "–", "", "in tutto"),
+            (r.TotalS is double total ? Numbers.Duration(total) : "–", "", "in tutto"),
             (median.HasValue ? Numbers.Seconds(median.Value) : "–", "s", "mediana per oggetto"),
-            (r.FpsGenerating.HasValue ? r.FpsGenerating.Value.ToString("0", Numbers.It) : "–", "fps",
-             "mentre genera" + (r.FpsIdle.HasValue ? $" ({r.FpsIdle.Value.ToString("0", Numbers.It)} a riposo)" : "")));
+        };
+        if (r.FirstS is double piece) readings.Add((Numbers.Piece(piece), "s", "primo pezzo"));
+        readings.Add((r.FpsGenerating.HasValue ? r.FpsGenerating.Value.ToString("0", Numbers.It) : "–", "fps",
+                      "mentre genera" + (r.FpsIdle.HasValue ? $" ({r.FpsIdle.Value.ToString("0", Numbers.It)} a riposo)" : "")));
+        y = Readouts(g, y, readings.ToArray());
 
         int timeline = r.Fps.Count > 0 ? Theme.S(118) : 0;
         int head = Theme.LineHeight(Theme.Small) + Theme.S(4);
@@ -138,6 +148,12 @@ sealed class ReportView : Control
         var counted = r.OnHeadset ? "token" : "passi";
         TextRenderer.DrawText(g, "oggetto", Theme.Small, new Point(nameX, y), Theme.Muted, Theme.Sheet, Line);
         TextRenderer.DrawText(g, "tempo", Theme.Small, new Point(barX, y), Theme.Muted, Theme.Sheet, Line);
+        if (r.FirstS.HasValue)  // the key of the tick on the bars
+        {
+            int keyX = barX + TextRenderer.MeasureText("tempo", Theme.Small, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(14);
+            Tick(g, keyX, y + Theme.LineHeight(Theme.Small) / 2);
+            TextRenderer.DrawText(g, "primo pezzo", Theme.Small, new Point(keyX + Theme.S(8), y), Theme.Muted, Theme.Sheet, Line);
+        }
         TextRight(g, counted, Theme.Small, Theme.Muted, countRight, y, Theme.LineHeight(Theme.Small));
         TextRenderer.DrawText(g, "F-score", Theme.Small, new Point(meterX, y), Theme.Muted, Theme.Sheet, Line);
         y += head;
@@ -162,6 +178,7 @@ sealed class ReportView : Control
                                       new Point(nameX, top + nameHeight), Theme.Muted, Theme.Sheet, Line);
             var barBox = new Rectangle(barX, y + (rowHeight - Theme.S(6)) / 2, Math.Max(0, barRight - barX - valueWidth - Theme.S(8)), Theme.S(6));
             Bar(g, barBox, (o.Seconds ?? 0) / max, Theme.MeshInk);
+            if (o.FirstS is double firstAt) Tick(g, barBox.X + (int)Math.Round(barBox.Width * Math.Min(1, firstAt / max)), y + rowHeight / 2);
             TextRight(g, o.Seconds.HasValue ? Numbers.Seconds(o.Seconds.Value) + " s" : "–", Theme.Strong, Theme.Ink, barRight, y, rowHeight);
             var count = r.OnHeadset ? o.Tokens : o.Steps;
             TextRight(g, count.HasValue ? count.Value.ToString(Numbers.It) : "–", Theme.Strong, Theme.Ink, countRight, y, rowHeight);
@@ -199,7 +216,7 @@ sealed class ReportView : Control
         float X(double t) => plot.X + (float)((t - t0) / span * plot.Width);
         float Y(double fps) => plot.Bottom - (float)(Math.Max(0, Math.Min(80, fps)) / 80 * plot.Height);
         using (var shade = new SolidBrush(Color.FromArgb(70, Theme.LampAmber)))
-            foreach (var (from, to) in r.Spans)
+            foreach (var (from, to) in SessionReport.Joined(r.Spans))
                 g.FillRectangle(shade, X(from), plot.Y, Math.Max(1, X(to) - X(from)), plot.Height);
         using (var minor = new Pen(Theme.PaperGrid))
         using (var major = new Pen(Theme.PaperGridStrong))
@@ -241,6 +258,7 @@ sealed class ReportView : Control
             var when = r.Started.HasValue ? r.Started.Value.ToString("dd/MM HH:mm") + ", " : "";
             var median = r.Median();
             var line = $"{Describe(r)}   {when}{r.Objects.Count} mesh, mediana " + (median.HasValue ? Numbers.Seconds(median.Value) + " s" : "–") +
+                       (r.FirstS.HasValue ? $", primo pezzo {Numbers.Piece(r.FirstS.Value)} s" : "") +
                        (r.FpsGenerating.HasValue ? $", {r.FpsGenerating.Value.ToString("0", Numbers.It)} fps mentre genera" : "");
             TextRenderer.DrawText(g, line, Theme.Ui, new Rectangle(Theme.S(16), y, Width - Theme.S(16), Theme.LineHeight(Theme.Ui) + Theme.S(2)),
                                   Theme.Ink, Theme.Sheet, Middle);

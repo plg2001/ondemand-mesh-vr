@@ -445,33 +445,9 @@ namespace OnDevice
         public const string Timings = "ondevice_timings.csv", Load = "ondevice_load.csv", Meshes = "ondevice_meshes";
         static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
 
-        static string Now => DateTime.Now.ToString("yyyy-MM-ddTHH:mm:ss.fff", Inv);
+        static string Now => CsvLog.Now;
 
-        static void Append(string file, string header, string row)
-        {
-            var path = Path.Combine(Application.persistentDataPath, file);
-            try
-            {
-                if (File.Exists(path) && FirstLine(path) != header)  // written by an older app: its columns differ
-                    File.Move(path, Path.Combine(Application.persistentDataPath,
-                                                 $"{Path.GetFileNameWithoutExtension(file)}_{DateTime.Now:yyyyMMdd_HHmmss}_old.csv"));
-                var isNew = !File.Exists(path);
-                using var w = new StreamWriter(path, append: true);
-                if (isNew)
-                    w.WriteLine(header);
-                w.WriteLine(row);
-            }
-            catch (IOException e)
-            {
-                Debug.LogWarning($"[OnDevice] cannot write {path}: {e.Message}");
-            }
-        }
-
-        static string FirstLine(string path)
-        {
-            using var r = new StreamReader(path);
-            return r.ReadLine() ?? "";
-        }
+        static void Append(string file, string header, string row) => CsvLog.Append(file, header, row);
 
         static string F(double v, string fmt = "F1") => double.IsNaN(v) ? "" : v.ToString(fmt, Inv);
         static string B(bool b) => b ? "1" : "0";

@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -80,6 +81,7 @@ RESULT_FILES = ("edge_timings.csv", "ondemand_events.csv")
 ADB = "adb.exe" if os.name == "nt" else "adb"
 GUIDE = "README.md, section 8"
 DEFAULT_SERVER_ARGS = "--mock-delay-s 2"
+SERVER_START_S = 900  # at most: the first start on a PC also writes the model's package (1.6 GB, about a minute here)
 QUEST_RESULTS = ROOT / "benchmarks" / "results" / "quest"
 SERVER_LOG = ROOT / "benchmarks" / "results" / "tmp" / "edge_requests.csv"  # edge.server's default --log-csv
 APK = ROOT / "unity" / "OnDemandMeshVR" / "Builds" / "OnDemandMeshVR.apk"  # written by Unity: Tools > Quest
@@ -429,6 +431,20 @@ def remote_text(adb: Adb, path: str) -> str:
 def remote_size(adb: Adb, path: str) -> Optional[int]:
     out = adb.shell("stat", "-c", "%s", path)
     return int(out) if out.isdigit() else None
+
+
+def app_is_another(adb: Adb, package: str, apk: Path) -> bool:
+    """True when the app on the headset is not this folder's APK: an older build, or the one of another copy of the
+    project. False when it cannot be told (no APK in this folder, no answer from the headset)."""
+    lines = adb.shell("pm", "path", package).splitlines()  # package:/data/app/.../base.apk
+    installed = lines[0].removeprefix("package:").strip() if lines else ""
+    size = remote_size(adb, installed) if installed else None
+    if size is None or not apk.exists():
+        return False
+    if size != apk.stat().st_size:
+        return True
+    answer = adb.shell("sha256sum", installed).split()
+    return bool(answer) and len(answer[0]) == 64 and answer[0] != hashlib.sha256(apk.read_bytes()).hexdigest()
 
 
 def push_text(adb: Adb, text: str, remote: str) -> bool:
@@ -829,7 +845,8 @@ class ProgressPrinter:
     @classmethod
     def event(cls, line: str) -> Optional[dict]:
         """The line as an event: t (epoch from the log's local time, this year), object, event (requested | generating |
-        done | failed) and the numbers it carries; None for the other lines."""
+        first = the first piece of a mesh the Edge streams | done | failed) and the numbers it carries; None for the
+        other lines."""
         m = re.match(r"\s*(\d\d)-(\d\d)\s+(\d\d):(\d\d):(\d\d)\.(\d+)", line)
         t = None
         if m:
@@ -842,7 +859,7 @@ class ProgressPrinter:
                             line)
             return {"t": t, "object": old.group(1), "event": "done", "view_s": int(old.group(2)) / 1000} if old else None
         body = line[i + len(cls.MARK):].strip()
-        m = re.match(r"(\S+): (requested|generating|done|failed)\b(.*)", body)
+        m = re.match(r"(\S+): (requested|generating|first|done|failed)\b(.*)", body)
         if not m:
             return None
         obj, kind, rest = m.groups()
@@ -853,6 +870,10 @@ class ProgressPrinter:
             f = re.match(r" after ([\d.]+) s, (.*)", rest)
             if f:
                 e["seconds"], e["error"] = float(f.group(1)), f.group(2).strip()
+        elif kind == "first":
+            f = re.match(r" piece after ([\d.]+) s", rest)
+            if f:
+                e["first_s"] = float(f.group(1))
         else:
             s = re.search(r"(?:in )?([\d.]+) s\b", rest)
             if s:
@@ -956,13 +977,32 @@ def wait_for_headset(adb: Adb, seconds: float = 120) -> bool:
     return False
 
 
-def wait_for_server(url: str, seconds: float = 30) -> bool:
+def wait_for_server(url: str, seconds: float = 30, proc: Optional[subprocess.Popen] = None) -> bool:
+    """Until the server answers; False after ``seconds``, or as soon as its process (proc) has ended."""
     deadline = time.time() + seconds
     while time.time() < deadline:
         if server_answers(url):
             return True
+        if proc is not None and proc.poll() is not None:
+            return False
         time.sleep(0.5)
     return False
+
+
+def wait_for_sketches(url: str, seconds: float = 300) -> bool:
+    """MeshInPainting with --batch prepares the scene's sketches in the background at start (/health preparing: how many
+    are left): waits for them, as an Edge that is always on would have them ready when somebody looks at an object."""
+    deadline, shown = time.time() + seconds, None
+    while True:
+        left = server_health(url).get("preparing", shown or 0)  # an answer missed: as before
+        if not left:
+            return True
+        if left != shown:
+            print(f"The edge server is preparing the scene: {left} sketch{'es' if left > 1 else ''} to go.", flush=True)
+            shown = left
+        if time.time() >= deadline:
+            return False
+        time.sleep(1)
 
 
 def copy_server_rows(src: Path, dest: Path, start: float, end: float) -> int:
@@ -1021,6 +1061,12 @@ def cmd_session(adb: Adb, args) -> int:
         print(f"The app {package} is not installed: install it first (EdgeControl.exe, page Visore, or "
               f"python tools/quest/quest.py install).")
         return 1
+    # the app of this folder: with another build the session would measure something else (13 December: the meshes did
+    # not grow, the new app had not been installed)
+    if not args.no_restart and app_is_another(adb, package, APK):
+        print("The app on the headset is not the one built in this folder: it is updated first.", flush=True)
+        if cmd_install(adb, argparse.Namespace(apk=None, run=False)) != 0:
+            return 1
 
     # 1. link
     local = f"http://127.0.0.1:{args.port}"
@@ -1085,7 +1131,12 @@ def cmd_session(adb: Adb, args) -> int:
     if server_offset_start is not None:
         print(f"server clock - PC clock: {server_offset_start:+.2f} s (stored; the summary corrects for it)")
 
-    # 2. server, with a log of its own when this session starts it
+    # 2. server, with a log of its own when this session starts it. An app left open would ask it for objects as soon as
+    # it answers, before the sketches are ready: it is closed now and opened at step 3
+    if not args.no_restart:
+        adb.shell("am", "force-stop", package)
+        if not ondevice:
+            print("App closed on the headset: it opens by itself when the edge server is ready.")
     server_proc, server_log = None, dest / "edge_requests.csv"
     if remote or ondevice:
         pass  # running on the other PC, or no server at all
@@ -1101,10 +1152,13 @@ def cmd_session(adb: Adb, args) -> int:
                *shlex.split(args.server_args)]
         print("Starting the edge server: " + " ".join(cmd[2:]))
         server_proc = subprocess.Popen(cmd, cwd=ROOT)
-        if not wait_for_server(local, 120 if "model" in args.server_args else 30):
+        if not wait_for_server(local, SERVER_START_S, server_proc):
             print("The edge server did not start: see the messages above.")
             server_proc.terminate()
             return 1
+
+    if not ondevice and not wait_for_sketches(remote or local):
+        print("Some sketches are not ready yet: their objects will wait for the edge server's image encoder.")
 
     # 3. fps, then a fresh start of the app (it reads the server address at start)
     started = time.time()

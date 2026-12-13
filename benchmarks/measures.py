@@ -19,7 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SESSIONS = ROOT / "benchmarks" / "results" / "quest"
 TABLE = ROOT / "benchmarks" / "results" / "misure.csv"
 COLUMNS = ("etichetta", "sessione", "data", "ora", "visore", "dove", "collegamento", "modello", "calcolo",
-           "precisione", "server", "oggetto", "esito", "secondi", "token", "triangoli", "fscore", "fps_generando",
+           "precisione", "server", "oggetto", "esito", "primo_pezzo_s", "secondi", "token", "triangoli", "fscore",
+           "fps_generando",
            "fps_altrimenti", "durata_sessione_s", "memoria_app_mb")
 MODELS = {"meshpad": "MeshPad", "meshanything": "MeshAnything V2", "fastmesh": "FastMesh",
           "meshinpainting": "MeshInPainting", "meshinpainting_pc": "MeshInPainting punti",
@@ -88,7 +89,8 @@ def session_rows(folder: Path) -> list[dict]:
     for o in data.get("objects") or []:
         outcome = outcomes.get(o["id"], "ok") if on_headset else "ok"
         ok = outcome == "ok"
-        rows.append({**common, "oggetto": o["id"], "esito": outcome, "secondi": _number(o.get("seconds")),
+        rows.append({**common, "oggetto": o["id"], "esito": outcome, "primo_pezzo_s": _number(o.get("first_s")),
+                     "secondi": _number(o.get("seconds")),
                      "token": _number(o.get("tokens"), 0), "triangoli": _number(o.get("triangles"), 0) if ok else "",
                      "fscore": _number(o.get("fscore"), 3) if ok else ""})
     if not on_headset:

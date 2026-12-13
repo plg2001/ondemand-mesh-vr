@@ -89,6 +89,7 @@ sealed class ReportObject
 {
     public string Id = "", Mesh;      // Mesh: full path, null when the file is not there
     public double? Seconds, StepMs, FScore;
+    public double? FirstS;            // the first piece of a mesh the Edge streamed; null when it came whole
     public int? Tokens, Steps, Triangles;
 }
 
@@ -98,13 +99,38 @@ sealed class SessionReport
     public string Label = "", Headset = "";
     public DateTime? Started;
     public double? DurationS, ReadyS, AppRssMb, FpsGenerating, FpsIdle;
+    public double? FirstS;                                                               // median over the objects
     public bool FromSummary;
     public readonly List<ReportObject> Objects = new List<ReportObject>();
     public readonly List<(double T, int Fps)> Fps = new List<(double, int)>();           // seconds since the start
-    public readonly List<(double From, double To)> Spans = new List<(double, double)>();  // generating, idem
+    public readonly List<(double From, double To, string Id)> Spans = new List<(double, double, string)>();  // generating, idem
 
     public bool OnHeadset => Where == "headset";
     public double MaxSeconds => Objects.Count == 0 ? 0 : Objects.Max(o => o.Seconds ?? 0);
+
+    /// <summary>The seconds in which at least one of the session's meshes was being made.</summary>
+    public double? TotalS => TotalOf(Objects.Select(o => o.Id).ToList());
+
+    /// <summary>The same for some objects only: less than the sum of their times when the Edge made them together.</summary>
+    public double? TotalOf(ICollection<string> ids)
+    {
+        var spans = Joined(Spans.Where(s => ids.Contains(s.Id)));
+        if (spans.Count > 0) return spans.Sum(s => s.To - s.From);
+        // no times from the app: one at a time
+        var seconds = Objects.Where(o => ids.Contains(o.Id) && o.Seconds.HasValue).Select(o => o.Seconds.Value).ToList();
+        return seconds.Count > 0 ? seconds.Sum() : (double?)null;
+    }
+
+    /// <summary>The spans joined where they overlap.</summary>
+    public static List<(double From, double To)> Joined(IEnumerable<(double From, double To, string Id)> spans)
+    {
+        var joined = new List<(double From, double To)>();
+        foreach (var (from, to, _) in spans.OrderBy(s => s.From))
+            if (joined.Count > 0 && from <= joined[joined.Count - 1].To)
+                joined[joined.Count - 1] = (joined[joined.Count - 1].From, Math.Max(joined[joined.Count - 1].To, to));
+            else joined.Add((from, to));
+        return joined;
+    }
 
     public static SessionReport Load(string dir)
     {
@@ -143,6 +169,7 @@ sealed class SessionReport
         if (summary != null) r.ReadSummary(summary);
         else if (r.OnHeadset) r.FromDeviceRows(session);
         else r.FromServerRows();
+        r.FirstS ??= Median(r.Objects.Where(o => o.FirstS.HasValue).Select(o => o.FirstS.Value));
         r.ReadTimeline(session);
         return r;
     }
@@ -165,6 +192,7 @@ sealed class SessionReport
         if (DateTime.TryParse(Json.Str(s, "started"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started)) Started = started;
         DurationS = Json.Num(s, "duration_s") ?? DurationS;
         ReadyS = Json.Num(s, "ready_s");
+        FirstS = Json.Num(s, "first_s");
         AppRssMb = Json.Num(s, "app_rss_mb");
         if (s.TryGetValue("fps", out var f) && f is Dictionary<string, object> fps)
         {
@@ -179,7 +207,7 @@ sealed class SessionReport
                 {
                     Id = Json.Str(o, "id") ?? "", Seconds = Json.Num(o, "seconds"), Tokens = Int("tokens"), Steps = Int("steps"),
                     StepMs = Json.Num(o, "step_ms"), Triangles = Int("triangles"), FScore = Json.Num(o, "fscore"),
-                    Mesh = MeshPath(Json.Str(o, "mesh")),
+                    FirstS = Json.Num(o, "first_s"), Mesh = MeshPath(Json.Str(o, "mesh")),
                 });
             }
     }
@@ -225,6 +253,7 @@ sealed class SessionReport
                 Id = SessionFiles.Get(row, "object_id"), Seconds = SessionFiles.Number(SessionFiles.Get(row, "server_ms")) / 1000,
                 Steps = SessionFiles.Int(SessionFiles.Get(row, "decode_steps")), Triangles = SessionFiles.Int(SessionFiles.Get(row, "triangles")),
                 FScore = SessionFiles.Number(SessionFiles.Get(row, "fscore")), Mesh = MeshPath(mesh.Length > 0 ? "meshes/" + mesh : null),
+                FirstS = SessionFiles.Number(SessionFiles.Get(row, "first_triangle_ms")) / 1000,
             });
         }
     }
@@ -250,7 +279,7 @@ sealed class SessionReport
             if (!OnHeadset && SessionFiles.Get(row, "source") != "on-demand") continue;
             var ms = SessionFiles.Number(SessionFiles.Get(row, "total_ms"));
             if (ms == null) continue;
-            Spans.Add((epoch - ms.Value / 1000 - origin, epoch - origin));
+            Spans.Add((epoch - ms.Value / 1000 - origin, epoch - origin, SessionFiles.Get(row, OnHeadset ? "object" : "label")));
         }
         if (FpsGenerating == null && Fps.Count > 0 && Spans.Count > 0)
         {

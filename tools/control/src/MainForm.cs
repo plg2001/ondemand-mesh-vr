@@ -62,7 +62,7 @@ sealed class MainForm : Form
         Repo = repo;
         this.snapshotDir = snapshotDir;
         Monitors = new Monitors(this, repo);
-        Text = "EdgeControl - ondemand-mesh-vr";
+        Text = "EdgeControl - " + new DirectoryInfo(repo.Root).Name;  // which copy of the project
         Font = Theme.Ui;
         BackColor = Theme.Cabinet;
         AutoScaleMode = AutoScaleMode.None;

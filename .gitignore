@@ -12,6 +12,7 @@ data/inputs/**/*.npy
 data/inputs/_sources/
 data/scenes/*/
 benchmarks/results/tmp/
+benchmarks/results/*/server.log
 
 *.obj
 *.glb

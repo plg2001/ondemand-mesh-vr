@@ -8,6 +8,7 @@ Run from the repository root:
     python -m edge.server --backend model --model meshpad      # MeshPad: sketch image in (format=sketch), mesh out
     python -m edge.server --backend model --model meshpad --batch 3   # MeshPad, up to 3 requests generated together
     python -m edge.server --backend model --model meshinpainting      # MeshInPainting (Claudia's model), sketches
+    python -m edge.server --backend model --model meshinpainting --batch 8   # the same, up to 8 together, streamed
     python -m edge.server --backend model --model meshinpainting_pc   # the same from point clouds
     python -m edge.server --host 0.0.0.0                       # reachable from other devices on the LAN (Quest)
     python -m edge.server --save-meshes out/meshes             # also keep every mesh sent, as .glb
@@ -20,6 +21,8 @@ Protocol
          &object_id=<label>&seed=<int>    -> 200 model/gltf-binary, or JSON {"detail": ...} with 4xx/5xx
     POST /reconstruct?format=sketch       body = a sketch image (PNG, black strokes on white; MeshPad, MeshInPainting,
                                           or the mock's unit box). /health "input" says what the backend takes: points | sketch | both
+         &stream=1                        (when /health "stream" is true: MeshInPainting with --batch) -> 200
+                                          application/x-ndjson, the mesh while it is generated (see below)
     GET  /shapes                          point clouds stored on the edge (data/inputs/manifest.json)
     GET  /shapes/{name}/points?points=N   float32 xyz of a stored cloud (scenario: the edge holds the scene)
     GET  /shapes/{name}/mesh?points=N     .glb reconstructed from a stored cloud
@@ -31,11 +34,19 @@ frame); the mesh is returned in the same frame and glTFast converts it to Unity'
 sketch is returned in the object's local frame of the scene (bounding box centred, longest side 1, +Y up), facing the
 way the model (MeshPad, MeshInPainting) generated it.
 
-Several objects at once (--batch N, MeshPad): requests are no longer served one at a time: one that arrives while
-others are generating joins them between two decoder passes, up to N together (reconstruction.BatchedSketchBackend);
+Several objects at once (--batch N, MeshPad and MeshInPainting): requests are no longer served one at a time: one that
+arrives while others are generating joins them between two decoder passes, up to N together
+(reconstruction.BatchedSketchBackend, PassesBackend);
 /health max_batch says how many requests a client may keep open (1 without --batch), generating / waiting how many
 are being generated now and how many wait for a place; X-Batch-Mean / X-Batch-Max (log batch_mean, batch_max) how many
-objects were generated together with this one, on average and at most.
+objects were generated together with this one, on average and at most. MeshInPainting's server prepares the scene's
+sketches in the background at start (/health preparing: how many are left).
+
+The mesh while it is generated (stream=1): one JSON object per line. {"t": [token ids]} after every decoder pass
+(mesh_wrappers.ondevice.StripDecoder turns them into triangles), {"wait": requests waiting} after a second without
+tokens, and at the end {"done": {...}}: what the headers of the .glb answer say, and the transform of the tokens'
+triangles to the mesh's frame, (p - centre) * scale, for the first raw_triangles of them; or {"error": message,
+"status": HTTP status} if it fails in the middle. A client that leaves frees its object's place.
 
 Timing headers, in milliseconds: X-Queue-Ms (waiting for the model: one reconstruction at a time; with --batch,
 waiting for the encoder and for a place in the batch),
@@ -72,12 +83,13 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 import numpy as np
 
 from edge import ROOT  # also puts models/ on sys.path for the mesh_wrappers imports below
-from edge.reconstruction import (BatchedSketchBackend, ClassicalBackend, MockBackend, ModelBackend, Reconstruction,
-                                 ReconstructionError, decode_points, decode_sketch, encode_points, export_glb)
+from edge.reconstruction import (BatchedSketchBackend, ClassicalBackend, MockBackend, ModelBackend, PassesBackend,
+                                 Reconstruction, ReconstructionError, decode_points, decode_sketch, encode_points,
+                                 export_glb)
 from mesh_wrappers.mesh_io import quality_metrics
 from mesh_wrappers.pointcloud import load_pointcloud
 
@@ -88,7 +100,7 @@ LOG_FIELDS = ["timestamp", "request_id", "source", "object_id", "status", "backe
               "bytes_in", "bytes_out", "vertices", "triangles", "queue_ms", "preprocess_ms", "inference_ms",
               "postprocess_ms", "export_ms", "server_ms", "decode_steps", "detail", "client", "user_agent",
               "quality_ms", "fscore", "precision", "recall", "chamfer_l2", "mesh_file", "t_epoch", "batch_mean",
-              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens"]
+              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens", "first_triangle_ms"]
 MESH_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.glb$")
 KEEP_ROWS = 10000  # requests kept in memory for GET /requests
 
@@ -148,7 +160,9 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     app = FastAPI(title="ondemand-mesh-vr edge server", version="0.1.0",
                   description="Sparse point cloud in, reconstructed mesh (.glb) out.")
     model_lock = asyncio.Lock()  # one reconstruction at a time: the model owns the GPU
+    streams = bool(getattr(backend, "streams", False))  # POST /reconstruct?...&stream=1: the mesh while it grows
     batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
+    streams_running: set = set()  # keeps the tasks of streamed requests referenced until they end
     log = RequestLog(log_csv)
     state = {"served": 0, "started": time.time(), "durations": [], "rows": [], "current": None}
     describe = backend.describe()
@@ -159,9 +173,12 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         log.write(row)
         state["rows"] = (state["rows"] + [row])[-KEEP_ROWS:]
 
-    async def reconstruct_and_reply(xyz, normals, *, source: str, object_id: str, seed: int, bytes_in: int,
-                                    request: Optional[Request] = None, sketch: Optional[np.ndarray] = None) -> Response:
-        """xyz/normals: a point cloud; or xyz=None and sketch = (224, 224) bool strokes (format=sketch)."""
+    async def run_request(xyz, normals, *, source: str, object_id: str, seed: int, bytes_in: int,
+                          request: Optional[Request] = None, sketch: Optional[np.ndarray] = None,
+                          on_tokens=None) -> tuple[Reconstruction, bytes, dict]:
+        """One reconstruction, logged: the mesh, its .glb and the X-* headers; HTTPException when it fails.
+        xyz/normals: a point cloud; or xyz=None and sketch = (224, 224) bool strokes (format=sketch). on_tokens: the
+        tokens while they are generated (only backends with ``streams``)."""
         t_received = time.perf_counter()
         request_id = uuid.uuid4().hex[:8]
         points_in = 0 if xyz is None else len(xyz)
@@ -177,7 +194,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             state["current"] = {"object": object_id, "started": time.time()}  # for /health: what is being generated
             try:
                 if sketch is not None:
-                    rec: Reconstruction = await asyncio.to_thread(backend.reconstruct_sketch, sketch, seed)
+                    extra = {} if on_tokens is None else {"on_tokens": on_tokens}
+                    rec: Reconstruction = await asyncio.to_thread(backend.reconstruct_sketch, sketch, seed, **extra)
                 else:
                     rec = await asyncio.to_thread(backend.reconstruct, xyz, normals, seed)
                 t_export = time.perf_counter()
@@ -223,6 +241,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         for stage in ("encoder", "prefill", "decode"):  # the model's own stages (sketch models: encoding vs decoding)
             if rec.info.get(f"{stage}_s") is not None:
                 row[f"{stage}_ms"] = _ms(rec.info[f"{stage}_s"] * 1e3)
+        if rec.info.get("first_triangle_s") is not None:
+            row["first_triangle_ms"] = _ms(rec.info["first_triangle_s"] * 1e3)
         if quality:
             row.update(fscore=f"{quality['fscore@0.01']:.4f}", precision=f"{quality['precision']:.4f}",
                        recall=f"{quality['recall']:.4f}", chamfer_l2=f"{quality['chamfer_l2']:.6f}")
@@ -255,7 +275,68 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             headers.update({"X-FScore": f"{quality['fscore@0.01']:.4f}", "X-Precision": f"{quality['precision']:.4f}",
                             "X-Recall": f"{quality['recall']:.4f}", "X-Chamfer-L2": f"{quality['chamfer_l2']:.6f}",
                             "X-Quality-Ms": f"{quality_ms:.2f}"})
+        return rec, glb, headers
+
+    async def reconstruct_and_reply(xyz, normals, **kwargs) -> Response:
+        rec, glb, headers = await run_request(xyz, normals, **kwargs)
         return Response(content=glb, media_type="model/gltf-binary", headers=headers)
+
+    def done_line(rec: Reconstruction, headers: dict) -> dict:
+        """The last line of a streamed reconstruction: what the .glb's headers say, and how to put the tokens'
+        triangles in the mesh's frame ((p - centre) * scale, the first raw_triangles of them)."""
+        i = rec.info
+        done = {"server_ms": float(headers["X-Server-Ms"]), "queue_ms": float(headers["X-Queue-Ms"]),
+                "inference_ms": float(headers["X-Inference-Ms"]), "backend": describe["backend"],
+                "model": describe["model"], "label": label, "tokens": i["tokens"],
+                "steps": i["decode_steps"], "triangles": len(rec.mesh.faces), "vertices": len(rec.mesh.vertices),
+                "raw_triangles": i["raw_triangles"], "centre": i["centre"], "scale": i["scale"],
+                "truncated": bool(i.get("truncated")), "batch_max": int(i.get("batch_max", 1)),
+                "first_triangle_ms": round(i["first_triangle_s"] * 1e3, 1) if i.get("first_triangle_s") else None}
+        for key, name in (("fscore", "X-FScore"), ("precision", "X-Precision"), ("recall", "X-Recall"),
+                          ("chamfer_l2", "X-Chamfer-L2")):
+            if name in headers:
+                done[key] = float(headers[name])
+        return done
+
+    async def stream_reconstruction(sketch: np.ndarray, *, object_id: str, seed: int, bytes_in: int, request: Request):
+        """NDJSON: {"t": [ids]} after each decoder pass, {"wait": n requests waiting} after a second of silence, and at
+        the end {"done": {...}} or {"error": ..., "status": ...}. A client that leaves drops its object (499)."""
+        loop, lines, client = asyncio.get_running_loop(), asyncio.Queue(), {"here": True}
+
+        def on_tokens(ids: list) -> bool:  # called by the engine's thread
+            if client["here"]:
+                loop.call_soon_threadsafe(lines.put_nowait, {"t": ids})
+            return client["here"]
+
+        async def work() -> None:
+            try:
+                rec, _, headers = await run_request(None, None, source="client", object_id=object_id, seed=seed,
+                                                    bytes_in=bytes_in, request=request, sketch=sketch, on_tokens=on_tokens)
+                lines.put_nowait({"done": done_line(rec, headers)})
+            except HTTPException as e:
+                lines.put_nowait({"error": str(e.detail), "status": e.status_code})
+            except Exception as e:  # the stream must end with a line the client understands
+                lines.put_nowait({"error": f"{type(e).__name__}: {e}", "status": 500})
+
+        task = asyncio.create_task(work())  # goes on if the client leaves: the engine drops the object at once
+        streams_running.add(task)
+        task.add_done_callback(streams_running.discard)
+        waiting = asyncio.ensure_future(lines.get())
+        try:
+            while True:
+                ready, _ = await asyncio.wait({waiting}, timeout=1.0)
+                if not ready:
+                    state_now = backend.state() if hasattr(backend, "state") else {}
+                    yield json.dumps({"wait": state_now.get("waiting", 0)}) + "\n"
+                    continue
+                line = waiting.result()
+                yield json.dumps(line) + "\n"
+                if "t" not in line:
+                    return
+                waiting = asyncio.ensure_future(lines.get())
+        finally:
+            client["here"] = False
+            waiting.cancel()
 
     def load_stored_cloud(name: str, points: int):
         manifest_path = inputs_dir / "manifest.json"
@@ -287,6 +368,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             "object": now["object"], "elapsed_s": round(time.time() - now["started"], 1),
             "steps": backend.progress().get("steps") if hasattr(backend, "progress") else None}
         return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label, "current": current,
+                "stream": streams,
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
@@ -295,9 +377,12 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     @app.post("/reconstruct", response_class=Response,
               responses={200: {"content": {"model/gltf-binary": {}}, "description": "the reconstructed mesh"}})
     async def reconstruct(request: Request, fmt: str = Query("xyz", alias="format"), object_id: str = "",
-                          seed: int = 0) -> Response:
+                          seed: int = 0, stream: int = 0) -> Response:
         """Body: the point cloud as raw little-endian float32 (N x 3, or N x 6 with format=xyzn), or with
-        format=sketch an image file (PNG) of the object's sketch."""
+        format=sketch an image file (PNG) of the object's sketch. stream=1 (sketches, when /health says "stream"):
+        NDJSON lines with the tokens while the mesh is generated instead of the .glb at the end."""
+        if stream and (fmt != "sketch" or not streams):
+            raise HTTPException(400, "this server does not stream meshes (it does with MeshInPainting and --batch)")
         if objects is not None and object_id not in objects:
             raise HTTPException(409, f"object {object_id!r} is not served by this server "
                                      f"(--objects {','.join(sorted(objects))})")
@@ -307,6 +392,10 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 strokes = decode_sketch(body)
             except ValueError as e:
                 raise HTTPException(400, str(e)) from e
+            if stream:
+                return StreamingResponse(stream_reconstruction(strokes, object_id=object_id, seed=seed,
+                                                               bytes_in=len(body), request=request),
+                                         media_type="application/x-ndjson")
             return await reconstruct_and_reply(None, None, source="client", object_id=object_id, seed=seed,
                                                bytes_in=len(body), request=request, sketch=strokes)
         try:
@@ -384,8 +473,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="abort a generation after S seconds (HTTP 504) instead of blocking the queue")
     p.add_argument("--max-new-tokens", type=int, default=None, help="truncate generation (partial meshes)")
     p.add_argument("--batch", type=int, default=None, metavar="N",
-                   help="MeshPad: generate up to N requests together (a request arriving while others are generating "
-                        "joins them); without it one at a time, as before. With the mock: N requests at once")
+                   help="MeshPad, MeshInPainting: generate up to N requests together (a request arriving while others "
+                        "are generating joins them); MeshInPainting then runs its pass engine (fp32, CUDA graphs, the "
+                        "headset's tokens); without it one at a time, as before. With the mock: N requests at once")
     p.add_argument("--mock-delay-s", type=float, default=0.0, help="mock: simulated inference time per request")
     p.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this PC only; 0.0.0.0 = whole LAN")
     p.add_argument("--port", type=int, default=8000)
@@ -401,37 +491,44 @@ def parse_args(argv=None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def make_backend(args: argparse.Namespace, log=print):
+    """The backend the options ask for; RuntimeError with the reason when it cannot start."""
+    from mesh_wrappers.registry import ALIASES
+
+    if args.backend == "mock":
+        return MockBackend(args.mock_delay_s, args.batch)
+    if args.backend == "classical":
+        return ClassicalBackend(args.method, args.target_faces)
+    model = ALIASES.get(args.model.lower(), args.model.lower())
+    if args.batch is not None:
+        if model not in ("meshpad", "meshinpainting") or args.batch < 1:
+            raise RuntimeError("--batch N (N >= 1) is for --model meshpad or meshinpainting")
+        if model == "meshinpainting":
+            if args.variant not in (None, "spec_long"):
+                raise RuntimeError("--batch with MeshInPainting runs the spec_long package (no --variant ss_ctrl)")
+            log(f"[edge] loading MeshInPainting's pass engine on {args.device}, up to {args.batch} objects together...")
+            return PassesBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log)
+        log(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...")
+        return BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log)
+    log(f"[edge] loading {args.model} on {args.device} (this takes a while)...")
+    return ModelBackend(args.model, args.variant, args.device, args.precision, args.attn, args.time_budget_s,
+                        args.max_new_tokens, encoder_device=args.encoder_device)
+
+
 def main(argv=None) -> int:
     import uvicorn
 
     args = parse_args(argv)
-    if args.backend == "mock":
-        backend = MockBackend(args.mock_delay_s, args.batch)
-    elif args.backend == "classical":
-        try:
-            backend = ClassicalBackend(args.method, args.target_faces)
-        except RuntimeError as e:
-            print(f"[edge] cannot start: {e}", file=sys.stderr)
-            return 1
-    elif args.batch is not None:
-        if args.model.lower() != "meshpad" or args.batch < 1:
-            print("[edge] cannot start: --batch N (N >= 1) is for --model meshpad", file=sys.stderr)
-            return 1
-        print(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...", flush=True)
-        try:
-            backend = BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens,
-                                           log=lambda m: print(m, flush=True))
-        except RuntimeError as e:
-            print(f"[edge] cannot start: {e}", file=sys.stderr)
-            return 1
-    else:
-        print(f"[edge] loading {args.model} on {args.device} (this takes a while)...", flush=True)
-        try:
-            backend = ModelBackend(args.model, args.variant, args.device, args.precision, args.attn,
-                                   args.time_budget_s, args.max_new_tokens, encoder_device=args.encoder_device)
-        except RuntimeError as e:
-            print(f"[edge] cannot start: {e}", file=sys.stderr)
-            return 1
+    try:
+        backend = make_backend(args, log=lambda m: print(m, flush=True))
+    except RuntimeError as e:
+        print(f"[edge] cannot start: {e}", file=sys.stderr)
+        return 1
+    if hasattr(backend, "prefetch"):  # the scene is known: its sketches encoded now, in the background
+        sketches = sorted((SCENES / args.scene).glob("*_sketch.png"))
+        if sketches:
+            backend.prefetch([p.read_bytes() for p in sketches])
+            print(f"[edge] encoding the {len(sketches)} sketches of '{args.scene}' in the background", flush=True)
     info = backend.describe()
     print("[edge] backend: " + ", ".join(f"{k}={v}" for k, v in info.items()), flush=True)
     log_csv = None if args.no_log else args.log_csv

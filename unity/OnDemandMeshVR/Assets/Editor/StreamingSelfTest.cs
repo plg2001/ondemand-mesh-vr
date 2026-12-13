@@ -1,0 +1,579 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading.Tasks;
+using OnDevice;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+/// <summary>
+/// Checks the mesh shown while it is generated (README 9.3b) without a headset, in batch mode (Unity closed; exit code
+/// 0 = passed):
+///   Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod StreamingSelfTest.RunFromCommandLine
+/// StripDecoder against MeshPad's detokenizer on MeshInPainting's real sequences and on random ones, the server's lines
+/// split at any byte, the growing mesh, the CSVs of an older app put aside;
+///   ... -executeMethod StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamOutput DIR
+///     -streamExpect growing|whole|partial|restart
+/// the app itself: SampleScene in Play mode against a running server, with every object in view (see Scene).
+/// </summary>
+public static class StreamingSelfTest
+{
+    static readonly List<string> Failures = new List<string>();
+
+    static void Check(bool ok, string what)
+    {
+        if (ok)
+            return;
+        Failures.Add(what);
+        Debug.LogError($"[StreamingSelfTest] FAILED: {what}");
+    }
+
+    [MenuItem("Tools/On-device/Self-test streaming")]
+    static void Menu() => Run();
+
+    public static void RunFromCommandLine()
+    {
+        var ok = false;
+        try
+        {
+            ok = Run();
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[StreamingSelfTest] {e}");
+        }
+        EditorApplication.Exit(ok ? 0 : 1);
+    }
+
+    static bool Run()
+    {
+        Failures.Clear();
+        Strips();
+        Lines();
+        Growing();
+        Csv();
+        Debug.Log($"[StreamingSelfTest] SELFTEST {(Failures.Count == 0 ? "PASSED" : $"FAILED: {Failures.Count}")}");
+        return Failures.Count == 0;
+    }
+
+    // ------------------------------------------------------------------ tokens -> triangles
+    static float[] Reference(IReadOnlyList<int> raw)
+    {
+        // as the app ends a generation: the implicit bos first, specials -1, coordinates shifted
+        var sequence = new List<int> { MeshPadSampling.Bos };
+        sequence.AddRange(raw);
+        sequence.Add(MeshPadSampling.Eos);
+        var tri = MeshPadSampling.Detokenize(MeshPadSampling.MeshTokens(sequence, sequence.Count + 2), out _);
+        var first = 0;  // a first strip of fewer than 3 vertices: Detokenize returns a triangle of its start values
+        while (first < raw.Count && raw[first] > 2 && raw[first] < 131)
+            first++;
+        return first < 9 ? new float[0] : tri;
+    }
+
+    /// <summary>The tokens MeshInPainting generated for demo_room's 12 objects.</summary>
+    static List<List<int>> RealSequences()
+    {
+        var file = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "..", "..",
+            "benchmarks/results/analisi_passaggi_20261211/exp3/generations.json"));
+        var sequences = new List<List<int>>();
+        if (File.Exists(file))  // {"chair_01": {"tokens": [39, 116, ...], ...}, ...}
+            foreach (Match m in Regex.Matches(File.ReadAllText(file), "\"tokens\":\\s*\\[([0-9,\\s]+)\\]"))
+                sequences.Add(m.Groups[1].Value.Split(',').Select(s => int.Parse(s.Trim())).ToList());
+        Check(sequences.Count == 12, $"real sequences: {sequences.Count}, 12 expected ({file})");
+        return sequences;
+    }
+
+    static void Strips()
+    {
+        var sequences = RealSequences();
+        var rng = new System.Random(0);
+        for (var i = 0; i < 60; i++)
+        {
+            var s = new List<int>();
+            for (var strip = 0; strip < rng.Next(1, 9); strip++)
+            {
+                var n = rng.NextDouble() < 0.85 ? 3 * rng.Next(3, 9) : rng.Next(1, 20);
+                for (var k = 0; k < n; k++)
+                    s.Add(rng.Next(3, 131));
+                s.Add(131);
+            }
+            if (rng.NextDouble() < 0.3)
+                s.Insert(rng.Next(0, s.Count), 2);
+            s.Add(1);
+            sequences.Add(s);
+        }
+        var bad = 0;
+        foreach (var s in sequences)
+            foreach (var length in new[] { s.Count, rng.Next(0, s.Count + 1), rng.Next(0, s.Count + 1) })
+            {
+                var prefix = s.GetRange(0, length);
+                var decoder = new StripDecoder();
+                var completed = prefix.Count(t => decoder.Add(t));
+                if (!decoder.Triangles.SequenceEqual(Reference(prefix)) || completed * 9 != decoder.Triangles.Count)
+                    bad++;
+            }
+        Check(bad == 0, $"StripDecoder differs from Detokenize on {bad} of {3 * sequences.Count} sequences");
+    }
+
+    // ------------------------------------------------------------------ the server's lines
+    static void Lines()
+    {
+        const string text =
+            "{\"wait\": 2}\n{\"t\": [39, 116, 9, 63]}\n{\"t\": [1]}\n" +
+            "{\"done\": {\"server_ms\": 1234.5, \"queue_ms\": 1.5, \"inference_ms\": 1200.0, \"label\": \"MeshInPainting\", " +
+            "\"tokens\": 5, \"steps\": 2, \"triangles\": 12, \"vertices\": 8, \"raw_triangles\": 14, \"centre\": [0.1, -0.2, 0.3], " +
+            "\"scale\": 1.01, \"truncated\": false, \"batch_max\": 3, \"first_triangle_ms\": 401.1, \"fscore\": 0.36}}\n";
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var rng = new System.Random(1);
+        for (var trial = 0; trial < 20; trial++)
+        {
+            var parser = new StreamParser();
+            var log = new List<string>();
+            parser.Tokens += ids => log.Add("t " + string.Join(",", ids));
+            parser.Waiting += n => log.Add($"wait {n}");
+            parser.Done += d => log.Add(FormattableString.Invariant(
+                $"done {d.server_ms} {d.triangles} {d.raw_triangles} {d.centre.Length} {d.scale} {d.fscore} {double.IsNaN(d.recall)}"));
+            parser.Failed += (e, s) => log.Add($"error {s} {e}");
+            for (var at = 0; at < bytes.Length;)  // any split, as the network delivers them
+            {
+                var n = Math.Min(bytes.Length - at, rng.Next(1, 40));
+                var chunk = new byte[n];
+                Array.Copy(bytes, at, chunk, 0, n);
+                parser.Feed(chunk, n);
+                at += n;
+            }
+            var want = new[] { "wait 2", "t 39,116,9,63", "t 1", "done 1234.5 12 14 3 1.01 0.36 True" };
+            Check(log.SequenceEqual(want), $"lines: {string.Join(" | ", log)}");
+            if (Failures.Count > 0)
+                return;
+        }
+        var failing = new StreamParser();
+        string failure = null;
+        failing.Failed += (e, s) => failure = $"{s} {e}";
+        var line = Encoding.UTF8.GetBytes("{\"error\": \"time budget of 60 s exceeded (caffè)\", \"status\": 504}\n");
+        var cut = Array.IndexOf(line, (byte)0xC3) + 1;  // in the middle of the two bytes of è
+        failing.Feed(line, cut);
+        failing.Feed(line.Skip(cut).ToArray(), line.Length - cut);
+        Check(failure == "504 time budget of 60 s exceeded (caffè)", $"error line: {failure}");
+        var http = new StreamParser();
+        var refused = Encoding.UTF8.GetBytes("{\"detail\": \"object 'a' is not served by this server\"}");
+        http.Feed(refused, refused.Length);
+        Check(http.Rest.Contains("not served"), $"an HTTP error's body: {http.Rest}");
+    }
+
+    // ------------------------------------------------------------------ the mesh that grows
+    static void Growing()
+    {
+        var g = new GrowingMesh();
+        Check(!g.Update(0) && g.Mesh == null, "an empty growing mesh was shown");
+        g.Add(new[] { 39, 116, 9, 63, 116, 9 });
+        Check(!g.Update(1), "shown before its first triangle");
+        g.Add(new[] { 63, 4, 9 });  // the third vertex
+        Check(g.Update(2) && g.Triangles == 1 && g.Mesh.vertexCount == 3 && g.Tokens == 9, "first triangle not shown");
+        g.Add(new[] { 39, 4, 9 });
+        Check(!g.Update(2.05), "updated twice within 100 ms");
+        Check(g.Update(2.11) && g.Mesh.vertexCount == 6, "second triangle not shown");
+        var v = g.Mesh.vertices;
+        // model frame -> Unity: x negated (the coordinates are (token - 3) / 128 - 0.5)
+        Check(Mathf.Abs(v[0].x + ((39 - 3) / 128f - 0.5f)) < 1e-6f && Mathf.Abs(v[0].y - ((116 - 3) / 128f - 0.5f)) < 1e-6f,
+              $"first vertex {v[0]}");
+        UnityEngine.Object.DestroyImmediate(g.Mesh);
+
+        // a triangle without area, and one already there turned the other way: neither is part of the mesh
+        var g2 = new GrowingMesh();
+        int[] p = { 10, 10, 10 }, q = { 10, 10, 20 }, r = { 10, 20, 10 }, line = { 10, 10, 40 };
+        const int separator = 131;
+        g2.Add(p.Concat(q).Concat(line).Append(separator).Concat(p).Concat(q).Concat(r).Append(separator)
+                .Concat(q).Concat(p).Concat(r).ToArray());
+        Check(g2.Update(0) && g2.Triangles == 1 && g2.Decoder.Triangles.Count == 27, $"{g2.Triangles} triangles kept of 3, 1 expected");
+        Check(g2.Finished(1, new double[3], 1).Length == 0 && g2.Finished(2, new double[3], 1).Length == 9, "triangles beyond the server's");
+        UnityEngine.Object.DestroyImmediate(g2.Mesh);
+
+        // a whole mesh, a pass at a time: at the end the vertices, faces and normals of the server's clean-up of it
+        foreach (var tokens in RealSequences())
+        {
+            var growing = new GrowingMesh();
+            var now = 0.0;
+            for (var at = 0; at < tokens.Count; at += 3)
+            {
+                growing.Add(tokens.GetRange(at, Math.Min(3, tokens.Count - at)).ToArray());
+                growing.Update(now += 0.035);
+            }
+            growing.Update(double.PositiveInfinity);
+            var raw = growing.Decoder.Triangles.ToArray();
+            var (corners, faces) = FastMeshMesh.Clean(raw, Enumerable.Range(0, raw.Length / 3).ToList());
+            var want = FastMeshMesh.Soup(corners, faces);
+            Check(growing.Finished(raw.Length / 9, new double[3], 1).Zip(want, (x, y) => Math.Abs(x - y)).All(e => e < 1e-6) &&
+                  growing.Triangles == faces.Length / 3, $"{growing.Triangles} triangles kept, {faces.Length / 3} expected");
+            var finished = OnDeviceReconstructor.BuildMesh(want, true);
+            Check(growing.Mesh.triangles.SequenceEqual(finished.triangles) && growing.Tokens == tokens.Count,
+                  $"growing mesh: {growing.Mesh.triangles.Length / 3} faces, {finished.triangles.Length / 3} expected");
+            Check(Near(growing.Mesh.vertices, finished.vertices) && Near(growing.Mesh.normals, finished.normals),
+                  "the growing mesh differs from the finished one");
+            UnityEngine.Object.DestroyImmediate(growing.Mesh);
+            UnityEngine.Object.DestroyImmediate(finished);
+        }
+    }
+
+    static bool Near(Vector3[] a, Vector3[] b) =>
+        a.Length == b.Length && a.Zip(b, (x, y) => (x - y).magnitude).All(d => d < 1e-4f);
+
+    // ------------------------------------------------------------------ CSVs of an older app
+    static void Csv()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "streaming_selftest_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            CsvLog.Folder = folder;
+            File.WriteAllText(Path.Combine(folder, "edge_timings.csv"), "timestamp,label\n2026-12-01,old\n");
+            CsvLog.Append("edge_timings.csv", "timestamp,label,first_ms", "2026-12-12,new,401.0");
+            CsvLog.Append("edge_timings.csv", "timestamp,label,first_ms", "2026-12-12,new2,402.0");
+            var now = File.ReadAllLines(Path.Combine(folder, "edge_timings.csv"));
+            var old = Directory.GetFiles(folder, "*_old.csv");
+            Check(now.Length == 3 && now[0] == "timestamp,label,first_ms" && now[2].StartsWith("2026-12-12,new2"),
+                  $"csv: {string.Join(" / ", now)}");
+            Check(old.Length == 1 && File.ReadAllText(old[0]).Contains("2026-12-01,old"), "the old csv was not put aside");
+        }
+        finally
+        {
+            CsvLog.Folder = null;
+            Directory.Delete(folder, true);
+        }
+    }
+
+    // ------------------------------------------------------------------ the app against a server
+    const string ServerKey = "StreamingSelfTest.server", ExpectKey = "StreamingSelfTest.expect",
+                 OutputKey = "StreamingSelfTest.output";
+    const double GiveUpSeconds = 400, QuietSeconds = 12;  // no object is asked for again in the last QuietSeconds
+    const double SettleSeconds = 15;  // entering Play mode keeps this PC, hence the server on it, busy for a while
+    static readonly double[] PictureTimes = { 0.6, 1.5, 3, 6, 10, 15, 20, 30 };  // seconds after the first request
+
+    /// <summary>
+    /// Opens SampleScene with a plain camera that sees every object instead of the XR rig, and enters Play mode; Follow
+    /// then watches the app (the objects are asked for as on the headset, up to the server's max_batch together):
+    ///  - growing (edge.server --model meshinpainting --batch N): every mesh appears piece by piece, never loses a
+    ///    triangle and ends equal to the server's .glb of the same sketch, asked for afterwards without streaming;
+    ///  - whole (a server that does not stream, as the mock): the meshes arrive whole, as before;
+    ///  - partial (--time-budget-s too short for some objects): their pieces stay, marked incomplete, and they are not
+    ///    asked for again;
+    ///  - restart (whoever runs the test stops the server in the middle and starts it again): the objects it was making
+    ///    go back to their sketches, are asked for again when it answers, and end as with growing.
+    /// DIR gets the app's CSVs and "[Progress]" lines, a table of the times and pictures of the scene meanwhile.
+    /// </summary>
+    public static void RunSceneFromCommandLine()
+    {
+        var args = Environment.GetCommandLineArgs();
+        string Arg(string name, string fallback)
+        {
+            var i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : fallback;
+        }
+        var output = Path.GetFullPath(Arg("-streamOutput", Path.Combine(Application.dataPath, "..", "Logs", "streaming")));
+        Directory.CreateDirectory(output);
+        SessionState.SetString(ServerKey, Arg("-streamServer", "http://127.0.0.1:8000"));  // survives the domain reload
+        SessionState.SetString(ExpectKey, Arg("-streamExpect", "growing"));
+        SessionState.SetString(OutputKey, output);
+
+        EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");
+        foreach (var root in UnityEngine.SceneManagement.SceneManager.GetActiveScene().GetRootGameObjects())
+            if (root.name == "XR Device Simulator" || root.GetComponentsInChildren<Camera>(true).Length > 0)
+                UnityEngine.Object.DestroyImmediate(root);
+        var camera = new GameObject("Test camera") { tag = "MainCamera" }.AddComponent<Camera>();
+        camera.transform.position = new Vector3(0f, 3.4f, -7.5f);
+        camera.transform.LookAt(new Vector3(0f, 0.4f, 0f));
+        camera.fieldOfView = 55f;
+        var scene = UnityEngine.Object.FindFirstObjectByType<PointCloudScene>();
+        scene.serverUrl = SessionState.GetString(ServerKey, "");
+        scene.mode = PointCloudScene.Mode.Manual;  // Follow turns it to OnDemand when the editor has settled
+        scene.warmUpMeshLoading = false;  // glTFast's first load blocks the editor for seconds (the headset for 55 ms)
+        EditorApplication.EnterPlaymode();  // the scene as it is now, not saved
+    }
+
+    /// <summary>What was seen of an object.</summary>
+    sealed class Track
+    {
+        public int Requests, Growths, Triangles;  // requests sent, times the growing mesh got more triangles, how many
+        public double First = double.NaN, End = double.NaN;  // seconds after the first request of the scene
+        public bool Shrank, PlaceholderOver;      // it lost triangles; the sketch was visible together with the mesh
+    }
+
+    static readonly Dictionary<string, Track> Tracks = new Dictionary<string, Track>();
+    static readonly List<string> ProgressLines = new List<string>();
+    static PointCloudScene _scene;
+    static double _playing = -1, _start = -1, _settled = -1;
+    static int _picture;
+    static Task _comparing;
+
+    [InitializeOnLoadMethod]
+    static void AfterReload()
+    {
+        if (SessionState.GetString(ServerKey, "").Length == 0 || !EditorApplication.isPlayingOrWillChangePlaymode)
+            return;
+        CsvLog.Folder = SessionState.GetString(OutputKey, "");  // not the editor's own CSVs
+        QualitySettings.vSyncCount = 0;
+        Application.targetFrameRate = 72;  // the headset's: thousands of frames a second would take the server's GPU
+        Application.logMessageReceived += (text, _, _) =>
+        {
+            if (!text.StartsWith("[Progress] "))
+                return;
+            // as `adb logcat -v time` prints it: quest.py's ProgressPrinter can read these lines
+            ProgressLines.Add(DateTime.Now.ToString("MM-dd HH:mm:ss.fff", CultureInfo.InvariantCulture) + " I/Unity   (    1): " + text);
+            var m = Regex.Match(text, @"^\[Progress\] (\S+): requested");
+            if (!m.Success)
+                return;
+            var t = TrackOf(m.Groups[1].Value);
+            t.Requests++;
+            t.Triangles = 0;  // asked for again: it starts from nothing
+            t.First = t.End = double.NaN;
+        };
+        EditorApplication.update += Follow;
+    }
+
+    static Track TrackOf(string id)
+    {
+        if (!Tracks.TryGetValue(id, out var t))
+            Tracks[id] = t = new Track();
+        return t;
+    }
+
+    static void Follow()
+    {
+        if (!EditorApplication.isPlaying)
+            return;
+        try
+        {
+            if (_comparing != null)
+            {
+                if (_comparing.IsCompleted)
+                {
+                    if (_comparing.Exception != null)
+                        Check(false, $"comparing with the server's meshes: {_comparing.Exception.InnerException}");
+                    Finish();
+                }
+                return;
+            }
+            _scene = _scene != null ? _scene : UnityEngine.Object.FindFirstObjectByType<PointCloudScene>();
+            if (_scene == null || _scene.Objects.Count == 0)
+                return;
+            var now = Time.realtimeSinceStartupAsDouble;
+            if (_start < 0)
+            {
+                if (now > 120)
+                    throw new InvalidOperationException("no object was asked for within 120 s: is the server running?");
+                if (Tracks.Count == 0)
+                {
+                    if (_playing < 0)
+                    {
+                        TakePicture($"{0:00.0}s");  // the first one takes the editor a second
+                        _playing = now;
+                    }
+                    if (now - _playing > SettleSeconds)
+                        _scene.mode = PointCloudScene.Mode.OnDemand;
+                    return;
+                }
+                _start = now;
+            }
+            foreach (var o in _scene.Objects)
+                Watch(o, now - _start);
+            if (_picture < PictureTimes.Length && now - _start >= PictureTimes[_picture])
+                TakePicture($"{PictureTimes[_picture++]:00.0}s");
+            // settled: every object has its mesh or will not be asked for again
+            if (!_scene.Objects.All(o => o.state == SceneObject.State.MeshReady ||
+                                         (o.state == SceneObject.State.Failed && !o.WillRetry)))
+                _settled = -1;
+            else if (_settled < 0)
+                _settled = now;
+            if (_settled >= 0 && now - _settled > (Expect == "partial" ? QuietSeconds : 1))
+            {
+                TakePicture("end");
+                _comparing = Expect is "growing" or "restart" ? CompareWithServer() : Task.CompletedTask;
+            }
+            else if (now - _start > GiveUpSeconds)
+                throw new TimeoutException($"not finished after {GiveUpSeconds} s: " + string.Join(", ",
+                    _scene.Objects.Select(o => $"{o.objectId} {o.state} {o.LastError}")));
+        }
+        catch (Exception e)
+        {
+            Check(false, e.ToString());
+            Finish();
+        }
+    }
+
+    static string Expect => SessionState.GetString(ExpectKey, "growing");
+
+    static void Watch(SceneObject o, double now)
+    {
+        var t = TrackOf(o.objectId);
+        var growing = o.transform.Find("GrowingMesh");
+        if (growing != null)
+        {
+            var n = (int)(growing.GetComponent<MeshFilter>().sharedMesh.GetIndexCount(0) / 3);
+            t.Shrank |= n < t.Triangles;
+            if (n > t.Triangles)
+                t.Growths++;
+            t.Triangles = n;
+            if (double.IsNaN(t.First))
+                t.First = now;
+        }
+        if (growing != null || o.transform.Find("GeneratedMesh") != null)
+            t.PlaceholderOver |= o.GetComponentInChildren<SketchCard>() is { Visible: true };
+        if (double.IsNaN(t.End) && o.state is SceneObject.State.MeshReady or SceneObject.State.Failed)
+            t.End = now;
+    }
+
+    /// <summary>The meshes the app built from the tokens against the .glb of the same sketches, asked for now without
+    /// streaming and loaded as the app always did: the same triangles, in the object's frame.</summary>
+    static async Task CompareWithServer()
+    {
+        var client = new EdgeClient(_scene.EffectiveServerUrl);
+        await Task.WhenAll(_scene.Objects.Select(async o =>
+        {
+            var r = await client.ReconstructSketchAsync(o.SketchPng, o.objectId);
+            if (!r.Ok)
+            {
+                Check(false, $"{o.objectId}: no .glb to compare with: {r.Error}");
+                return;
+            }
+            var go = new GameObject(o.objectId + " glb");  // at the origin: the loaded mesh's frame is the object's
+            var loader = go.AddComponent<RuntimeMeshLoader>();
+            if (!await loader.LoadFromBytes(r.Glb, o.objectId + " (glb)"))
+            {
+                Check(false, $"{o.objectId}: unreadable .glb");
+                return;
+            }
+            var want = Triangles(go.transform);
+            var got = Triangles(o.transform);
+            var missing = want.Count(w => !got.Any(g => SameTriangle(w, g)));
+            Check(want.Count == o.MeshTriangles && got.Count == want.Count && missing == 0,
+                  $"{o.objectId}: {want.Count} triangles in the .glb, {o.MeshTriangles} said, {got.Count} here, {missing} missing");
+            UnityEngine.Object.Destroy(go);
+        }));
+    }
+
+    /// <summary>Corners of the mesh shown under an object, in the object's local frame.</summary>
+    static List<Vector3[]> Triangles(Transform owner)
+    {
+        var all = new List<Vector3[]>();
+        foreach (var f in owner.Find("GeneratedMesh").GetComponentsInChildren<MeshFilter>())
+        {
+            var m = owner.worldToLocalMatrix * f.transform.localToWorldMatrix;
+            var v = f.sharedMesh.vertices.Select(p => m.MultiplyPoint3x4(p)).ToArray();
+            var i = f.sharedMesh.triangles;
+            for (var k = 0; k < i.Length; k += 3)
+                all.Add(new[] { v[i[k]], v[i[k + 1]], v[i[k + 2]] });
+        }
+        return all;
+    }
+
+    static bool SameTriangle(Vector3[] a, Vector3[] b) =>
+        a.All(p => b.Any(q => (p - q).magnitude < 1e-4f)) && b.All(q => a.Any(p => (p - q).magnitude < 1e-4f));
+
+    static void Finish()
+    {
+        EditorApplication.update -= Follow;
+        var inv = CultureInfo.InvariantCulture;
+        var output = SessionState.GetString(OutputKey, "");
+        var table = new StringBuilder("object,state,requests,first_s,end_s,growths,triangles,partial\n");
+        if (_scene != null)
+            foreach (var o in _scene.Objects)
+            {
+                var t = TrackOf(o.objectId);
+                table.AppendLine(string.Join(",", o.objectId, o.state, t.Requests, t.First.ToString("F2", inv),
+                    t.End.ToString("F2", inv), t.Growths, o.state == SceneObject.State.MeshReady ? o.MeshTriangles : t.Triangles,
+                    o.ShowsPartialMesh));
+                Check(t.Requests == 1 || Expect == "restart", $"{o.objectId}: asked for {t.Requests} times");
+                Check(!t.PlaceholderOver, $"{o.objectId}: the sketch was visible together with the mesh");
+                Check(!t.Shrank, $"{o.objectId}: the growing mesh lost triangles");
+                var ready = o.state == SceneObject.State.MeshReady;
+                if (Expect == "whole")
+                    Check(ready && t.Growths == 0, $"{o.objectId}: {o.state}, {t.Growths} pieces from a server that does not stream");
+                else if (Expect is "growing" or "restart")
+                    Check(ready && t.Growths > 0 && t.First < t.End, $"{o.objectId}: {o.state}, {t.Growths} pieces, first " +
+                          $"{t.First:F2} s, end {t.End:F2} s");
+                else
+                    Check(ready || (o.LastFailure == SceneObject.Failure.TooSlow && o.ShowsPartialMesh && t.Triangles > 0 &&
+                                    o.transform.Find("GrowingMesh") != null),
+                          $"{o.objectId}: {o.state} {o.LastFailure}, partial {o.ShowsPartialMesh}, {t.Triangles} triangles");
+            }
+        else
+            Check(false, "no scene");
+        if (Expect == "partial" && _scene != null)
+            Check(_scene.Objects.Any(o => o.ShowsPartialMesh), "no object ran out of time: give the server a shorter --time-budget-s");
+        if (Expect == "restart" && _scene != null)
+            Check(_scene.Objects.Any(o => TrackOf(o.objectId).Requests > 1), "no object was asked for again: was the server stopped?");
+        CheckCsvs(output);
+        File.WriteAllText(Path.Combine(output, "objects.csv"), table.ToString());
+        File.WriteAllLines(Path.Combine(output, "progress.txt"), ProgressLines);
+        Debug.Log($"[StreamingSelfTest] {output}\n{table}");
+        Debug.Log($"[StreamingSelfTest] SCENE ({Expect}) {(Failures.Count == 0 ? "PASSED" : $"FAILED: {Failures.Count}")}");
+        SessionState.EraseString(ServerKey);
+        EditorApplication.Exit(Failures.Count == 0 ? 0 : 1);
+    }
+
+    /// <summary>The app's CSVs: a row per mesh, with the time of its first piece (= the mesh's, when it came whole).</summary>
+    static void CheckCsvs(string output)
+    {
+        var meshes = _scene == null ? 0 : _scene.Objects.Count(o => o.state == SceneObject.State.MeshReady);
+        foreach (var (file, first, whole) in new[] { ("edge_timings.csv", "first_ms", "total_ms"),
+                                                     ("ondemand_events.csv", "visible_to_first_ms", "visible_to_mesh_ms") })
+        {
+            var path = Path.Combine(output, file);
+            var lines = File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>();
+            if (meshes == 0 && lines.Length == 0)
+                continue;
+            var header = lines.Length > 0 ? lines[0].Split(',').ToList() : new List<string>();
+            int a = header.IndexOf(first), b = header.IndexOf(whole);
+            Check(a >= 0 && b >= 0 && lines.Length == meshes + 1, $"{file}: {lines.Length - 1} rows, {meshes} meshes; header " + string.Join(",", header));
+            if (a < 0 || b < 0)
+                continue;
+            foreach (var row in lines.Skip(1).Select(l => l.Split(',')))
+            {
+                double f = double.Parse(row[a], CultureInfo.InvariantCulture), w = double.Parse(row[b], CultureInfo.InvariantCulture);
+                Check(Expect == "whole" ? Math.Abs(f - w) < 1 : f > 0 && f < w, $"{file}: {row[1]} first {f} ms, mesh {w} ms");
+            }
+        }
+    }
+
+    /// <summary>The whole scene with the status panel, and half of it from where a user stands, without panel and
+    /// labels.</summary>
+    static void TakePicture(string name)
+    {
+        var output = SessionState.GetString(OutputKey, "");
+        var camera = Camera.main;
+        Render(camera, Path.Combine(output, $"scene_{name}.png"));
+        var hidden = UnityEngine.Object.FindObjectsByType<HeadsetStatusPanel>(FindObjectsSortMode.None).Cast<Component>()
+            .Concat(UnityEngine.Object.FindObjectsByType<ObjectLabel>(FindObjectsSortMode.None)).Select(c => c.gameObject).ToList();
+        hidden.ForEach(go => go.SetActive(false));
+        var t = camera.transform;
+        var (position, rotation, fov) = (t.position, t.rotation, camera.fieldOfView);
+        t.position = new Vector3(0f, 1.7f, -1.6f);
+        t.LookAt(new Vector3(0f, 0.55f, 1.6f));
+        camera.fieldOfView = 55f;
+        Render(camera, Path.Combine(output, $"view_{name}.png"));
+        t.SetPositionAndRotation(position, rotation);
+        camera.fieldOfView = fov;
+        hidden.ForEach(go => go.SetActive(true));
+    }
+
+    static void Render(Camera camera, string path)
+    {
+        var target = new RenderTexture(1280, 720, 24);
+        var picture = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
+        camera.targetTexture = target;
+        camera.Render();
+        camera.targetTexture = null;
+        var active = RenderTexture.active;
+        RenderTexture.active = target;
+        picture.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
+        RenderTexture.active = active;
+        File.WriteAllBytes(path, picture.EncodeToPNG());
+        UnityEngine.Object.Destroy(picture);
+        UnityEngine.Object.Destroy(target);
+    }
+}

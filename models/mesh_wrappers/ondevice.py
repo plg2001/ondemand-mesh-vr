@@ -587,6 +587,44 @@ def detokenize(tokens: Sequence[int], n_max_triangles: int = 1600) -> tuple[np.n
     return valid, error_mark
 
 
+class StripDecoder:
+    """detokenize one generated token at a time, for a mesh shown while it grows (StripDecoder.cs on the headset):
+    ``add`` takes the raw ids in the order they are generated (the bos a sequence starts with is implicit) and says
+    when one completes a triangle; ``triangles`` holds 9 floats per triangle, in the model's frame. A break that stops
+    loop_detokenize (a strip ended before 3 whole vertices, a special token) stops it for good. The only difference:
+    with a first strip too short, loop_detokenize also returns a triangle of its own start values; here none."""
+
+    def __init__(self):
+        self.triangles: list = []
+        self._strip: list = []   # the strip's whole vertices (the last two are enough)
+        self._vertex: list = []  # coordinates of the vertex being read
+        self._count = 0          # coordinates in the strip
+        self._stopped = False
+
+    def add(self, token: int) -> bool:
+        if self._stopped:
+            return False
+        if token in (BOS, EOS, PAD):
+            self._stopped = True
+            return False
+        if token == SEP:
+            self._stopped = self._count < 9 or self._count % 3 != 0
+            self._strip, self._vertex, self._count = [], [], 0
+            return False
+        self._vertex.append((token - 3) / N_DISCRETE - 0.5)
+        self._count += 1
+        if len(self._vertex) < 3:
+            return False
+        self._strip.append(self._vertex)
+        self._vertex = []
+        if len(self._strip) < 3:
+            return False
+        for vertex in self._strip:
+            self.triangles += vertex
+        del self._strip[0]
+        return True
+
+
 @dataclass
 class Generation:
     tokens: list = field(default_factory=list)       # every generated id, specials included, in order

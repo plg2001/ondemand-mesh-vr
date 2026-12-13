@@ -65,7 +65,8 @@ static class Program
 
         if (selftest != null) return SelfTest.Run(repo, selftest, selftestOnly);  // no window, no single-instance check
 
-        using var single = new Mutex(true, "ondemand-mesh-vr.EdgeControl", out bool first);
+        // one window per copy of the project: a branch's can be open next to the main one's
+        using var single = new Mutex(true, "ondemand-mesh-vr.EdgeControl " + repo.Root.ToLowerInvariant().Replace('\\', '/'), out bool first);
         if (!first && snapshot == null)
         {
             BringOtherToFront();
@@ -81,7 +82,14 @@ static class Program
     static void BringOtherToFront()
     {
         var me = Process.GetCurrentProcess();
-        var other = Process.GetProcessesByName(me.ProcessName).FirstOrDefault(p => p.Id != me.Id && p.MainWindowHandle != IntPtr.Zero);
+        string PathOf(Process p)
+        {
+            try { return p.MainModule.FileName; }
+            catch (Exception) { return ""; }  // gone, or not ours to read
+        }
+        var other = Process.GetProcessesByName(me.ProcessName)
+            .FirstOrDefault(p => p.Id != me.Id && p.MainWindowHandle != IntPtr.Zero &&
+                                 string.Equals(PathOf(p), PathOf(me), StringComparison.OrdinalIgnoreCase));
         if (other == null) return;
         if (Native.IsIconic(other.MainWindowHandle)) Native.ShowWindow(other.MainWindowHandle, Native.SW_RESTORE);
         Native.SetForegroundWindow(other.MainWindowHandle);

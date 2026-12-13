@@ -16,6 +16,7 @@ sealed class LiveObject
     public string State = "queued";    // queued | generating | done | failed
     public double? Requested, Done;    // headset clock, epoch seconds
     public double? Seconds;            // generating: so far; done: the whole generation
+    public double? First;              // seconds to the first piece of a mesh the Edge streams
     public int? Tokens, Steps, Triangles;
     public double? FScore;
     public string Mesh, Error;         // Mesh: relative to the session folder
@@ -56,6 +57,20 @@ sealed class SessionLive
     /// <summary>The object being generated (the last one asked for), or null.</summary>
     public LiveObject Current => objects.Values.Where(o => o.State == "generating")
                                         .OrderByDescending(o => o.Requested ?? 0).FirstOrDefault();
+
+    /// <summary>The objects being generated, the one asked for first in front (the Edge can make several together).</summary>
+    public IReadOnlyList<LiveObject> Generating => objects.Values.Where(o => o.State == "generating")
+                                                          .OrderBy(o => o.Requested ?? 0).ToList();
+
+    /// <summary>Median seconds to the first piece of the meshes streamed so far; null when none was.</summary>
+    public double? FirstMedian
+    {
+        get
+        {
+            var v = objects.Values.Where(o => o.First.HasValue).Select(o => o.First.Value).OrderBy(x => x).ToList();
+            return v.Count == 0 ? (double?)null : (v[(v.Count - 1) / 2] + v[v.Count / 2]) / 2;
+        }
+    }
 
     /// <summary>Now on the headset's clock (the events' clock).</summary>
     public double Now => Clock() + (double.IsNegativeInfinity(offset) ? 0 : offset);
@@ -156,7 +171,7 @@ sealed class SessionLive
             case "requested":
                 o.State = "generating";
                 o.Requested = t;
-                o.Seconds = null;
+                o.Seconds = o.First = null;
                 o.Tokens = o.Steps = o.Triangles = null;
                 o.Error = null;
                 break;
@@ -166,6 +181,9 @@ sealed class SessionLive
                 o.Tokens = Int("tokens") ?? o.Tokens;
                 o.Steps = Int("steps") ?? o.Steps;
                 if (!o.Requested.HasValue && t.HasValue) o.Requested = t - (o.Seconds ?? 0);
+                break;
+            case "first":
+                o.First = Json.Num(e, "first_s") ?? o.First;
                 break;
             case "done":
                 o.State = "done";
@@ -187,7 +205,8 @@ sealed class SessionLive
     }
 
     /// <summary>A saved session as it was at a fraction of the time between its first request and its last mesh: the
-    /// headset's own timings (ondevice_timings.csv) turned into events, the F-scores of summary.json when it exists.</summary>
+    /// headset's own timings (ondevice_timings.csv) turned into events, the F-scores of summary.json when it exists; a
+    /// session with the Edge: the events it recorded (events.jsonl).</summary>
     public static SessionLive Replay(string savedDir, double fraction)
     {
         var session = Json.Parse(File.ReadAllText(Path.Combine(savedDir, "session.json"))) ?? new Dictionary<string, object>();
@@ -221,10 +240,17 @@ sealed class SessionLive
             foreach (var item in items.OfType<Dictionary<string, object>>())
                 if (Json.Num(item, "fscore") is double f) scores[Json.Str(item, "id") ?? ""] = f;
 
-        double first = runs.Count > 0 ? runs.Min(x => x.From) : 0, last = runs.Count > 0 ? runs.Max(x => x.To) : 0;
+        var recorded = Path.Combine(savedDir, "events.jsonl");
+        var events = runs.Count == 0 && File.Exists(recorded)
+            ? File.ReadAllLines(recorded).Select(Json.Parse).Where(e => e != null && Json.Num(e, "t").HasValue).ToList()
+            : new List<Dictionary<string, object>>();
+        double TimeOf(Dictionary<string, object> e) => Json.Num(e, "t").Value;
+        double first = runs.Count > 0 ? runs.Min(x => x.From) : events.Count > 0 ? events.Min(TimeOf) : 0;
+        double last = runs.Count > 0 ? runs.Max(x => x.To) : events.Count > 0 ? events.Max(TimeOf) : 0;
         double at = first + Math.Max(0, Math.Min(1, fraction)) * (last - first);
         var live = new SessionLive(savedDir, package, chosen.Count > 0 ? chosen : runs.Select(x => x.Id)) { Clock = () => at };
         live.offset = 0;
+        foreach (var e in events.Where(e => TimeOf(e) <= at)) live.Apply(e);
         foreach (var (id, from, to, row) in runs)
         {
             if (from > at) continue;

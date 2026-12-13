@@ -207,6 +207,41 @@ def test_session_data_of_an_edge_session(tmp_path):
     assert round(d["objects"][0]["seconds"], 3) == 2.088
 
 
+def _streamed_session(tmp_path, firsts=("612.0", "2088", "988.0", "1500.0")):
+    """An Edge session whose meshes came piece by piece (first_ms: the request -> the first piece shown), but the
+    second one, which came whole: first_ms = total_ms."""
+    folder = _edge_session(tmp_path)
+    with (folder / "edge_timings.csv").open(encoding="utf-8", newline="") as f:
+        app = list(csv.DictReader(f))
+    for row, first in zip(app, firsts):
+        row["first_ms"] = first
+    _write(folder / "edge_timings.csv", app)
+    _write(folder / "ondemand_events.csv", [
+        {"timestamp": row["timestamp"], "object": row["label"], "source": "edge",
+         "visible_to_mesh_ms": str(float(row["total_ms"]) + 400), "visible_to_first_ms": str(float(first) + 400)}
+        for row, first in zip(app, firsts)])
+    return folder
+
+
+def test_first_piece_of_streamed_meshes(tmp_path):
+    folder = _streamed_session(tmp_path)
+    d = session_data(folder)
+    assert [o["first_s"] for o in d["objects"]] == [0.612, None, 0.988, 1.5]
+    assert d["first_s"] == 0.988  # the median of the streamed ones
+    text = summarize(folder)
+    assert "| Primo pezzo della mesh, ms | 612 | mediana 1244 (988-1500) |" in text
+    assert "- Primo pezzo (in ordine): obj0 1.01 s, obj2 1.39 s, obj3 1.90 s" in text
+
+
+def test_no_first_piece_without_streaming(tmp_path):
+    folder = _edge_session(tmp_path)  # an app older than 12 December: no such columns
+    assert session_data(folder)["first_s"] is None
+    assert all(o["first_s"] is None for o in session_data(folder)["objects"])
+    assert "Primo pezzo" not in summarize(folder)
+    folder = _streamed_session(tmp_path, ("2088",) * 4)  # a new app with a server that does not stream
+    assert session_data(folder)["first_s"] is None and "Primo pezzo" not in summarize(folder)
+
+
 def test_write_report_writes_summary_json(tmp_path):
     folder = _edge_session(tmp_path)
     write_report(folder)

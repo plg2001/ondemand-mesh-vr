@@ -22,16 +22,36 @@ sealed class SessionSettings
     // the edge server (python -m edge.server, quest.py session usb|wifi)
     public string Link = "sim", EdgeBackend = "mock", EdgeModel = "meshanything", Variant = "", Method = "ball_pivoting";
     public string Device = "auto", EdgePrecision = "auto", Extra = "";
-    public decimal Port = 8000, EdgeBudget = 300, EdgeTokens = 0, Batch = 3, Faces = 1000, MockDelay = 2;
-    public bool BatchOn, FacesOn, Quality = true, SaveMeshes, Advanced;
+    public decimal Port = 8000, EdgeBudget = 300, EdgeTokens = 0, Faces = 1000, MockDelay = 2;
+    public bool FacesOn, Quality = true, SaveMeshes, Advanced;
+    decimal padBatch = 3, mipBatch = 8;
+    bool padBatchOn, mipBatchOn = true;
     public List<string> EdgeObjects = new List<string>();
 
     public bool OnHeadset => Where == "headset";
     public string Model => OnHeadset ? HeadsetModel : EdgeBackend == "model" ? EdgeModel : EdgeBackend;
     public List<string> Objects => OnHeadset ? HeadsetObjects : EdgeObjects;
 
-    /// <summary>MeshPad on the server generates the objects in view together (--batch N).</summary>
-    public bool Batching => EdgeBackend == "model" && EdgeModel == "meshpad" && BatchOn;
+    /// <summary>Models whose server generates the objects in view together (--batch N): MeshPad, and MeshInPainting's
+    /// pass engine, which runs spec_long only.</summary>
+    public bool CanBatch => EdgeBackend == "model" &&
+                            (EdgeModel == "meshpad" || EdgeModel == "meshinpainting" && Variant != "ss_ctrl");
+
+    /// <summary>«Insieme», each model with its own: MeshInPainting's pass engine is its normal server (8 objects together,
+    /// the mesh growing in the headset), MeshPad's group a choice.</summary>
+    public bool BatchOn
+    {
+        get => EdgeModel == "meshinpainting" ? mipBatchOn : padBatchOn;
+        set { if (EdgeModel == "meshinpainting") mipBatchOn = value; else padBatchOn = value; }
+    }
+
+    public decimal Batch
+    {
+        get => EdgeModel == "meshinpainting" ? mipBatch : padBatch;
+        set { if (EdgeModel == "meshinpainting") mipBatch = value; else padBatch = value; }
+    }
+
+    public bool Batching => CanBatch && BatchOn;
 
     static List<string> List(string csv) => (csv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 
@@ -65,8 +85,10 @@ sealed class SessionSettings
         EdgeModel = s.Get("model", "meshanything");
         Variant = s.Get("variant", "");
         EdgeBudget = s.GetDecimal("budget", 300);
-        BatchOn = s.GetBool("batch_on", false);
-        Batch = s.GetDecimal("batch", 3);
+        padBatchOn = s.GetBool("batch_on", false);
+        padBatch = s.GetDecimal("batch", 3);
+        mipBatchOn = s.GetBool("mip_batch_on", true);
+        mipBatch = s.GetDecimal("mip_batch", 8);
         Method = s.Get("method", "ball_pivoting");
         FacesOn = s.GetBool("faces_on", false);
         Faces = s.GetDecimal("faces", 1000);
@@ -103,8 +125,10 @@ sealed class SessionSettings
         s.Set("model", EdgeModel);
         s.Set("variant", Variant);
         s.Set("budget", EdgeBudget);
-        s.Set("batch_on", BatchOn);
-        s.Set("batch", Batch);
+        s.Set("batch_on", padBatchOn);
+        s.Set("batch", padBatch);
+        s.Set("mip_batch_on", mipBatchOn);
+        s.Set("mip_batch", mipBatch);
         s.Set("method", Method);
         s.Set("faces_on", FacesOn);
         s.Set("faces", Faces);

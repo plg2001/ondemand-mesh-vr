@@ -174,6 +174,14 @@ def _range(vals, fmt="{:.0f}") -> str:
     return f"mediana {fmt.format(statistics.median(vals))} ({fmt.format(min(vals))}-{fmt.format(max(vals))})"
 
 
+def first_piece_ms(row: dict, first: str = "first_ms", whole: str = "total_ms") -> Optional[float]:
+    """When the first piece of a mesh streamed by the Edge was shown, in an app row (edge_timings.csv; for
+    ondemand_events.csv the visible_to_* columns). None: the mesh came whole (the app then writes first = whole), or the
+    app is older than 12 December."""
+    a, b = _f(row, first), _f(row, whole)
+    return a if a is not None and b is not None and a < b else None
+
+
 def _first_of_run(rows: list[dict]) -> list[bool]:
     flags, prev = [], None
     for r in rows:
@@ -287,6 +295,10 @@ def summarize(folder: Path) -> str:
             a = [_f(r, key) for r, f in zip(app, first) if f]
             b = [_f(r, key) for r, f in zip(app, first) if not f]
             lines.append(f"| {label} | {_range(a)} | {_range(b)} |")
+        pieces = [first_piece_ms(r) for r in app]
+        if any(p is not None for p in pieces):  # streamed: the mesh grows in the headset while it is generated
+            lines.append(f"| Primo pezzo della mesh, ms | {_range([p for p, f in zip(pieces, first) if f])} | "
+                         f"{_range([p for p, f in zip(pieces, first) if not f])} |")
         lines.append("")
         if offset is not None and server:
             matched = match_server_rows(app, server, offset, clocks=clocks)
@@ -314,6 +326,10 @@ def summarize(folder: Path) -> str:
                   f"- {where[0].upper() + where[1:]} (in ordine): " +
                   (", ".join(f"{e['object']} {_f(e, 'visible_to_mesh_ms') / 1e3:.1f} s" for e in edge_ev) or "–"),
                   f"- Dalla cache: {_range([_f(e, 'visible_to_mesh_ms') for e in cache_ev], '{:.1f}')} ms", ""]
+        pieces = [(e["object"], first_piece_ms(e, "visible_to_first_ms", "visible_to_mesh_ms")) for e in edge_ev]
+        if any(p is not None for _, p in pieces):
+            lines.insert(-2, "- Primo pezzo (in ordine): " +
+                         ", ".join(f"{o} {p / 1e3:.2f} s" for o, p in pieces if p is not None))
 
     package, app_fps = ses.package, ses.app_fps
     lines += ["## Frame rate (VrApi, un campione al secondo)", ""]
@@ -602,7 +618,8 @@ def session_data(folder: Path) -> dict:
             name = r.get("mesh_file") or ""
             path = s.folder / "meshes" / name
             q = object_quality(path, scene) if name and path.exists() else None
-            objects.append({"id": r["object"], "seconds": (_f(r, "total_ms") or 0) / 1e3, "tokens": _int(r, "tokens"),
+            objects.append({"id": r["object"], "seconds": (_f(r, "total_ms") or 0) / 1e3, "first_s": None,
+                            "tokens": _int(r, "tokens"),
                             "steps": _int(r, "steps"), "step_ms": _f(r, "step_ms_p50"),
                             "triangles": _int(r, "triangles"), "fscore": q["fscore@0.01"] if q else None,
                             "mesh": f"meshes/{name}" if name and path.exists() else None})
@@ -615,7 +632,9 @@ def session_data(folder: Path) -> dict:
             if m is None or m.get("status") != "ok":
                 continue
             name = m.get("mesh_file") or ""
+            piece = first_piece_ms(a)
             objects.append({"id": m.get("object_id") or a.get("label"), "seconds": (_f(a, "total_ms") or 0) / 1e3,
+                            "first_s": piece / 1e3 if piece is not None else None,
                             "tokens": _int(m, "tokens"), "steps": _int(m, "decode_steps"), "step_ms": None,
                             "triangles": _int(m, "triangles"), "fscore": _f(m, "fscore"),
                             "mesh": f"meshes/{name}" if name else None})
@@ -633,6 +652,7 @@ def session_data(folder: Path) -> dict:
             "started": dt.datetime.fromtimestamp(s.start).isoformat(timespec="seconds") if s.start else None,
             "duration_s": (s.end - s.start) if s.start and s.end else None,
             "ready_s": _f(ready[-1], "seconds") if ready else None,
+            "first_s": _median([o["first_s"] for o in objects]),  # the first piece of the meshes the Edge streamed
             "app_rss_mb": _median([_f(r, "rss_mb") for r in s.device_rows]),
             "fps": {"generating_median": generating, "idle_median": idle}, "objects": objects}
 

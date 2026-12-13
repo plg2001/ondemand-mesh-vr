@@ -16,6 +16,9 @@ static class Numbers
     /// <summary>"3,3" (one decimal below 100, none above).</summary>
     public static string Seconds(double s) => s < 100 ? s.ToString("0.0", It) : s.ToString("0", It);
 
+    /// <summary>The time to a first piece, tenths of a second: "0,16", then as Seconds.</summary>
+    public static string Piece(double s) => s < 1 ? s.ToString("0.00", It) : Seconds(s);
+
     /// <summary>"2:07 min" or "36,7 s".</summary>
     public static string Duration(double s) =>
         s < 100 ? Seconds(s) + " s" : $"{(int)(s / 60)}:{(int)(s % 60):00} min";

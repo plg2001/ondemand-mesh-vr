@@ -164,6 +164,34 @@ static class SelfTest
             Expect(live.Current?.Id == "box_01" && live.Current.Tokens == null, "no current object, or tokens from nowhere");
             Expect(Math.Abs(live.ElapsedOf(live.Current) - 5) < 0.01, $"elapsed {live.ElapsedOf(live.Current)}");
         }));
+        Add("live_first_piece_of_several_together", _ => WithFolder(dir =>
+        {
+            File.WriteAllText(Path.Combine(dir, "events.jsonl"), string.Join("\n",
+                "{\"t\": 100.0, \"object\": \"box_01\", \"event\": \"requested\", \"where\": \"edge\"}",
+                "{\"t\": 100.1, \"object\": \"lamp_01\", \"event\": \"requested\", \"where\": \"edge\"}",
+                "{\"t\": 100.5, \"object\": \"box_01\", \"event\": \"first\", \"first_s\": 0.5}",
+                "{\"t\": 100.9, \"object\": \"lamp_01\", \"event\": \"first\", \"first_s\": 0.8}",
+                "{\"t\": 101.6, \"object\": \"box_01\", \"event\": \"done\", \"seconds\": 1.6, \"triangles\": 12}", ""));
+            var live = new SessionLive(dir, "com.x", new[] { "box_01", "lamp_01", "chair_01" }) { Clock = () => 102 };
+            live.Poll();
+            Expect(live.Objects["box_01"].First == 0.5 && live.Objects["lamp_01"].First == 0.8 && live.Objects["chair_01"].First == null,
+                   $"first {live.Objects["box_01"].First} {live.Objects["lamp_01"].First}");
+            Expect(live.Generating.Count == 1 && live.Generating[0].Id == "lamp_01", $"{live.Generating.Count} generating");
+            Expect(Math.Abs(live.FirstMedian.Value - 0.65) < 1e-9, $"median {live.FirstMedian}");
+        }));
+        Add("live_replay_from_events", _ => WithFolder(dir =>
+        {
+            // a saved Edge session: replayed from the events it recorded
+            File.WriteAllText(Path.Combine(dir, "session.json"), "{\"link\": \"wifi\", \"package\": \"com.x\"}");
+            File.WriteAllText(Path.Combine(dir, "events.jsonl"), string.Join("\n",
+                "{\"t\": 100.0, \"object\": \"box_01\", \"event\": \"requested\", \"where\": \"edge\"}",
+                "{\"t\": 102.0, \"object\": \"lamp_01\", \"event\": \"requested\", \"where\": \"edge\"}",
+                "{\"t\": 104.0, \"object\": \"box_01\", \"event\": \"done\", \"seconds\": 4.0}",
+                "{\"t\": 110.0, \"object\": \"lamp_01\", \"event\": \"done\", \"seconds\": 8.0}", ""));
+            var half = SessionLive.Replay(dir, 0.5);
+            Expect(half.Objects["box_01"].State == "done" && half.Objects["lamp_01"].State == "generating", "half of it");
+            Expect(Math.Abs(half.ElapsedOf(half.Current) - 3) < 1e-9, $"elapsed {half.ElapsedOf(half.Current)}");
+        }));
         Add("live_headset_stale", _ => WithFolder(dir =>
         {
             File.WriteAllText(Path.Combine(dir, "fps.csv"),
@@ -208,6 +236,33 @@ static class SelfTest
                                "--server-args=--backend model --model meshpad --time-budget-s 300" };
             Expect(args.SequenceEqual(want), string.Join(" | ", args));
         });
+        Add("settings_edge_batch_for_meshinpainting", _ =>
+        {
+            string Args(string model, string variant) =>
+                Cmd.Join(new SessionSettings { EdgeBackend = "model", EdgeModel = model, Variant = variant, BatchOn = true, Batch = 8 }
+                    .ServerArgs(true));
+            Expect(Args("meshinpainting", "").Contains("--batch 8"), Args("meshinpainting", ""));
+            Expect(Args("meshpad", "").Contains("--batch 8"), Args("meshpad", ""));
+            Expect(!Args("meshinpainting", "ss_ctrl").Contains("--batch"), Args("meshinpainting", "ss_ctrl"));  // the pass engine runs spec_long
+            Expect(!Args("meshanything", "").Contains("--batch"), Args("meshanything", ""));
+        });
+        Add("settings_meshinpainting_generates_together_by_default", _ => WithFolder(dir =>
+        {
+            // the choices made before MeshInPainting had its own «Insieme»: MeshPad's are kept
+            File.WriteAllText(Path.Combine(dir, "EdgeControl.ini"), "backend=model\nmodel=meshpad\nbatch=1\nbatch_on=1\n");
+            var s = new SessionSettings();
+            s.Load(new Settings(dir));
+            Expect(s.BatchOn && s.Batch == 1, $"MeshPad {s.BatchOn} {s.Batch}");
+            s.EdgeModel = "meshinpainting";
+            Expect(s.BatchOn && s.Batch == 8 && s.ServerArgs(true).Contains("--batch"), $"MeshInPainting {s.BatchOn} {s.Batch}");
+            s.BatchOn = false;
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(again.EdgeModel == "meshinpainting" && !again.BatchOn && !again.ServerArgs(true).Contains("--batch"), "the choice was not kept");
+            again.EdgeModel = "meshpad";
+            Expect(again.BatchOn && again.Batch == 1, "MeshPad's choice changed with it");
+        }));
         Add("settings_align_to_headset", _ =>
         {
             const string headset = "{\"model\": \"meshinpainting\", \"package\": \"ondevice/meshinpainting\", \"backend\": \"cpu\", " +
@@ -273,6 +328,24 @@ static class SelfTest
             Expect(report.Model == "meshinpainting" && report.Backend == "cpu" && report.FpsGenerating == 19, $"{report.Model} {report.Backend}");
             Expect(report.Objects[1].Mesh == null, "a mesh path for a file that is not there");
         }));
+        Add("results_first_piece_and_total_of_several_together", _ => WithFolder(dir =>
+        {
+            // two meshes generated together by the Edge, streamed: 10 s and 4 s, 12 s in all; then one alone, whole
+            File.WriteAllText(Path.Combine(dir, "session.json"),
+                "{\"link\": \"wifi\", \"started_pc\": 1000, \"ended_pc\": 1100, \"headset_utc_offset_s\": 0}");
+            File.WriteAllText(Path.Combine(dir, "summary.json"),
+                "{\"link\": \"wifi\", \"where\": \"edge\", \"model\": \"meshinpainting\", \"first_s\": 0.7, \"objects\": [" +
+                "{\"id\": \"box_01\", \"seconds\": 4.0, \"first_s\": 0.6}, {\"id\": \"chair_01\", \"seconds\": 10.0, \"first_s\": 0.8}, " +
+                "{\"id\": \"lamp_01\", \"seconds\": 5.0, \"first_s\": null}]}");
+            File.WriteAllText(Path.Combine(dir, "edge_timings.csv"), "timestamp,label,source,total_ms,first_ms\n" +
+                "1970-01-01T00:17:06.000,box_01,on-demand,4000,600\n1970-01-01T00:17:14.000,chair_01,on-demand,10000,800\n" +
+                "1970-01-01T00:17:40.000,lamp_01,on-demand,5000,5000\n");
+            var report = SessionReport.Load(dir);
+            Expect(report.FirstS == 0.7 && report.Objects[1].FirstS == 0.8 && report.Objects[2].FirstS == null,
+                   $"first {report.FirstS} {report.Objects[1].FirstS} {report.Objects[2].FirstS}");
+            Expect(Math.Abs(report.TotalS.Value - 17) < 1e-6, $"total {report.TotalS}");  // 1022-1034, then 1055-1060
+            Expect(Math.Abs(report.TotalOf(new[] { "box_01", "lamp_01" }).Value - 9) < 1e-6, $"total of two {report.TotalOf(new[] { "box_01", "lamp_01" })}");
+        }));
         Add("results_reads_old_session_csvs", repo =>
         {
             var report = SessionReport.Load(repo.At("benchmarks", "results", "quest", "20261204_152416_device"));
@@ -280,6 +353,8 @@ static class SelfTest
             Expect(Math.Abs(report.Objects.First(o => o.Id == "box_01").Seconds.Value - 3.2661) < 1e-3, "box seconds");
             Expect(report.Objects.All(o => o.Mesh != null), "a mesh missing");
             Expect(report.Fps.Count > 100 && report.Spans.Count == 6, $"{report.Fps.Count} fps, {report.Spans.Count} spans");
+            Expect(report.FirstS == null && Math.Abs(report.TotalS.Value - report.Objects.Sum(o => o.Seconds.Value)) < 0.1,
+                   $"first {report.FirstS}, total {report.TotalS}");  // one at a time: the total is the sum
         });
         Add("setup_steps_parse", _ =>
         {

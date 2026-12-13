@@ -280,6 +280,120 @@ def test_progress_lines_of_the_app_log():
     assert parse(old.replace("generated on the headset (x)", "from the cache, no request")) is None
 
 
+def test_session_waits_for_a_server_that_is_still_starting(monkeypatch):
+    """The first time on a PC the edge server also writes MeshInPainting's package before it answers (minutes on a slow
+    disk): the session waits as long as the server is running, and gives up at once when it has ended."""
+    now = [0.0]
+    monkeypatch.setattr(quest.time, "time", lambda: now[0])
+    monkeypatch.setattr(quest.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    monkeypatch.setattr(quest, "server_answers", lambda url: now[0] >= 400)
+
+    class Server:
+        def __init__(self, ends=float("inf")):
+            self.ends = ends
+
+        def poll(self):
+            return 1 if now[0] >= self.ends else None
+
+    assert quest.wait_for_server("http://edge", quest.SERVER_START_S, Server()) and now[0] >= 400
+    now[0] = 0.0
+    assert not quest.wait_for_server("http://edge", quest.SERVER_START_S, Server(ends=5)) and now[0] < 10
+    now[0] = 0.0
+    assert not quest.wait_for_server("http://edge", 30) and 30 <= now[0] < 40  # no process to watch: the time only
+
+
+def test_session_closes_the_app_while_the_server_gets_ready(monkeypatch, tmp_path):
+    """An app left open (EdgeControl's «Installa e avvia» opens it) would ask for the objects in view as soon as the
+    server answers, before the sketches are ready, and then be restarted: the session closes it first."""
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_starts(cmd, **kw):
+        raise Reached
+
+    monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path)
+    monkeypatch.setattr(quest, "clock_offset", lambda adb: None)
+    monkeypatch.setattr(quest, "server_answers", lambda url: False)
+    monkeypatch.setattr(quest.subprocess, "Popen", server_starts)
+    for options, closed in (([], 1), (["--no-restart"], 0)):  # --no-restart: the app is left alone
+        headset = _Headset()
+        with pytest.raises(Reached):
+            quest.cmd_session(headset, quest.build_parser().parse_args(["session", "usb", *options]))
+        assert len(_restarts(headset)) == closed, options
+
+
+def test_the_app_on_the_headset_is_compared_with_this_folders_apk(tmp_path):
+    import hashlib
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(b"new build")
+    base = f"/data/app/~~x==/{PACKAGE}-y==/base.apk"
+
+    class Headset(_Headset):
+        def __init__(self, installed, size=None):
+            super().__init__(sizes={} if installed is None else {base: len(installed) if size is None else size})
+            self.installed = installed
+
+        def run(self, *args, timeout=60):
+            import subprocess
+            if args[:3] == ("shell", "pm", "path"):
+                return subprocess.CompletedProcess(args, 0, f"package:{base}\n" if self.installed is not None else "", "")
+            if args[:2] == ("shell", "sha256sum"):
+                return subprocess.CompletedProcess(args, 0, f"{hashlib.sha256(self.installed).hexdigest()}  {args[2]}\n", "")
+            return super().run(*args, timeout=timeout)
+
+    assert not quest.app_is_another(Headset(b"new build"), PACKAGE, apk)
+    assert quest.app_is_another(Headset(b"the build before"), PACKAGE, apk)  # another size
+    assert quest.app_is_another(Headset(b"old build"), PACKAGE, apk)  # the same size, other contents
+    # when it cannot be told, the app is left as it is: no answer from the headset, no APK in this folder
+    assert not quest.app_is_another(Headset(None), PACKAGE, apk)
+    assert not quest.app_is_another(_Headset(), PACKAGE, apk)
+    assert not quest.app_is_another(Headset(b"old build"), PACKAGE, tmp_path / "missing.apk")
+
+
+def test_session_updates_an_app_of_another_build(monkeypatch):
+    """The meshes did not grow in the first session of phase 2 (13 December): the new app had not been installed. A
+    session brings its own app to the headset, so that there is no step to remember."""
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def link(adb, package, restart=True):
+        raise Reached
+
+    installed = []
+    monkeypatch.setattr(quest, "use_edge_server", link)  # the first thing a session does after the app
+    monkeypatch.setattr(quest, "cmd_install", lambda adb, args: installed.append((args.apk, args.run)) or 0)
+    for another, options, times in ((True, [], 1), (False, [], 0), (True, ["--no-restart"], 0)):
+        monkeypatch.setattr(quest, "app_is_another", lambda adb, package, apk: another)
+        installed.clear()
+        with pytest.raises(Reached):
+            quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb", *options]))
+        assert installed == [(None, False)] * times, (another, options)
+    monkeypatch.setattr(quest, "app_is_another", lambda adb, package, apk: True)
+    monkeypatch.setattr(quest, "cmd_install", lambda adb, args: 1)  # no space, for example: its message says what to do
+    assert quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb"])) == 1
+
+
+def test_session_waits_for_the_scene_sketches(monkeypatch, capsys):
+    """The pass engine prepares the scene's sketches in the background at start (/health preparing): the app starts when
+    they are all ready, as with an Edge that is always on. The other servers have nothing to prepare."""
+    answers = [{"preparing": 3}, {}, {"preparing": 3}, {"preparing": 1}, {"preparing": 0}]  # {}: an answer missed
+    asked = []
+    monkeypatch.setattr(quest, "server_health", lambda url: asked.append(url) or answers.pop(0))
+    monkeypatch.setattr(quest.time, "sleep", lambda s: None)
+    assert quest.wait_for_sketches("http://edge")
+    assert len(asked) == 5
+    out = capsys.readouterr().out
+    assert out.count("3 sketches") == 1 and out.count("1 sketch ") == 1
+    answers[:] = [{"status": "ok"}]
+    assert quest.wait_for_sketches("http://edge") and not answers
+    answers[:] = [{"preparing": 2}] * 400
+    assert not quest.wait_for_sketches("http://edge", seconds=0)
+
+
 def test_session_turns_the_wear_sensor_off_and_back_on():
     calls = []
 
@@ -319,6 +433,8 @@ def test_event_of_each_progress_line():
     e = event(HEAD + "[Progress] box_01: failed after 12.0 s, timeout (TooSlow, not retried)")
     assert (e["event"], e["seconds"], e["error"]) == ("failed", 12.0, "timeout (TooSlow, not retried)")
     assert event(HEAD + "[PointCloudScene] box_01: out of view for 3 s, mesh removed") is None
+    e = event(HEAD + "[Progress] chair_01: first piece after 0.8 s")  # the Edge streams the mesh while it is generated
+    assert (e["object"], e["event"], e["first_s"]) == ("chair_01", "first", 0.8) and "seconds" not in e
 
 
 def test_events_go_to_a_json_lines_file(tmp_path):
