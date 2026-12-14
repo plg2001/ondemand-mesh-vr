@@ -101,9 +101,10 @@ sealed class RoomPlan : Control
         fittedScene = scene;
         fittedSize = Size;
         var all = scene.Objects.SelectMany(o => o.Points).Concat(new[] { new PointF(0, 0) }).ToList();
-        float minX = all.Min(p => p.X) - 0.45f, maxX = all.Max(p => p.X) + 0.45f;
-        float minZ = all.Min(p => p.Y) - 0.55f, maxZ = all.Max(p => p.Y) + 0.55f;
-        scale = Math.Min(Width / (maxX - minX), Height / (maxZ - minZ));
+        float minX = all.Min(p => p.X) - 0.1f, maxX = all.Max(p => p.X) + 0.1f;
+        float minZ = all.Min(p => p.Y) - 0.1f, maxZ = all.Max(p => p.Y) + 0.1f;
+        // around the objects, room for the labels
+        scale = Math.Max(1, Math.Min((Width - Theme.S(100)) / (maxX - minX), (Height - Theme.S(84)) / (maxZ - minZ)));
         x0 = minX;
         z0 = minZ;
         offsetX = (Width - (maxX - minX) * scale) / 2;
@@ -186,15 +187,16 @@ sealed class RoomPlan : Control
         g.Clear(Theme.Sheet);
         if (scene == null) return;
         Fit();
+        PlaceLabels(g);
         using (var minor = new Pen(Theme.PaperGrid))
         using (var major = new Pen(Theme.PaperGridStrong))
         {
-            for (float x = (float)Math.Ceiling(x0 * 2) / 2; ToScreen(new PointF(x, 0)).X <= Width; x += 0.5f)
+            for (float x = (float)Math.Ceiling((x0 - offsetX / scale) * 2) / 2; ToScreen(new PointF(x, 0)).X <= Width; x += 0.5f)
             {
                 var sx = ToScreen(new PointF(x, 0)).X;
                 g.DrawLine(Math.Abs(x - Math.Round(x)) < 1e-3 ? major : minor, sx, 0, sx, Height);
             }
-            for (float z = (float)Math.Ceiling(z0 * 2) / 2; ToScreen(new PointF(0, z)).Y <= Height; z += 0.5f)
+            for (float z = (float)Math.Ceiling((z0 - offsetY / scale) * 2) / 2; ToScreen(new PointF(0, z)).Y <= Height; z += 0.5f)
             {
                 var sy = ToScreen(new PointF(0, z)).Y;
                 g.DrawLine(Math.Abs(z - Math.Round(z)) < 1e-3 ? major : minor, 0, sy, Width, sy);
@@ -210,7 +212,9 @@ sealed class RoomPlan : Control
             g.FillPolygon(mark, new[] { new PointF(origin.X - Theme.S(7), origin.Y + Theme.S(6)),
                                         new PointF(origin.X, origin.Y - Theme.S(8)),
                                         new PointF(origin.X + Theme.S(7), origin.Y + Theme.S(6)) });
-        Caption(g, "visore", Theme.Small, Theme.Muted, origin.X, origin.Y + Theme.S(28));
+
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;  // GDI text is ragged on a bitmap
+        Write(g, "visore", Theme.PlanLineSmall, Theme.Muted, origin.X, origin.Y + Theme.S(23));
 
         // one metre
         float bar = scale, left = Theme.S(10), bottom = Height - Theme.S(12);
@@ -220,16 +224,15 @@ sealed class RoomPlan : Control
             g.DrawLine(ink, left, bottom - Theme.S(4), left, bottom + Theme.S(4));
             g.DrawLine(ink, left + bar, bottom - Theme.S(4), left + bar, bottom + Theme.S(4));
         }
-        TextRenderer.DrawText(g, "1 m", Theme.Small, new Point((int)(left + bar + Theme.S(5)), (int)bottom - Theme.LineHeight(Theme.Small) / 2),
-                              Theme.Muted, TextFormatFlags.NoPadding);
+        Write(g, "1 m", Theme.PlanLineSmall, Theme.Muted, left + bar + Theme.S(18), bottom - Theme.PlanLineSmall.GetHeight(g) / 2);
 
         foreach (var o in scene.Objects)
         {
             var look = LookOf(o.Id);
             if (look.State == PlanState.Done && look.Mesh != null)
             {
-                using var fill = new SolidBrush(Theme.MeshInk);
-                using var edge = new Pen(Theme.MeshInk, 0.6f) { LineJoin = LineJoin.Round };
+                using var fill = new SolidBrush(Theme.LampGo);
+                using var edge = new Pen(Theme.Go, 0.8f) { LineJoin = LineJoin.Round };
                 for (int i = 0; i + 2 < look.Mesh.Length; i += 3)
                 {
                     var tri = new[] { ToScreen(look.Mesh[i]), ToScreen(look.Mesh[i + 1]), ToScreen(look.Mesh[i + 2]) };
@@ -244,7 +247,7 @@ sealed class RoomPlan : Control
                     PlanState.Off => (Theme.Spent, 0.9f),
                     PlanState.Chosen => (Theme.Ink, 1.05f),
                     PlanState.Generating => (Generating, 1.15f),
-                    PlanState.Done => (Theme.MeshInk, 1.35f),
+                    PlanState.Done => (Theme.Go, 1.35f),
                     PlanState.Failed => (Color.FromArgb(200, Theme.Stop), 1.15f),
                     _ => (Color.FromArgb(128, Theme.Ink), 1.05f),
                 };
@@ -266,7 +269,8 @@ sealed class RoomPlan : Control
             if (look.State == PlanState.Generating)
             {
                 var c = ToScreen(o.Center);
-                float R = Theme.S(52);
+                var body = BodyOf(o);
+                float R = Math.Max(body.Width, body.Height) / 2 + Theme.S(9);
                 using (var track = new Pen(Color.FromArgb(90, Theme.LampAmber), Theme.S(4)))
                     g.DrawEllipse(track, c.X - R, c.Y - R, 2 * R, 2 * R);
                 if (look.Progress > 0)
@@ -275,32 +279,136 @@ sealed class RoomPlan : Control
             }
         }
 
-        // labels last, over every cloud: name, then the state on a second line, outside the object's own extent
+        // labels last, over every object
         foreach (var o in scene.Objects)
         {
             var look = LookOf(o.Id);
-            var c = ToScreen(o.Center);
-            var extent = ExtentOf(o);
-            bool below = o.Center.Y < 0;
-            float nameHeight = Theme.LineHeight(Theme.Heading), lineHeight = Theme.LineHeight(Theme.Small);
-            float y = look.State == PlanState.Generating
-                ? (below ? c.Y + Theme.S(60) : c.Y - Theme.S(60) - nameHeight - lineHeight)
-                : below ? extent.Bottom + Theme.S(6) : extent.Top - Theme.S(6) - nameHeight - (look.Line != null ? lineHeight : 0);
-            var nameColor = look.State == PlanState.Off ? Color.FromArgb(164, 170, 163) : Theme.Ink;
-            Caption(g, o.Name, Theme.Heading, nameColor, c.X, y);
-            if (look.Line != null)
-            {
-                var lineColor = look.State == PlanState.Generating ? Theme.AmberInk
-                    : look.State == PlanState.Failed ? Theme.Stop : Theme.Muted;
-                Caption(g, look.Line, Theme.Small, lineColor, c.X, y + nameHeight);
-            }
+            var place = places[o.Id];
+            var box = place.Box;
+            bool two = !string.IsNullOrEmpty(look.Line);
+            float nameHeight = nameFont.GetHeight(g), lineHeight = lineFont.GetHeight(g);
+            // a name alone stays next to its object: at the bottom of its place when that is above
+            float y = two || !place.Above ? box.Top : box.Bottom - nameHeight;
+            var nameColor = look.State == PlanState.Off ? Theme.Faint : Theme.Ink;
+            var lineColor = look.State == PlanState.Generating ? Theme.AmberInk
+                : look.State == PlanState.Failed ? Theme.Stop : look.State == PlanState.Done ? Theme.Go : Theme.Muted;
+            float wide = Math.Max(TextWidth(g, o.Name, nameFont), two ? TextWidth(g, look.Line, lineFont) : 0);
+            float center = box.Left + box.Width / 2;
+            using (var plate = new SolidBrush(Color.FromArgb(225, Theme.Sheet)))
+                g.FillRectangle(plate, center - wide / 2 - Theme.S(2), y, wide + Theme.S(4), nameHeight + (two ? lineHeight : 0));
+            Write(g, o.Name, nameFont, nameColor, center, y);
+            if (two) Write(g, look.Line, lineFont, lineColor, center, y + nameHeight);
         }
         g.SmoothingMode = SmoothingMode.Default;
     }
 
-    static void Caption(Graphics g, string text, Font font, Color color, float centerX, float top)
+    // ------------------------------------------------------------------ the labels' places
+    sealed class Place
     {
-        var size = TextRenderer.MeasureText(text, font, Size.Empty, TextFormatFlags.NoPadding);
-        TextRenderer.DrawText(g, text, font, new Point((int)(centerX - size.Width / 2f), (int)top), color, TextFormatFlags.NoPadding);
+        public RectangleF Box;
+        public bool Above;
+    }
+
+    readonly Dictionary<string, Place> places = new Dictionary<string, Place>();
+    Font nameFont, lineFont;
+    RoomScene placedScene;
+    Size placedSize;
+
+    static float TextWidth(Graphics g, string text, Font font) =>
+        g.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic).Width;
+
+    static void Write(Graphics g, string text, Font font, Color color, float center, float top)
+    {
+        using var brush = new SolidBrush(color);
+        g.DrawString(text, font, brush, new PointF((float)Math.Round(center - TextWidth(g, text, font) / 2), (float)Math.Round(top)),
+                     StringFormat.GenericTypographic);
+    }
+
+    /// <summary>Where each object's label goes: next to it, not on another label nor on another object. Every label has
+    /// the room for its longest text, so the places do not move while a session writes new times in them.</summary>
+    void PlaceLabels(Graphics g)
+    {
+        if (placedScene == scene && placedSize == Size && places.Count == scene.Objects.Count) return;
+        placedScene = scene;
+        placedSize = Size;
+        bool large = Math.Min(Width, Height) >= Theme.S(440);
+        nameFont = large ? Theme.PlanName : Theme.Name;
+        lineFont = large ? Theme.PlanLine : Theme.PlanLineSmall;
+        float height = nameFont.GetHeight(g) + lineFont.GetHeight(g), gap = Theme.S(4);
+        var bodies = scene.Objects.ToDictionary(o => o.Id, BodyOf);
+        var origin = ToScreen(new PointF(0, 0));
+        var fixedParts = new List<RectangleF>
+        {
+            new RectangleF(origin.X - Theme.S(24), origin.Y - Theme.S(22), Theme.S(48), Theme.S(62)),   // the headset
+            new RectangleF(0, Height - Theme.S(22), scale + Theme.S(34), Theme.S(22)),                  // the scale
+        };
+        var options = new Dictionary<string, List<Place>>();
+        foreach (var o in scene.Objects)
+        {
+            var body = bodies[o.Id];
+            float width = Math.Max(TextWidth(g, o.Name, nameFont), TextWidth(g, "00,0 s   F 0,00", lineFont)) + Theme.S(4);
+            float cx = body.Left + body.Width / 2, cy = body.Top + body.Height / 2;
+            var list = new List<Place>();
+            foreach (var shift in new[] { 0f, -0.3f, 0.3f, -0.6f, 0.6f })
+            {
+                list.Add(new Place { Box = new RectangleF(cx - width / 2 + shift * width, body.Top - gap - height, width, height), Above = true });
+                list.Add(new Place { Box = new RectangleF(cx - width / 2 + shift * width, body.Bottom + gap, width, height) });
+            }
+            foreach (var shift in new[] { 0f, -0.5f, 0.5f })
+            {
+                list.Add(new Place { Box = new RectangleF(body.Right + gap, cy - height / 2 + shift * height, width, height) });
+                list.Add(new Place { Box = new RectangleF(body.Left - gap - width, cy - height / 2 + shift * height, width, height) });
+            }
+            list.Add(new Place { Box = new RectangleF(cx - width / 2, cy - height / 2, width, height) });  // on the object: the last resort
+            options[o.Id] = list;
+        }
+        places.Clear();
+        float Cost(string id, int index)
+        {
+            var box = options[id][index].Box;
+            float Over(RectangleF other)
+            {
+                var common = RectangleF.Intersect(box, other);
+                return common.Width > 0 && common.Height > 0 ? common.Width * common.Height : 0;
+            }
+            var inside = RectangleF.Intersect(box, new RectangleF(0, 0, Width, Height));
+            float outside = box.Width * box.Height - Math.Max(0, inside.Width) * Math.Max(0, inside.Height);
+            return index * 4 + outside * 20 + places.Where(p => p.Key != id).Sum(p => Over(RectangleF.Inflate(p.Value.Box, Theme.S(3), 0)) * 12) +
+                   bodies.Sum(b => Over(b.Value) * 4) + fixedParts.Sum(Over) * 4;
+        }
+        for (int round = 0; round < 6; round++)  // each in its best place given the others, until nobody moves
+        {
+            bool moved = false;
+            foreach (var o in scene.Objects)
+            {
+                var best = options[o.Id][Enumerable.Range(0, options[o.Id].Count).OrderBy(i => Cost(o.Id, i)).First()];
+                if (places.TryGetValue(o.Id, out var now) && now == best) continue;
+                places[o.Id] = best;
+                moved = true;
+            }
+            if (!moved) break;
+        }
+    }
+
+    /// <summary>The area of the labels that cover one another, for the checks.</summary>
+    public float LabelsOverlap()
+    {
+        var all = places.Values.ToList();
+        float total = 0;
+        for (int i = 0; i < all.Count; i++)
+            for (int j = i + 1; j < all.Count; j++)
+            {
+                var common = RectangleF.Intersect(all[i].Box, all[j].Box);
+                if (common.Width > 0 && common.Height > 0) total += common.Width * common.Height;
+            }
+        return total;
+    }
+
+    /// <summary>The object as its cloud covers it, whatever is drawn of it: its label does not move when the mesh comes.</summary>
+    RectangleF BodyOf(RoomObject o)
+    {
+        if (o.Points.Length == 0) return ExtentOf(o);
+        var pts = o.Points.Select(ToScreen).ToList();
+        return RectangleF.FromLTRB(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Max(p => p.X), pts.Max(p => p.Y));
     }
 }

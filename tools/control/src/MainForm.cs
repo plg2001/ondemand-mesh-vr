@@ -40,6 +40,8 @@ sealed class MainForm : Form
     DateTime sessionsCheckedAt = DateTime.MinValue;
     LogDrawer drawer;
     Panel consoleBody;
+    Panel railHost;
+    ChevronButton railFold;
     SmoothListView requestsView;
     TabButton requestsButton;
     bool requestsShown;
@@ -136,12 +138,15 @@ sealed class MainForm : Form
     /// sessions saved, this PC), and the nameplate at the bottom.</summary>
     Control BuildRail()
     {
-        var host = new Panel { Dock = DockStyle.Left, Width = Theme.S(216), BackColor = Theme.Cabinet };
+        var host = railHost = new Panel { Dock = DockStyle.Left, Width = Theme.S(216), BackColor = Theme.Cabinet };
         var entries = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, BackColor = Theme.Cabinet,
-            Padding = new Padding(0, Theme.S(8), 0, 0), Margin = Padding.Empty,
+            Padding = Padding.Empty, Margin = Padding.Empty,
         };
+        railFold = new ChevronButton { Width = host.Width, Margin = new Padding(0, 0, 0, Theme.S(2)) };
+        railFold.Click += (s, e) => FoldRail(!RailFolded);
+        entries.Controls.Add(railFold);
         railSession = new RailEntry("Sessione", 2, true);
         railHeadset = new RailEntry("Visore", 2, true);
         railResults = new RailEntry("Risultati", 2, false);
@@ -159,7 +164,8 @@ sealed class MainForm : Form
         {
             var g = e.Graphics;
             int size = Theme.S(22), y = (plate.Height - size) / 2;
-            Logo.Draw(g, new Rectangle(Theme.S(14), y, size, size));
+            Logo.Draw(g, new Rectangle(RailFolded ? (plate.Width - size) / 2 : Theme.S(14), y, size, size));
+            if (RailFolded) return;
             var name = TextRenderer.MeasureText("EdgeControl", Theme.Heading, Size.Empty, TextFormatFlags.NoPadding);
             TextRenderer.DrawText(g, "EdgeControl", Theme.Heading, new Point(Theme.S(14) + size + Theme.S(9), (plate.Height - name.Height) / 2),
                                   Theme.Muted, TextFormatFlags.NoPadding);
@@ -173,7 +179,74 @@ sealed class MainForm : Form
             };
         host.Controls.Add(entries);
         host.Controls.Add(plate);
+        FoldRail(Settings.GetBool("rail_hidden", false));
         return host;
+    }
+
+    bool RailFolded => railHost.Width < Theme.S(80);
+
+    /// <summary>Hides the menu on the left (a strip of lamps stays, still to be clicked) or brings it back: the space goes
+    /// to the page.</summary>
+    public void FoldRail(bool fold)
+    {
+        int width = Theme.S(fold ? 34 : 216);
+        railHost.SuspendLayout();
+        railHost.Width = width;
+        foreach (var entry in rail) entry.Width = width;
+        railFold.Width = width;
+        railFold.Folded = fold;
+        railTips.SetToolTip(railFold, fold ? "Mostra il menu (F9)" : "Nascondi il menu (F9)");
+        railHost.ResumeLayout(true);
+        railHost.Invalidate(true);
+        foreach (var entry in rail) railTips.SetToolTip(entry, TipOf(entry));
+        if (snapshotDir == null)
+        {
+            Settings.Set("rail_hidden", fold);
+            Settings.Save();
+        }
+    }
+
+    string TipOf(RailEntry entry) => RailFolded ? entry.Text + "\n" + entry.StateText : entry.StateText;
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (keyData != Keys.F9) return base.ProcessCmdKey(ref msg, keyData);
+        FoldRail(!RailFolded);
+        return true;
+    }
+
+    /// <summary>The button at the top of the rail that folds it.</summary>
+    sealed class ChevronButton : Button
+    {
+        bool hover, folded;
+
+        public ChevronButton()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            Cursor = Cursors.Hand;
+            Height = Theme.S(28);
+            AccessibleName = "Nascondi o mostra il menu";
+        }
+
+        public bool Folded { set { folded = value; Invalidate(); } }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(hover ? Theme.CabinetLight : Theme.Cabinet);
+            using (var edge = new Pen(Theme.Rule)) g.DrawLine(edge, Width - 1, 0, Width - 1, Height);
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using var pen = new Pen(Theme.Ink, Theme.S(2));
+            float h = Theme.S(5), w = folded ? Theme.S(5) : -Theme.S(5), y = Height / 2f;
+            float x = folded ? Width / 2f - Theme.S(5) : Width - Theme.S(15);
+            foreach (var dx in new[] { 0, Theme.S(6) })
+                g.DrawLines(pen, new[] { new PointF(x + dx - w / 2, y - h), new PointF(x + dx + w / 2, y), new PointF(x + dx - w / 2, y + h) });
+        }
     }
 
     Control BuildConsole()
@@ -655,7 +728,7 @@ sealed class MainForm : Form
 
     void Show(RailEntry entry, Color lamp, bool blink, params string[] lines)
     {
-        if (entry.Set(lamp, blink, lines)) railTips.SetToolTip(entry, entry.StateText);
+        if (entry.Set(lamp, blink, lines)) railTips.SetToolTip(entry, TipOf(entry));
     }
 
     /// <summary>Reads again the folders of the measured sessions (the Results entry of the rail counts them).</summary>
@@ -767,7 +840,11 @@ sealed class MainForm : Form
         drawer.Open = true;
         ShowRequests();
         await Shot($"{pages.Count + 1}_Log_e_richieste");
+        FoldRail(true);
+        await Shot($"{pages.Count + 1}b_Menu_nascosto_e_log");
         drawer.Open = false;
+        await Shot($"{pages.Count + 1}c_Menu_nascosto");
+        FoldRail(false);
         ShowPage(ResultsPage);
         if (ResultsPage.TickComparison("meshinpainting")) await Shot($"{pages.Count + 2}_Confronto");
         Close();

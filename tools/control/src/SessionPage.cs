@@ -56,7 +56,7 @@ sealed class SessionPage : Page
 
     /// <summary>"CPU fp32" on the headset, the link with the Edge.</summary>
     public static string HowText(SessionSettings s) =>
-        s == null ? "" : s.OnHeadset ? $"{s.Backend.ToUpperInvariant()} {s.Precision}"
+        s == null ? "" : s.Splitting ? "encoding sull'Edge" : s.OnHeadset ? $"{s.Backend.ToUpperInvariant()} {s.Precision}"
         : Links.FirstOrDefault(l => l.Value == s.Link)?.Text ?? s.Link;
 
     readonly SessionSettings choices = new SessionSettings();
@@ -89,12 +89,12 @@ sealed class SessionPage : Page
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
     NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
-    KeySwitch keyEncoder, keyOther, keyMethod;
+    KeySwitch keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink;
     Label lblEncoder, lblPackage, lblServer;
     CheckBox chkSpeculator, chkSync, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
     TextBox tbExtra, tbLabel;
-    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowEncoding, rowSplitLink, rowEncoder;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
     ForecastView forecast;
@@ -183,6 +183,7 @@ sealed class SessionPage : Page
             using var pen = new Pen(Theme.RuleSoft);
             e.Graphics.DrawLine(pen, roomColumn.Width - 1, 0, roomColumn.Width - 1, roomColumn.Height);
         };
+        roomColumn.Resize += (s, e) => roomColumn.Invalidate();  // its right edge moves with it
         var roomTitle = Make.Label("Stanza", Theme.Name, Theme.Ink);
         roomTitle.Margin = new Padding(0, 0, Theme.S(12), 0);
         roomInfo = Make.Label("", Theme.Small, Theme.Muted);
@@ -196,7 +197,7 @@ sealed class SessionPage : Page
         roomHead.Dock = DockStyle.Top;
         roomHead.Margin = Padding.Empty;
         legendBefore = Make.Row(new LegendItem(Theme.Ink, "scelto"), new LegendItem(Theme.Spent, "non scelto"));
-        legendLive = Make.Row(new LegendItem(Theme.MeshInk, "mesh pronta"), new LegendItem(Theme.LampAmber, "in generazione"),
+        legendLive = Make.Row(new LegendItem(Theme.LampGo, "mesh pronta"), new LegendItem(Theme.LampAmber, "in generazione"),
                               new LegendItem(Theme.Sheet, "in coda", outline: true), new LegendItem(Theme.Stop, "non riuscito"),
                               new LegendItem(Theme.Spent, "non scelto"));
         var legend = new Panel { Dock = DockStyle.Bottom, Height = Theme.S(22), BackColor = Theme.Sheet };
@@ -269,7 +270,7 @@ sealed class SessionPage : Page
     void FitColumns(Control main)
     {
         int byHeight = main.Height - Theme.S(30 + 22 + 18) + Theme.S(22 + 16);
-        int width = Math.Max(Theme.S(420), Math.Min(Math.Min(Theme.S(640), byHeight), (int)(main.Width * 0.56)));
+        int width = Math.Max(Theme.S(420), Math.Min(Math.Min(Theme.S(820), (int)(byHeight * 1.25)), (int)(main.Width * 0.53)));
         if (roomColumn.Width != width) roomColumn.Width = width;
     }
 
@@ -291,6 +292,14 @@ sealed class SessionPage : Page
         return l;
     }
 
+    static Label Strong(string text)
+    {
+        var l = Unit(text);
+        l.Font = Theme.Strong;
+        l.ForeColor = Theme.Ink;
+        return l;
+    }
+
     Control BuildHeadsetOptions()
     {
         nOdBudget = Make.Number(10, 7200, 300, 60);
@@ -301,11 +310,19 @@ sealed class SessionPage : Page
         chkUnseen = Make.Check("anche senza guardarli", true);
         lblPackage = Make.Label("", Theme.Ui, Theme.Muted, 400);
         lblPackage.Margin = new Padding(0, Theme.S(4), 0, 0);
-        var encoderRow = OptionRow("Schizzi", keyEncoder);
-        lblEncoder = (Label)encoderRow.Controls[0];
+        rowEncoder = OptionRow("Schizzi", keyEncoder);
+        lblEncoder = (Label)rowEncoder.Controls[0];
+        keyEncoding = new KeySwitch(new[] { new Choice("headset", "Visore"), new Choice("edge", "Edge") }) { Compact = true };
+        keySplitLink = new KeySwitch(Links.Where(l => l.Value != "sim").ToArray()) { Compact = true };
+        rowEncoding = OptionRow("Encoding", keyEncoding, Unit("decoding"), Strong("Visore"));
+        foreach (var c in rowEncoding.Controls.OfType<Label>().Skip(1)) c.Margin = new Padding(Theme.S(8), Theme.S(6), 0, 0);
+        rowSplitLink = OptionRow("Collegamento", keySplitLink);
+        tips.SetToolTip(keyEncoding, "Chi codifica i disegni: il visore, oppure l'Edge (--split), che li manda al visore. " +
+                                     "Le mesh le genera sempre il visore.");
         optHeadset = Make.Stack(
+            rowEncoding, rowSplitLink,
             OptionRow("Limiti", nOdBudget, Unit("s"), nOdTokens, Unit("token")),
-            encoderRow,
+            rowEncoder,
             OptionRow("", chkSpeculator, chkSync, chkUnseen),
             OptionRow("Pacchetto", lblPackage));
         tips.SetToolTip(nOdBudget, "Rinuncia a una mesh dopo questi secondi.");
@@ -317,6 +334,8 @@ sealed class SessionPage : Page
                                    "spento: solo quelli inquadrati, come nella tesi.");
         nOdBudget.ValueChanged += (s, e) => Choose(() => choices.HeadsetBudget = nOdBudget.Value);
         nOdTokens.ValueChanged += (s, e) => Choose(() => choices.HeadsetTokens = nOdTokens.Value);
+        keyEncoding.Changed += v => Choose(() => choices.SplitOn = v == "edge");
+        keySplitLink.Changed += v => Choose(() => { choices.Link = v; keyLink.Value = v; });
         keyEncoder.Changed += v => Choose(() => choices.Encoder = v);
         chkSpeculator.CheckedChanged += (s, e) => Choose(() => choices.Speculator = chkSpeculator.Checked);
         chkSync.CheckedChanged += (s, e) => Choose(() => choices.SyncReadback = chkSync.Checked);
@@ -519,6 +538,8 @@ sealed class SessionPage : Page
             nTokens.Value = Clamp(nTokens, choices.EdgeTokens);
             chkBatch.Checked = choices.BatchOn;
             nBatch.Value = Clamp(nBatch, choices.Batch);
+            keyEncoding.Value = choices.SplitOn ? "edge" : "headset";
+            keySplitLink.Value = choices.SessionLink;
             chkReserve.Checked = choices.ReserveOn;
             nPort.Value = Clamp(nPort, choices.Port);
             SelectText(cbDevice, choices.Device);
@@ -670,7 +691,7 @@ sealed class SessionPage : Page
         if (lblRun.Text != run) lblRun.Text = run;
         lblRun.Visible = run.Length > 0;
         tips.SetToolTip(btnStart, Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(
-            choices.OnHeadset ? choices.DeviceCommand("session", "device") : choices.EdgeSessionCommand())));
+            choices.SessionCommand())));
         tips.SetToolTip(btnServer, serverOn ? "" : Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(ServerLine())));
         setup.PerformLayout();
     }
@@ -756,6 +777,13 @@ sealed class SessionPage : Page
         rowLimits.Visible = choices.EdgeBackend == "model";
         rowBatch.Visible = choices.CanBatch;
         rowReserve.Visible = choices.CanReserve;
+        rowEncoding.Visible = choices.CanSplit;
+        rowSplitLink.Visible = choices.Splitting;
+        rowEncoder.Visible = chkUnseen.Visible = !choices.Splitting;  // the Edge encodes, for the objects in view
+        was = loading;
+        loading = true;
+        keySplitLink.Value = choices.SessionLink;
+        loading = was;
         nEdgeOff.Enabled = chkEdgeOff.Checked;
         nFaces.Enabled = chkFaces.Checked;
         nBatch.Enabled = chkBatch.Checked;
@@ -803,9 +831,9 @@ sealed class SessionPage : Page
     /// <summary>The forecast of the chosen objects, from the last session with the same model in the same place.</summary>
     void UpdateForecast()
     {
-        var key = $"{choices.Where}|{choices.Model}|{(choices.OnHeadset ? choices.Backend : "")}";
+        var key = $"{choices.MadeBy}|{choices.Model}|{(choices.OnHeadset ? choices.Backend : "")}";
         if (!forecasts.TryGetValue(key, out var last))
-            forecasts[key] = last = Forecast.Last(App.Repo, choices.Model, choices.Where, choices.OnHeadset ? choices.Backend : "");
+            forecasts[key] = last = Forecast.Last(App.Repo, choices.Model, choices.MadeBy, choices.OnHeadset ? choices.Backend : "");
         DateTime when = DateTime.MinValue;
         var folder = last.Dir == null ? "" : Path.GetFileName(last.Dir);
         bool dated = folder.Length >= 15 && DateTime.TryParseExact(folder.Substring(0, 15), "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture,
@@ -821,7 +849,7 @@ sealed class SessionPage : Page
     /// <summary>The seconds the object took the last time with these choices (null when unknown): Task 15's live bar.</summary>
     public double? Expected(string id)
     {
-        var key = $"{choices.Where}|{choices.Model}|{(choices.OnHeadset ? choices.Backend : "")}";
+        var key = $"{choices.MadeBy}|{choices.Model}|{(choices.OnHeadset ? choices.Backend : "")}";
         return forecasts.TryGetValue(key, out var last) && last.Seconds.TryGetValue(id, out var s) ? s : (double?)null;
     }
 
@@ -931,7 +959,7 @@ sealed class SessionPage : Page
         sessionChoices = settings ?? choices.Clone();
         sessionDir = dir;
         session = new SessionLive(dir, App.Monitors.Package, IdsOf(sessionChoices));
-        sessionExpected = Forecast.Last(App.Repo, sessionChoices.Model, sessionChoices.Where,
+        sessionExpected = Forecast.Last(App.Repo, sessionChoices.Model, sessionChoices.MadeBy,
                                         sessionChoices.OnHeadset ? sessionChoices.Backend : "").Seconds;
         chart.Clear();
         lastFpsAdded = lastPcAdded = double.NegativeInfinity;
@@ -973,7 +1001,7 @@ sealed class SessionPage : Page
 
     /// <summary>Sketches of the scene the Edge has still to prepare (MeshInPainting with «Insieme»): quest.py waits for
     /// them before it starts the app.</summary>
-    int SketchesLeft => !replaying && sessionChoices?.OnHeadset == false && App.Server.Up && App.Server.Health != null &&
+    int SketchesLeft => !replaying && sessionChoices?.UsesServer == true && App.Server.Up && App.Server.Health != null &&
                         Json.Num(App.Server.Health, "preparing") is double n ? (int)n : 0;
 
     void ShowWaiting()
@@ -1140,7 +1168,7 @@ sealed class SessionPage : Page
                 case "generating":
                     var ex = sessionExpected.TryGetValue(x, out var v) ? v : 0;
                     var so = x == id ? elapsed : o.ElapsedOf(lo);
-                    plan?.SetState(x, PlanState.Generating, $"in generazione, {Numbers.Seconds(so)} s", ex > 0 ? so / ex : -1);
+                    plan?.SetState(x, PlanState.Generating, $"{Numbers.Seconds(so)} s", ex > 0 ? so / ex : -1);
                     break;
                 default:
                     plan?.SetState(x, PlanState.Queued, "in coda");
@@ -1174,7 +1202,7 @@ sealed class SessionPage : Page
         gBattery.Set(App.Headset.BatteryLevel?.ToString(It) ?? "–", "%");
         double? appMb = replaying ? replayRssMb : App.Headset.AppRssMb;
         gApp.Set(appMb is double mb ? (mb / 1024.0).ToString("0.0", It) : "–", "GB");
-        bool starting = !s.OnHeadset && (!App.Server.Up || SketchesLeft > 0);  // the app starts after the Edge
+        bool starting = s.UsesServer && (!App.Server.Up || SketchesLeft > 0);  // the app starts after the Edge
         var stale = !replaying && !starting && o.HeadsetStale ? "il visore non risponde" : "";
         if (lblStale.Text != stale) lblStale.Text = stale;
     }
@@ -1243,6 +1271,14 @@ sealed class SessionPage : Page
         var cfg = json.TryGetValue("ondevice", out var c) ? c as Dictionary<string, object> : null;
         var s = choices.Clone();
         s.Where = cfg != null ? "headset" : "edge";
+        s.SplitOn = false;
+        if (cfg == null && json.TryGetValue("reserve", out var r) && r is Dictionary<string, object> reserve &&
+            string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            s.Where = "headset";
+            s.SplitOn = true;
+            s.HeadsetModel = "meshinpainting";
+        }
         if (cfg != null)
         {
             s.HeadsetModel = Json.Str(cfg, "model") ?? s.HeadsetModel;
@@ -1273,7 +1309,7 @@ sealed class SessionPage : Page
         replayFirst = session.Objects.Values.Where(o => o.Requested.HasValue).Select(o => o.Requested.Value).DefaultIfEmpty(session.Now).Min();
         var saved = Path.Combine(dir, "summary.json");
         if (File.Exists(saved)) replayRssMb = Json.Num(Json.Parse(File.ReadAllText(saved)), "app_rss_mb");
-        sessionExpected = Forecast.Last(App.Repo, s.Model, s.Where, s.OnHeadset ? s.Backend : "").Seconds;
+        sessionExpected = Forecast.Last(App.Repo, s.Model, s.MadeBy, s.OnHeadset ? s.Backend : "").Seconds;
         ready.Steps = !s.OnHeadset;
         UpdatePhase();
         UpdateActions();
@@ -1290,7 +1326,7 @@ sealed class SessionPage : Page
             var elapsed = replaying ? TimeSpan.FromSeconds(session.Now - replayFirst) : DateTime.Now - App.Runner.Started;
             var state = App.Runner.State == SessionRunner.Phase.Ending ? "salvataggio…"
                 : $"{done} di {ids.Count} pronte, {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
-            bool loadingServer = !replaying && !sessionChoices.OnHeadset && !App.Server.Up;
+            bool loadingServer = !replaying && sessionChoices.UsesServer && !App.Server.Up;
             return (loadingServer ? Theme.LampAmber : Theme.LampGo, loadingServer && Theme.Blinks,
                     new[] { Describe(sessionChoices), loadingServer ? $"server in avvio, {(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}" : state });
         }

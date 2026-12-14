@@ -58,6 +58,21 @@ sealed class SessionSettings
     public bool CanReserve => Batching && EdgeModel == "meshinpainting";
     public bool ReserveOn = true;
 
+    /// <summary>The model on the headset with its encoder on the Edge (quest.py session usb|wifi --split): the Edge only
+    /// encodes the sketches and the headset generates every mesh. MeshInPainting's server only gives its encodings.</summary>
+    public bool SplitOn;
+    public bool CanSplit => OnHeadset && HeadsetModel == "meshinpainting";
+    public bool Splitting => CanSplit && SplitOn;
+
+    /// <summary>The session starts a server on this PC.</summary>
+    public bool UsesServer => !OnHeadset || Splitting;
+
+    /// <summary>The headset's link with the Edge in a session: not the simulator.</summary>
+    public string SessionLink => Link == "usb" ? "usb" : "wifi";
+
+    /// <summary>Where the meshes are made, for the forecast: «edge», «headset», or «split».</summary>
+    public string MadeBy => Splitting ? "split" : Where;
+
     /// <summary>The server killed some seconds after the first object is asked for, to see the headset go on. Only for the
     /// session being prepared: never saved.</summary>
     public bool EdgeOffOn;
@@ -100,6 +115,7 @@ sealed class SessionSettings
         mipBatchOn = s.GetBool("mip_batch_on", true);
         mipBatch = s.GetDecimal("mip_batch", 8);
         ReserveOn = s.GetBool("mip_reserve", true);
+        SplitOn = s.GetBool("od_split", false);
         Method = s.Get("method", "ball_pivoting");
         FacesOn = s.GetBool("faces_on", false);
         Faces = s.GetDecimal("faces", 1000);
@@ -141,6 +157,7 @@ sealed class SessionSettings
         s.Set("mip_batch_on", mipBatchOn);
         s.Set("mip_batch", mipBatch);
         s.Set("mip_reserve", ReserveOn);
+        s.Set("od_split", SplitOn);
         s.Set("method", Method);
         s.Set("faces_on", FacesOn);
         s.Set("faces", Faces);
@@ -202,10 +219,23 @@ sealed class SessionSettings
     /// <summary>A measured session with the server (quest.py session usb|wifi).</summary>
     public List<string> EdgeSessionCommand()
     {
-        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", Link == "usb" ? "usb" : "wifi",
-                                   ServerArgsOption(ServerArgs(true)) };
+        if (Splitting) return SplitSessionCommand();
+        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", SessionLink, ServerArgsOption(ServerArgs(true)) };
         if (CanReserve && ReserveOn) a.Add("--reserve");
         if (CanReserve && EdgeOffOn) a.Add("--edge-off-after=" + Cmd.Num(EdgeOffAfter));
+        if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
+        return a;
+    }
+
+    /// <summary>The model on the headset, its encoder on the Edge: the headset's own options, and a server that encodes.</summary>
+    List<string> SplitSessionCommand()
+    {
+        var server = new List<string> { "--backend", "model", "--model", "meshinpainting", "--time-budget-s", Cmd.Num(HeadsetBudget), "--batch", "8" };
+        if (HeadsetObjects.Count > 0) server.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
+        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", SessionLink, ServerArgsOption(server), "--split",
+                                   "--backend", Backend, "--precision", Precision, "--max-new-tokens", Cmd.Num(HeadsetTokens),
+                                   "--time-budget-s", Cmd.Num(HeadsetBudget) };
+        if (SyncReadback) a.Add("--sync-readback");
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;
     }
@@ -252,6 +282,9 @@ sealed class SessionSettings
         HeadsetObjects = j.TryGetValue("objects", out var o) && o is object[] ids ? ids.Select(x => x.ToString()).ToList() : new List<string>();
         return Snapshot() != before;
     }
+
+    /// <summary>What a session of the page starts (quest.py and its options).</summary>
+    public List<string> SessionCommand() => UsesServer ? EdgeSessionCommand() : DeviceCommand("session", "device");
 
     string Snapshot() => string.Join("|", HeadsetModel, Backend, Precision, Encoder, Speculator, SyncReadback, AllObjects,
                                      HeadsetBudget, HeadsetTokens, string.Join(",", HeadsetObjects));

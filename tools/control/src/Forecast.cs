@@ -36,6 +36,9 @@ static class Forecast
         if (session == null) return null;
         bool onHeadset = Json.Str(session, "link") == "device";
         if (onHeadset != (where == "headset")) return null;
+        bool split = session.TryGetValue("reserve", out var kept) && kept is Dictionary<string, object> reserve &&
+                     string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase);
+        if (split != (where == "split")) return null;  // the Edge encoded and the headset generated: other times
         var times = new Dictionary<string, double>();
 
         var summary = SessionFiles.ReadJson(Path.Combine(dir, "summary.json"));

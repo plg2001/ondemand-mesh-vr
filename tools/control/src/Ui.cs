@@ -62,6 +62,8 @@ static class Theme
     public static Font Ui, Strong, Small, Heading, Name, Mono, MonoBold;
     // DIN for what is read at a glance: the object being made (Display), big readouts (Big), gauges (Medium), keys (Key)
     public static Font Display, Big, Medium, Key, KeySmall;
+    // the labels of the room: an object's name and, under it, its times
+    public static Font PlanName, PlanLine, PlanLineSmall;
 
     // the room, the traces, the meters (palette of the 7 December design)
     public static readonly Color PaperGrid = Color.FromArgb(238, 241, 237);
@@ -91,6 +93,9 @@ static class Theme
         Medium = din ? new Font("Bahnschrift SemiBold", 13.5f) : new Font("Segoe UI", 12.5f, FontStyle.Bold);
         Key = families.Contains("Bahnschrift") ? new Font("Bahnschrift", 9.75f) : new Font("Segoe UI", 9f);
         KeySmall = families.Contains("Bahnschrift") ? new Font("Bahnschrift", 8.5f) : new Font("Segoe UI", 8f);
+        PlanName = din ? new Font("Bahnschrift SemiBold", 12.5f) : new Font("Segoe UI", 12f, FontStyle.Bold);
+        PlanLine = semibold ? new Font("Segoe UI Semibold", 10.5f) : new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        PlanLineSmall = semibold ? new Font("Segoe UI Semibold", 9.5f) : new Font("Segoe UI", 9.5f, FontStyle.Bold);
         Mono = new Font(families.Contains("Cascadia Mono") ? "Cascadia Mono" : "Consolas", 9f);
         MonoBold = new Font(Mono, FontStyle.Bold);
         Blinks = Native.AnimationsEnabled();
@@ -380,6 +385,16 @@ sealed class RailEntry : Button
             using (var pen = new Pen(Theme.Rule))
                 g.DrawLine(pen, Width - 1, 0, Width - 1, Height);
         int x = Theme.S(33), y = Theme.S(11), nameHeight = Theme.LineHeight(Theme.Name), line = StateLine;
+        if (Width < Theme.S(80))  // the menu is hidden: the lamp, or the first letter
+        {
+            if (hasLamp)
+                Lamp.Draw(g, new Rectangle((Width - Theme.S(12)) / 2, (Height - Theme.S(12)) / 2, Theme.S(12), Theme.S(12)),
+                          blinking && !BlinkLit ? Color.Empty : lamp);
+            else
+                TextRenderer.DrawText(g, Text.Substring(0, 1), Theme.Name, ClientRectangle, Theme.Muted, back,
+                                      TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            return;
+        }
         if (hasLamp)
         {
             int d = Theme.S(10);

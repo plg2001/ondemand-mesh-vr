@@ -102,6 +102,7 @@ sealed class SessionReport
     public double? DurationS, ReadyS, AppRssMb, FpsGenerating, FpsIdle;
     public double? FirstS;                                                               // median over the objects
     public bool FromSummary;
+    public bool Split;   // the Edge encoded the sketches, the headset generated the meshes
     public readonly List<ReportObject> Objects = new List<ReportObject>();
     public readonly List<(double T, int Fps)> Fps = new List<(double, int)>();           // seconds since the start
     public readonly List<(double From, double To, string Id)> Spans = new List<(double, double, string)>();  // generating, idem
@@ -144,6 +145,8 @@ sealed class SessionReport
         r.Link = Json.Str(session, "link") ?? (name.EndsWith("_device") ? "device" : name.EndsWith("_usb") ? "usb" : name.EndsWith("_wifi") ? "wifi" : "");
         r.Where = r.Link == "device" ? "headset" : "edge";
         r.Label = Json.Str(session, "label") ?? "";
+        r.Split = session != null && session.TryGetValue("reserve", out var kept) && kept is Dictionary<string, object> reserve &&
+                  string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase);
         r.Headset = Json.Str(session, "headset") ?? "";
         var cfg = session != null && session.TryGetValue("ondevice", out var c) ? c as Dictionary<string, object> : null;
         if (cfg != null)

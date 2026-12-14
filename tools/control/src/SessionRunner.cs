@@ -204,7 +204,7 @@ sealed class SessionRunner
         }
         if (app.Headset.State != "device")
         {
-            Info(s.OnHeadset
+            Info(!s.UsesServer
                 ? "Collega il visore con il cavo USB e autorizzalo: la sessione registra gli fps attraverso il cavo."
                 : "Collega il visore con il cavo USB e autorizzalo: la sessione registra gli fps attraverso il cavo, " +
                   "anche quando le richieste passano dal Wi-Fi.");
@@ -215,7 +215,7 @@ sealed class SessionRunner
             Info("L'app non è installata sul visore: installala dalla pagina Visore.");
             return;
         }
-        if (!s.OnHeadset)
+        if (s.UsesServer)
         {
             Port = (int)s.Port;
             if (app.IsRunning(ConsoleKind.Server))
@@ -243,15 +243,14 @@ sealed class SessionRunner
             }
             app.Monitors.BaseUrl = BaseUrl;
         }
-        LoadsModel = !s.OnHeadset && s.EdgeBackend == "model";
+        LoadsModel = s.Splitting || !s.OnHeadset && s.EdgeBackend == "model";
         DeviceSession = s.OnHeadset;
         Current = s.Clone();
         Started = DateTime.Now;
         Fps = "";
         ending = discarding = false;
         LastSessionDir = SessionDir = null;
-        if (s.OnHeadset) app.RunPython(ConsoleKind.Session, "Sessione sul visore", s.DeviceCommand("session", "device"), SessionFinished);
-        else app.RunPython(ConsoleKind.Session, "Sessione di misura", s.EdgeSessionCommand(), SessionFinished);
+        app.RunPython(ConsoleKind.Session, s.OnHeadset ? "Sessione sul visore" : "Sessione di misura", s.SessionCommand(), SessionFinished);
         OnChanged();
     }
 
