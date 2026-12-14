@@ -1,0 +1,21 @@
+{
+ "session": "20261214_152813_device",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "cpu",
+ "precision": "fp32",
+ "started": "2026-12-14T15:28:14",
+ "duration_s": 148.00121903419495,
+ "ready_s": null,
+ "first_s": null,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 1.0
+ },
+ "reserve": null,
+ "objects": []
+}

@@ -1,0 +1,235 @@
+{"t": 1797258184.875, "object": "trashcan_01", "event": "requested", "where": "headset"}
+{"t": 1797258186.972, "object": "trashcan_01", "event": "generating", "seconds": 2.1, "tokens": 3, "steps": 1}
+{"t": 1797258187.238, "object": "trashcan_01", "event": "first", "first_s": 2.36}
+{"t": 1797258187.976, "object": "trashcan_01", "event": "generating", "seconds": 3.1, "tokens": 27, "steps": 9}
+{"t": 1797258189.09, "object": "trashcan_01", "event": "generating", "seconds": 4.2, "tokens": 52, "steps": 18}
+{"t": 1797258190.177, "object": "trashcan_01", "event": "generating", "seconds": 5.3, "tokens": 79, "steps": 27}
+{"t": 1797258191.29, "object": "trashcan_01", "event": "generating", "seconds": 6.4, "tokens": 106, "steps": 36}
+{"t": 1797258192.321, "object": "trashcan_01", "event": "generating", "seconds": 7.4, "tokens": 131, "steps": 45}
+{"t": 1797258193.379, "object": "trashcan_01", "event": "generating", "seconds": 8.5, "tokens": 156, "steps": 54}
+{"t": 1797258194.396, "object": "trashcan_01", "event": "generating", "seconds": 9.5, "tokens": 183, "steps": 63}
+{"t": 1797258195.427, "object": "trashcan_01", "event": "generating", "seconds": 10.5, "tokens": 208, "steps": 72}
+{"t": 1797258196.442, "object": "trashcan_01", "event": "generating", "seconds": 11.6, "tokens": 231, "steps": 81}
+{"t": 1797258197.5, "object": "trashcan_01", "event": "generating", "seconds": 12.6, "tokens": 258, "steps": 90}
+{"t": 1797258198.531, "object": "trashcan_01", "event": "generating", "seconds": 13.7, "tokens": 281, "steps": 99}
+{"t": 1797258199.63, "object": "trashcan_01", "event": "generating", "seconds": 14.8, "tokens": 306, "steps": 108}
+{"t": 1797258200.744, "object": "trashcan_01", "event": "generating", "seconds": 15.9, "tokens": 329, "steps": 117}
+{"t": 1797258201.816, "object": "trashcan_01", "event": "generating", "seconds": 16.9, "tokens": 352, "steps": 126}
+{"t": 1797258202.889, "object": "trashcan_01", "event": "generating", "seconds": 18.0, "tokens": 377, "steps": 135}
+{"t": 1797258203.946, "object": "trashcan_01", "event": "generating", "seconds": 19.1, "tokens": 400, "steps": 144}
+{"t": 1797258204.963, "object": "trashcan_01", "event": "generating", "seconds": 20.1, "tokens": 423, "steps": 153}
+{"t": 1797258206.007, "object": "trashcan_01", "event": "generating", "seconds": 21.1, "tokens": 450, "steps": 162}
+{"t": 1797258207.051, "object": "trashcan_01", "event": "generating", "seconds": 22.2, "tokens": 477, "steps": 171}
+{"t": 1797258208.081, "object": "trashcan_01", "event": "generating", "seconds": 23.2, "tokens": 500, "steps": 180}
+{"t": 1797258209.111, "object": "trashcan_01", "event": "generating", "seconds": 24.2, "tokens": 523, "steps": 189}
+{"t": 1797258210.114, "object": "trashcan_01", "event": "generating", "seconds": 25.2, "tokens": 546, "steps": 198}
+{"t": 1797258211.116, "object": "trashcan_01", "event": "generating", "seconds": 26.2, "tokens": 569, "steps": 207}
+{"t": 1797258212.133, "object": "trashcan_01", "event": "generating", "seconds": 27.3, "tokens": 592, "steps": 216}
+{"t": 1797258213.191, "object": "trashcan_01", "event": "generating", "seconds": 28.3, "tokens": 615, "steps": 225}
+{"t": 1797258214.207, "object": "trashcan_01", "event": "generating", "seconds": 29.3, "tokens": 638, "steps": 234}
+{"t": 1797258215.238, "object": "trashcan_01", "event": "generating", "seconds": 30.4, "tokens": 661, "steps": 243}
+{"t": 1797258216.309, "object": "trashcan_01", "event": "generating", "seconds": 31.4, "tokens": 682, "steps": 252}
+{"t": 1797258217.381, "object": "trashcan_01", "event": "generating", "seconds": 32.5, "tokens": 705, "steps": 261}
+{"t": 1797258218.426, "object": "trashcan_01", "event": "generating", "seconds": 33.5, "tokens": 728, "steps": 270}
+{"t": 1797258219.455, "object": "trashcan_01", "event": "generating", "seconds": 34.6, "tokens": 751, "steps": 279}
+{"t": 1797258220.472, "object": "trashcan_01", "event": "generating", "seconds": 35.6, "tokens": 772, "steps": 288}
+{"t": 1797258221.53, "object": "trashcan_01", "event": "generating", "seconds": 36.7, "tokens": 795, "steps": 297}
+{"t": 1797258222.588, "object": "trashcan_01", "event": "generating", "seconds": 37.7, "tokens": 818, "steps": 306}
+{"t": 1797258223.618, "object": "trashcan_01", "event": "generating", "seconds": 38.7, "tokens": 838, "steps": 314}
+{"t": 1797258223.753, "object": "trashcan_01", "event": "done", "seconds": 38.9, "tokens": 842, "steps": 315, "triangles": 63, "view_s": 162.6, "mesh": "meshes/20261214_152343_trashcan_01_a1.obj", "fscore": 0.17861817102137767}
+{"t": 1797258223.753, "object": "trashcan_01", "event": "done", "view_s": 162.641, "mesh": "meshes/20261214_152343_trashcan_01_a1.obj", "fscore": 0.17861817102137767}
+{"t": 1797258223.771, "object": "table_01", "event": "requested", "where": "headset"}
+{"t": 1797258225.827, "object": "table_01", "event": "generating", "seconds": 2.1, "tokens": 3, "steps": 1}
+{"t": 1797258226.089, "object": "table_01", "event": "first", "first_s": 2.32}
+{"t": 1797258226.86, "object": "table_01", "event": "generating", "seconds": 3.1, "tokens": 27, "steps": 9}
+{"t": 1797258227.975, "object": "table_01", "event": "generating", "seconds": 4.2, "tokens": 50, "steps": 18}
+{"t": 1797258228.992, "object": "table_01", "event": "generating", "seconds": 5.2, "tokens": 74, "steps": 26}
+{"t": 1797258229.994, "object": "table_01", "event": "generating", "seconds": 6.2, "tokens": 98, "steps": 34}
+{"t": 1797258230.997, "object": "table_01", "event": "generating", "seconds": 7.2, "tokens": 122, "steps": 42}
+{"t": 1797258232.096, "object": "table_01", "event": "generating", "seconds": 8.3, "tokens": 145, "steps": 51}
+{"t": 1797258233.21, "object": "table_01", "event": "generating", "seconds": 9.4, "tokens": 170, "steps": 60}
+{"t": 1797258234.31, "object": "table_01", "event": "generating", "seconds": 10.5, "tokens": 193, "steps": 69}
+{"t": 1797258235.411, "object": "table_01", "event": "generating", "seconds": 11.6, "tokens": 216, "steps": 78}
+{"t": 1797258236.51, "object": "table_01", "event": "generating", "seconds": 12.7, "tokens": 239, "steps": 87}
+{"t": 1797258237.61, "object": "table_01", "event": "generating", "seconds": 13.8, "tokens": 262, "steps": 96}
+{"t": 1797258238.724, "object": "table_01", "event": "generating", "seconds": 15.0, "tokens": 287, "steps": 105}
+{"t": 1797258239.838, "object": "table_01", "event": "generating", "seconds": 16.1, "tokens": 310, "steps": 114}
+{"t": 1797258240.937, "object": "table_01", "event": "generating", "seconds": 17.2, "tokens": 333, "steps": 123}
+{"t": 1797258241.651, "object": "table_01", "event": "done", "seconds": 17.9, "tokens": 350, "steps": 129, "triangles": 70, "view_s": 180.5, "mesh": "meshes/20261214_152401_table_01_a1.obj", "fscore": 0.39278608100399315}
+{"t": 1797258241.651, "object": "table_01", "event": "done", "view_s": 180.539, "mesh": "meshes/20261214_152401_table_01_a1.obj", "fscore": 0.39278608100399315}
+{"t": 1797258241.703, "object": "bookcase_01", "event": "requested", "where": "headset"}
+{"t": 1797258243.734, "object": "bookcase_01", "event": "generating", "seconds": 2.0, "tokens": 3, "steps": 1}
+{"t": 1797258243.998, "object": "bookcase_01", "event": "first", "first_s": 2.29}
+{"t": 1797258244.736, "object": "bookcase_01", "event": "generating", "seconds": 3.0, "tokens": 27, "steps": 9}
+{"t": 1797258245.837, "object": "bookcase_01", "event": "generating", "seconds": 4.1, "tokens": 50, "steps": 18}
+{"t": 1797258246.951, "object": "bookcase_01", "event": "generating", "seconds": 5.2, "tokens": 73, "steps": 27}
+{"t": 1797258247.954, "object": "bookcase_01", "event": "generating", "seconds": 6.3, "tokens": 97, "steps": 35}
+{"t": 1797258248.956, "object": "bookcase_01", "event": "generating", "seconds": 7.3, "tokens": 121, "steps": 43}
+{"t": 1797258249.958, "object": "bookcase_01", "event": "generating", "seconds": 8.3, "tokens": 145, "steps": 51}
+{"t": 1797258251.059, "object": "bookcase_01", "event": "generating", "seconds": 9.4, "tokens": 168, "steps": 60}
+{"t": 1797258252.158, "object": "bookcase_01", "event": "generating", "seconds": 10.5, "tokens": 191, "steps": 69}
+{"t": 1797258253.273, "object": "bookcase_01", "event": "generating", "seconds": 11.6, "tokens": 216, "steps": 78}
+{"t": 1797258254.373, "object": "bookcase_01", "event": "generating", "seconds": 12.7, "tokens": 239, "steps": 87}
+{"t": 1797258255.374, "object": "bookcase_01", "event": "generating", "seconds": 13.7, "tokens": 259, "steps": 95}
+{"t": 1797258256.488, "object": "bookcase_01", "event": "generating", "seconds": 14.8, "tokens": 282, "steps": 104}
+{"t": 1797258257.588, "object": "bookcase_01", "event": "generating", "seconds": 15.9, "tokens": 305, "steps": 113}
+{"t": 1797258258.59, "object": "bookcase_01", "event": "generating", "seconds": 16.9, "tokens": 327, "steps": 121}
+{"t": 1797258259.69, "object": "bookcase_01", "event": "generating", "seconds": 18.0, "tokens": 350, "steps": 130}
+{"t": 1797258260.804, "object": "bookcase_01", "event": "generating", "seconds": 19.1, "tokens": 373, "steps": 139}
+{"t": 1797258261.904, "object": "bookcase_01", "event": "generating", "seconds": 20.2, "tokens": 396, "steps": 148}
+{"t": 1797258263.017, "object": "bookcase_01", "event": "generating", "seconds": 21.3, "tokens": 419, "steps": 157}
+{"t": 1797258264.117, "object": "bookcase_01", "event": "generating", "seconds": 22.4, "tokens": 442, "steps": 166}
+{"t": 1797258265.217, "object": "bookcase_01", "event": "generating", "seconds": 23.5, "tokens": 465, "steps": 175}
+{"t": 1797258266.22, "object": "bookcase_01", "event": "generating", "seconds": 24.5, "tokens": 487, "steps": 183}
+{"t": 1797258267.334, "object": "bookcase_01", "event": "generating", "seconds": 25.6, "tokens": 514, "steps": 192}
+{"t": 1797258268.35, "object": "bookcase_01", "event": "generating", "seconds": 26.6, "tokens": 538, "steps": 200}
+{"t": 1797258269.464, "object": "bookcase_01", "event": "generating", "seconds": 27.8, "tokens": 563, "steps": 209}
+{"t": 1797258270.563, "object": "bookcase_01", "event": "generating", "seconds": 28.9, "tokens": 586, "steps": 218}
+{"t": 1797258271.678, "object": "bookcase_01", "event": "generating", "seconds": 30.0, "tokens": 613, "steps": 227}
+{"t": 1797258272.791, "object": "bookcase_01", "event": "generating", "seconds": 31.1, "tokens": 638, "steps": 236}
+{"t": 1797258273.877, "object": "bookcase_01", "event": "generating", "seconds": 32.2, "tokens": 659, "steps": 245}
+{"t": 1797258274.879, "object": "bookcase_01", "event": "generating", "seconds": 33.2, "tokens": 681, "steps": 253}
+{"t": 1797258276.021, "object": "bookcase_01", "event": "generating", "seconds": 34.3, "tokens": 704, "steps": 262}
+{"t": 1797258277.064, "object": "bookcase_01", "event": "generating", "seconds": 35.4, "tokens": 724, "steps": 270}
+{"t": 1797258278.081, "object": "bookcase_01", "event": "generating", "seconds": 36.4, "tokens": 746, "steps": 278}
+{"t": 1797258279.084, "object": "bookcase_01", "event": "generating", "seconds": 37.4, "tokens": 766, "steps": 286}
+{"t": 1797258280.184, "object": "bookcase_01", "event": "generating", "seconds": 38.5, "tokens": 789, "steps": 295}
+{"t": 1797258281.284, "object": "bookcase_01", "event": "generating", "seconds": 39.6, "tokens": 812, "steps": 304}
+{"t": 1797258282.342, "object": "bookcase_01", "event": "generating", "seconds": 40.6, "tokens": 832, "steps": 312}
+{"t": 1797258283.4, "object": "bookcase_01", "event": "generating", "seconds": 41.7, "tokens": 852, "steps": 320}
+{"t": 1797258283.543, "object": "bookcase_01", "event": "done", "seconds": 41.8, "tokens": 856, "steps": 321, "triangles": 38, "view_s": 222.4, "mesh": "meshes/20261214_152443_bookcase_01_a1.obj", "fscore": 0.06106498068141904}
+{"t": 1797258283.544, "object": "bookcase_01", "event": "done", "view_s": 222.431, "mesh": "meshes/20261214_152443_bookcase_01_a1.obj", "fscore": 0.06106498068141904}
+{"t": 1797258283.552, "object": "monitor_01", "event": "requested", "where": "headset"}
+{"t": 1797258285.692, "object": "monitor_01", "event": "generating", "seconds": 2.1, "tokens": 3, "steps": 1}
+{"t": 1797258285.972, "object": "monitor_01", "event": "first", "first_s": 2.42}
+{"t": 1797258286.753, "object": "monitor_01", "event": "generating", "seconds": 3.2, "tokens": 27, "steps": 9}
+{"t": 1797258287.77, "object": "monitor_01", "event": "generating", "seconds": 4.2, "tokens": 49, "steps": 17}
+{"t": 1797258288.801, "object": "monitor_01", "event": "generating", "seconds": 5.2, "tokens": 71, "steps": 25}
+{"t": 1797258289.915, "object": "monitor_01", "event": "generating", "seconds": 6.4, "tokens": 96, "steps": 34}
+{"t": 1797258290.918, "object": "monitor_01", "event": "generating", "seconds": 7.4, "tokens": 118, "steps": 42}
+{"t": 1797258292.032, "object": "monitor_01", "event": "generating", "seconds": 8.5, "tokens": 141, "steps": 51}
+{"t": 1797258293.146, "object": "monitor_01", "event": "generating", "seconds": 9.6, "tokens": 166, "steps": 60}
+{"t": 1797258294.147, "object": "monitor_01", "event": "generating", "seconds": 10.6, "tokens": 186, "steps": 68}
+{"t": 1797258295.261, "object": "monitor_01", "event": "generating", "seconds": 11.7, "tokens": 209, "steps": 77}
+{"t": 1797258296.376, "object": "monitor_01", "event": "generating", "seconds": 12.8, "tokens": 234, "steps": 86}
+{"t": 1797258297.433, "object": "monitor_01", "event": "generating", "seconds": 13.9, "tokens": 256, "steps": 94}
+{"t": 1797258298.436, "object": "monitor_01", "event": "generating", "seconds": 14.9, "tokens": 278, "steps": 102}
+{"t": 1797258299.55, "object": "monitor_01", "event": "generating", "seconds": 16.0, "tokens": 303, "steps": 111}
+{"t": 1797258300.58, "object": "monitor_01", "event": "generating", "seconds": 17.0, "tokens": 325, "steps": 119}
+{"t": 1797258301.582, "object": "monitor_01", "event": "generating", "seconds": 18.0, "tokens": 349, "steps": 127}
+{"t": 1797258302.585, "object": "monitor_01", "event": "generating", "seconds": 19.0, "tokens": 369, "steps": 135}
+{"t": 1797258303.699, "object": "monitor_01", "event": "generating", "seconds": 20.1, "tokens": 392, "steps": 144}
+{"t": 1797258304.701, "object": "monitor_01", "event": "generating", "seconds": 21.1, "tokens": 412, "steps": 152}
+{"t": 1797258305.815, "object": "monitor_01", "event": "generating", "seconds": 22.3, "tokens": 435, "steps": 161}
+{"t": 1797258306.845, "object": "monitor_01", "event": "generating", "seconds": 23.3, "tokens": 455, "steps": 169}
+{"t": 1797258307.875, "object": "monitor_01", "event": "generating", "seconds": 24.3, "tokens": 475, "steps": 177}
+{"t": 1797258308.933, "object": "monitor_01", "event": "generating", "seconds": 25.4, "tokens": 495, "steps": 185}
+{"t": 1797258309.977, "object": "monitor_01", "event": "generating", "seconds": 26.4, "tokens": 515, "steps": 193}
+{"t": 1797258311.007, "object": "monitor_01", "event": "generating", "seconds": 27.5, "tokens": 535, "steps": 201}
+{"t": 1797258312.121, "object": "monitor_01", "event": "generating", "seconds": 28.6, "tokens": 558, "steps": 210}
+{"t": 1797258313.123, "object": "monitor_01", "event": "generating", "seconds": 29.6, "tokens": 578, "steps": 218}
+{"t": 1797258314.251, "object": "monitor_01", "event": "generating", "seconds": 30.7, "tokens": 601, "steps": 227}
+{"t": 1797258315.268, "object": "monitor_01", "event": "generating", "seconds": 31.7, "tokens": 623, "steps": 235}
+{"t": 1797258316.27, "object": "monitor_01", "event": "generating", "seconds": 32.7, "tokens": 643, "steps": 243}
+{"t": 1797258317.341, "object": "monitor_01", "event": "generating", "seconds": 33.8, "tokens": 665, "steps": 251}
+{"t": 1797258318.385, "object": "monitor_01", "event": "generating", "seconds": 34.8, "tokens": 685, "steps": 259}
+{"t": 1797258319.43, "object": "monitor_01", "event": "generating", "seconds": 35.9, "tokens": 705, "steps": 267}
+{"t": 1797258320.446, "object": "monitor_01", "event": "generating", "seconds": 36.9, "tokens": 727, "steps": 275}
+{"t": 1797258321.449, "object": "monitor_01", "event": "generating", "seconds": 37.9, "tokens": 747, "steps": 283}
+{"t": 1797258322.452, "object": "monitor_01", "event": "generating", "seconds": 38.9, "tokens": 767, "steps": 291}
+{"t": 1797258323.483, "object": "monitor_01", "event": "generating", "seconds": 39.9, "tokens": 789, "steps": 299}
+{"t": 1797258324.498, "object": "monitor_01", "event": "generating", "seconds": 40.9, "tokens": 809, "steps": 307}
+{"t": 1797258325.556, "object": "monitor_01", "event": "generating", "seconds": 42.0, "tokens": 829, "steps": 315}
+{"t": 1797258326.656, "object": "monitor_01", "event": "generating", "seconds": 43.1, "tokens": 849, "steps": 323}
+{"t": 1797258327.342, "object": "monitor_01", "event": "done", "seconds": 43.8, "tokens": 863, "steps": 328, "triangles": 78, "view_s": 266.2, "mesh": "meshes/20261214_152527_monitor_01_a1.obj", "fscore": 0.31000217983651224}
+{"t": 1797258327.342, "object": "monitor_01", "event": "done", "view_s": 266.23, "mesh": "meshes/20261214_152527_monitor_01_a1.obj", "fscore": 0.31000217983651224}
+{"t": 1797258327.451, "object": "lamp_01", "event": "requested", "where": "headset"}
+{"t": 1797258329.66, "object": "lamp_01", "event": "generating", "seconds": 2.2, "tokens": 3, "steps": 1}
+{"t": 1797258329.939, "object": "lamp_01", "event": "first", "first_s": 2.49}
+{"t": 1797258330.692, "object": "lamp_01", "event": "generating", "seconds": 3.2, "tokens": 25, "steps": 9}
+{"t": 1797258331.723, "object": "lamp_01", "event": "generating", "seconds": 4.3, "tokens": 47, "steps": 17}
+{"t": 1797258332.726, "object": "lamp_01", "event": "generating", "seconds": 5.3, "tokens": 69, "steps": 25}
+{"t": 1797258333.743, "object": "lamp_01", "event": "generating", "seconds": 6.3, "tokens": 91, "steps": 33}
+{"t": 1797258334.857, "object": "lamp_01", "event": "generating", "seconds": 7.4, "tokens": 114, "steps": 42}
+{"t": 1797258335.97, "object": "lamp_01", "event": "generating", "seconds": 8.5, "tokens": 139, "steps": 51}
+{"t": 1797258337.001, "object": "lamp_01", "event": "generating", "seconds": 9.5, "tokens": 161, "steps": 59}
+{"t": 1797258338.005, "object": "lamp_01", "event": "generating", "seconds": 10.6, "tokens": 181, "steps": 67}
+{"t": 1797258339.005, "object": "lamp_01", "event": "generating", "seconds": 11.6, "tokens": 203, "steps": 75}
+{"t": 1797258339.9, "object": "lamp_01", "event": "done", "seconds": 12.4, "tokens": 223, "steps": 82, "triangles": 44, "view_s": 278.8, "mesh": "meshes/20261214_152539_lamp_01_a1.obj", "fscore": 0.3887271640998407}
+{"t": 1797258339.9, "object": "lamp_01", "event": "done", "view_s": 278.788, "mesh": "meshes/20261214_152539_lamp_01_a1.obj", "fscore": 0.3887271640998407}
+{"t": 1797258339.909, "object": "microwave_01", "event": "requested", "where": "headset"}
+{"t": 1797258342.091, "object": "microwave_01", "event": "generating", "seconds": 2.2, "tokens": 3, "steps": 1}
+{"t": 1797258342.355, "object": "microwave_01", "event": "first", "first_s": 2.45}
+{"t": 1797258343.106, "object": "microwave_01", "event": "generating", "seconds": 3.2, "tokens": 27, "steps": 9}
+{"t": 1797258344.168, "object": "microwave_01", "event": "generating", "seconds": 4.3, "tokens": 51, "steps": 17}
+{"t": 1797258345.227, "object": "microwave_01", "event": "generating", "seconds": 5.3, "tokens": 75, "steps": 25}
+{"t": 1797258346.258, "object": "microwave_01", "event": "generating", "seconds": 6.3, "tokens": 97, "steps": 33}
+{"t": 1797258347.275, "object": "microwave_01", "event": "generating", "seconds": 7.4, "tokens": 121, "steps": 41}
+{"t": 1797258348.305, "object": "microwave_01", "event": "generating", "seconds": 8.4, "tokens": 145, "steps": 49}
+{"t": 1797258349.308, "object": "microwave_01", "event": "generating", "seconds": 9.4, "tokens": 169, "steps": 57}
+{"t": 1797258350.352, "object": "microwave_01", "event": "generating", "seconds": 10.4, "tokens": 193, "steps": 65}
+{"t": 1797258351.466, "object": "microwave_01", "event": "generating", "seconds": 11.6, "tokens": 216, "steps": 74}
+{"t": 1797258352.482, "object": "microwave_01", "event": "generating", "seconds": 12.6, "tokens": 240, "steps": 82}
+{"t": 1797258353.526, "object": "microwave_01", "event": "generating", "seconds": 13.6, "tokens": 262, "steps": 90}
+{"t": 1797258354.583, "object": "microwave_01", "event": "generating", "seconds": 14.7, "tokens": 284, "steps": 98}
+{"t": 1797258355.587, "object": "microwave_01", "event": "generating", "seconds": 15.7, "tokens": 304, "steps": 106}
+{"t": 1797258356.645, "object": "microwave_01", "event": "generating", "seconds": 16.7, "tokens": 324, "steps": 114}
+{"t": 1797258357.675, "object": "microwave_01", "event": "generating", "seconds": 17.8, "tokens": 344, "steps": 122}
+{"t": 1797258358.705, "object": "microwave_01", "event": "generating", "seconds": 18.8, "tokens": 366, "steps": 130}
+{"t": 1797258359.708, "object": "microwave_01", "event": "generating", "seconds": 19.8, "tokens": 386, "steps": 138}
+{"t": 1797258360.765, "object": "microwave_01", "event": "generating", "seconds": 20.9, "tokens": 408, "steps": 146}
+{"t": 1797258361.81, "object": "microwave_01", "event": "generating", "seconds": 21.9, "tokens": 430, "steps": 154}
+{"t": 1797258362.853, "object": "microwave_01", "event": "generating", "seconds": 22.9, "tokens": 450, "steps": 162}
+{"t": 1797258363.87, "object": "microwave_01", "event": "generating", "seconds": 24.0, "tokens": 470, "steps": 170}
+{"t": 1797258364.264, "object": "microwave_01", "event": "done", "seconds": 24.4, "tokens": 480, "steps": 173, "triangles": 110, "view_s": 303.2, "mesh": "meshes/20261214_152604_microwave_01_a1.obj", "fscore": 0.24410590853905303}
+{"t": 1797258364.265, "object": "microwave_01", "event": "done", "view_s": 303.152, "mesh": "meshes/20261214_152604_microwave_01_a1.obj", "fscore": 0.24410590853905303}
+{"t": 1797258364.373, "object": "laptop_01", "event": "requested", "where": "headset"}
+{"t": 1797258366.567, "object": "laptop_01", "event": "generating", "seconds": 2.2, "tokens": 3, "steps": 1}
+{"t": 1797258366.83, "object": "laptop_01", "event": "first", "first_s": 2.46}
+{"t": 1797258367.6, "object": "laptop_01", "event": "generating", "seconds": 3.2, "tokens": 27, "steps": 9}
+{"t": 1797258368.617, "object": "laptop_01", "event": "generating", "seconds": 4.2, "tokens": 51, "steps": 17}
+{"t": 1797258369.662, "object": "laptop_01", "event": "generating", "seconds": 5.3, "tokens": 73, "steps": 25}
+{"t": 1797258370.707, "object": "laptop_01", "event": "generating", "seconds": 6.3, "tokens": 97, "steps": 33}
+{"t": 1797258371.722, "object": "laptop_01", "event": "generating", "seconds": 7.3, "tokens": 117, "steps": 41}
+{"t": 1797258372.836, "object": "laptop_01", "event": "generating", "seconds": 8.5, "tokens": 140, "steps": 50}
+{"t": 1797258373.937, "object": "laptop_01", "event": "generating", "seconds": 9.6, "tokens": 163, "steps": 59}
+{"t": 1797258375.037, "object": "laptop_01", "event": "generating", "seconds": 10.7, "tokens": 186, "steps": 68}
+{"t": 1797258376.039, "object": "laptop_01", "event": "generating", "seconds": 11.7, "tokens": 210, "steps": 76}
+{"t": 1797258377.056, "object": "laptop_01", "event": "generating", "seconds": 12.7, "tokens": 232, "steps": 84}
+{"t": 1797258378.156, "object": "laptop_01", "event": "generating", "seconds": 13.8, "tokens": 255, "steps": 93}
+{"t": 1797258379.256, "object": "laptop_01", "event": "generating", "seconds": 14.9, "tokens": 278, "steps": 102}
+{"t": 1797258380.341, "object": "laptop_01", "event": "generating", "seconds": 16.0, "tokens": 299, "steps": 111}
+{"t": 1797258381.343, "object": "laptop_01", "event": "generating", "seconds": 17.0, "tokens": 319, "steps": 119}
+{"t": 1797258382.373, "object": "laptop_01", "event": "generating", "seconds": 18.0, "tokens": 339, "steps": 127}
+{"t": 1797258383.474, "object": "laptop_01", "event": "generating", "seconds": 19.1, "tokens": 362, "steps": 136}
+{"t": 1797258384.587, "object": "laptop_01", "event": "generating", "seconds": 20.2, "tokens": 385, "steps": 145}
+{"t": 1797258385.59, "object": "laptop_01", "event": "generating", "seconds": 21.2, "tokens": 407, "steps": 153}
+{"t": 1797258386.592, "object": "laptop_01", "event": "generating", "seconds": 22.2, "tokens": 427, "steps": 161}
+{"t": 1797258387.594, "object": "laptop_01", "event": "generating", "seconds": 23.2, "tokens": 447, "steps": 169}
+{"t": 1797258388.708, "object": "laptop_01", "event": "generating", "seconds": 24.3, "tokens": 470, "steps": 178}
+{"t": 1797258389.821, "object": "laptop_01", "event": "generating", "seconds": 25.4, "tokens": 493, "steps": 187}
+{"t": 1797258390.935, "object": "laptop_01", "event": "generating", "seconds": 26.6, "tokens": 514, "steps": 196}
+{"t": 1797258392.049, "object": "laptop_01", "event": "generating", "seconds": 27.7, "tokens": 537, "steps": 205}
+{"t": 1797258393.052, "object": "laptop_01", "event": "generating", "seconds": 28.7, "tokens": 557, "steps": 213}
+{"t": 1797258394.054, "object": "laptop_01", "event": "generating", "seconds": 29.7, "tokens": 577, "steps": 221}
+{"t": 1797258395.057, "object": "laptop_01", "event": "generating", "seconds": 30.7, "tokens": 597, "steps": 229}
+{"t": 1797258396.059, "object": "laptop_01", "event": "generating", "seconds": 31.7, "tokens": 617, "steps": 237}
+{"t": 1797258397.117, "object": "laptop_01", "event": "generating", "seconds": 32.7, "tokens": 637, "steps": 245}
+{"t": 1797258398.133, "object": "laptop_01", "event": "generating", "seconds": 33.8, "tokens": 657, "steps": 253}
+{"t": 1797258399.149, "object": "laptop_01", "event": "generating", "seconds": 34.8, "tokens": 677, "steps": 261}
+{"t": 1797258400.264, "object": "laptop_01", "event": "generating", "seconds": 35.9, "tokens": 700, "steps": 270}
+{"t": 1797258401.377, "object": "laptop_01", "event": "generating", "seconds": 37.0, "tokens": 723, "steps": 279}
+{"t": 1797258402.478, "object": "laptop_01", "event": "generating", "seconds": 38.1, "tokens": 746, "steps": 288}
+{"t": 1797258403.563, "object": "laptop_01", "event": "generating", "seconds": 39.2, "tokens": 767, "steps": 297}
+{"t": 1797258404.664, "object": "laptop_01", "event": "generating", "seconds": 40.3, "tokens": 790, "steps": 306}
+{"t": 1797258405.777, "object": "laptop_01", "event": "generating", "seconds": 41.4, "tokens": 815, "steps": 315}
+{"t": 1797258406.779, "object": "laptop_01", "event": "generating", "seconds": 42.4, "tokens": 835, "steps": 323}
+{"t": 1797258407.879, "object": "laptop_01", "event": "generating", "seconds": 43.5, "tokens": 858, "steps": 332}
+{"t": 1797258408.993, "object": "laptop_01", "event": "generating", "seconds": 44.6, "tokens": 881, "steps": 341}
+{"t": 1797258409.122, "object": "laptop_01", "event": "done", "seconds": 44.7, "tokens": 885, "steps": 342, "triangles": 20, "view_s": 348.0, "mesh": "meshes/20261214_152649_laptop_01_a1.obj", "fscore": 0.03262520775623269}
+{"t": 1797258409.123, "object": "laptop_01", "event": "done", "view_s": 348.01, "mesh": "meshes/20261214_152649_laptop_01_a1.obj", "fscore": 0.03262520775623269}
+{"t": 1797258409.188, "object": "chair_01", "event": "requested", "where": "headset"}
+{"t": 1797258411.216, "object": "chair_01", "event": "generating", "seconds": 2.0, "tokens": 3, "steps": 1}
+{"t": 1797258411.496, "object": "chair_01", "event": "first", "first_s": 2.31}
+{"t": 1797258412.235, "object": "chair_01", "event": "generating", "seconds": 3.0, "tokens": 27, "steps": 9}
+{"t": 1797258413.238, "object": "chair_01", "event": "generating", "seconds": 4.0, "tokens": 51, "steps": 17}

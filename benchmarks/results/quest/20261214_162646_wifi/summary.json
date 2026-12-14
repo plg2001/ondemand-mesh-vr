@@ -1,0 +1,172 @@
+{
+ "session": "20261214_162646_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshinpainting",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-14T16:27:43",
+ "duration_s": 45.973676919937134,
+ "ready_s": 5.92,
+ "first_s": 0.12405,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "reserve": {
+  "split": false,
+  "finished": 0,
+  "made": 0,
+  "restart_s": null,
+  "fps_median": null
+ },
+ "objects": [
+  {
+   "id": "cylinder_01",
+   "by": "edge",
+   "seconds": 5.5058,
+   "first_s": 0.1991,
+   "tokens": 360,
+   "steps": 127,
+   "step_ms": null,
+   "triangles": 92,
+   "fscore": 0.0367,
+   "mesh": "meshes/76fea277_cylinder_01.glb"
+  },
+  {
+   "id": "microwave_01",
+   "by": "edge",
+   "seconds": 7.2832,
+   "first_s": 0.1998,
+   "tokens": 480,
+   "steps": 173,
+   "step_ms": null,
+   "triangles": 110,
+   "fscore": 0.2441,
+   "mesh": "meshes/0eb5ea9c_microwave_01.glb"
+  },
+  {
+   "id": "table_01",
+   "by": "edge",
+   "seconds": 5.7817,
+   "first_s": 0.11220000000000001,
+   "tokens": 350,
+   "steps": 129,
+   "step_ms": null,
+   "triangles": 70,
+   "fscore": 0.3928,
+   "mesh": "meshes/561d70d1_table_01.glb"
+  },
+  {
+   "id": "box_01",
+   "by": "edge",
+   "seconds": 0.8371000000000001,
+   "first_s": 0.1245,
+   "tokens": 43,
+   "steps": 14,
+   "step_ms": null,
+   "triangles": 12,
+   "fscore": 0.3538,
+   "mesh": "meshes/04e9ede4_box_01.glb"
+  },
+  {
+   "id": "lamp_01",
+   "by": "edge",
+   "seconds": 4.9735,
+   "first_s": 0.09720000000000001,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": null,
+   "triangles": 44,
+   "fscore": 0.3887,
+   "mesh": "meshes/f4302f7d_lamp_01.glb"
+  },
+  {
+   "id": "chair_01",
+   "by": "edge",
+   "seconds": 15.1541,
+   "first_s": 0.1536,
+   "tokens": 873,
+   "steps": 320,
+   "step_ms": null,
+   "triangles": 184,
+   "fscore": 0.3204,
+   "mesh": "meshes/d7536f39_chair_01.glb"
+  },
+  {
+   "id": "roundtable_01",
+   "by": "edge",
+   "seconds": 7.0469,
+   "first_s": 0.0974,
+   "tokens": 333,
+   "steps": 120,
+   "step_ms": null,
+   "triangles": 76,
+   "fscore": 0.0116,
+   "mesh": "meshes/0317edfb_roundtable_01.glb"
+  },
+  {
+   "id": "bench_01",
+   "by": "edge",
+   "seconds": 11.4055,
+   "first_s": 0.12359999999999999,
+   "tokens": 591,
+   "steps": 220,
+   "step_ms": null,
+   "triangles": 113,
+   "fscore": 0.1164,
+   "mesh": "meshes/e3cea232_bench_01.glb"
+  },
+  {
+   "id": "trashcan_01",
+   "by": "edge",
+   "seconds": 15.931799999999999,
+   "first_s": 0.111,
+   "tokens": 842,
+   "steps": 315,
+   "step_ms": null,
+   "triangles": 63,
+   "fscore": 0.1786,
+   "mesh": "meshes/78939380_trashcan_01.glb"
+  },
+  {
+   "id": "bookcase_01",
+   "by": "edge",
+   "seconds": 15.9729,
+   "first_s": 0.1391,
+   "tokens": 856,
+   "steps": 321,
+   "step_ms": null,
+   "triangles": 38,
+   "fscore": 0.0611,
+   "mesh": "meshes/0f1aaf90_bookcase_01.glb"
+  },
+  {
+   "id": "monitor_01",
+   "by": "edge",
+   "seconds": 16.2654,
+   "first_s": 0.26430000000000003,
+   "tokens": 863,
+   "steps": 328,
+   "step_ms": null,
+   "triangles": 78,
+   "fscore": 0.31,
+   "mesh": "meshes/fc14ce0f_monitor_01.glb"
+  },
+  {
+   "id": "laptop_01",
+   "by": "edge",
+   "seconds": 12.2401,
+   "first_s": 0.09709999999999999,
+   "tokens": 885,
+   "steps": 342,
+   "step_ms": null,
+   "triangles": 20,
+   "fscore": 0.0326,
+   "mesh": "meshes/5a41c145_laptop_01.glb"
+  }
+ ]
+}

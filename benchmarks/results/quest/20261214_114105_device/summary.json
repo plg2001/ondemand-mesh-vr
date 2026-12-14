@@ -1,0 +1,21 @@
+{
+ "session": "20261214_114105_device",
+ "label": "visore da solo dopo fase 3",
+ "headset": "Quest 2",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "cpu",
+ "precision": "fp32",
+ "started": "2026-12-14T11:41:06",
+ "duration_s": 2.414015769958496,
+ "ready_s": null,
+ "first_s": null,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": null
+ },
+ "reserve": null,
+ "objects": []
+}

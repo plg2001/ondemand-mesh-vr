@@ -489,7 +489,7 @@ terminals: it runs the project's own scripts (`python -m edge.server`, `tools/qu
 and shows their output in the log at the bottom. Since 8 December it is built around the measured session (design:
 `docs/superpowers/specs/2026-12-07-edgecontrol-redesign-design.md`); on a laptop screen it opens maximized.
 
-- **On the left, always visible**: four pages, each with a lamp and two lines of live state (green = on or connected,
+- **On the left** (the arrow at its top, or F9, folds it to a strip of lamps and gives the space to the page): four pages, each with a lamp and two lines of live state (green = on or connected,
   blinking amber = starting, red = fault, grey = off): **Sessione** (what a session would run, or how far the running
   one is: «3 di 6 pronte, 01:42»; the server when it is on), **Visore** (headset: cable, battery, app), **Risultati**
   (saved sessions) and **Strumenti** (this PC: network address, GPU memory and usage). Green buttons start something,
@@ -500,7 +500,7 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   or GPU, fp32 or fp16) or «Collegamento» (Edge: Wi-Fi, USB cable, the Unity simulator on this PC). On the left **the
   room seen from above**, with each object drawn from its own points: a click chooses an object or leaves it out
   («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: limits in seconds and
-  tokens, where the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
+  tokens, for MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
   `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
   for MeshPad and MeshInPainting = `--batch N` (on with 8 for MeshInPainting), the method of the classical
   reconstruction, the mock's wait, and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
@@ -513,7 +513,7 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
 - **Sessione**, during: the row is locked, «Annulla» (end without saving: the session's folder is deleted, after a
   confirmation) and the red «Termina e salva» (sends the Enter: quest.py copies the results and writes the summary).
   The room shows the state of each object: in queue, **being generated** (amber, with a ring that fills against the last
-  time), ready (drawn with its own mesh, seconds and F-score under the name), failed. On the right the object being
+  time), ready (green, drawn with its own mesh, seconds and F-score next to it), failed. On the right the object being
   generated with big numbers (seconds, tokens, tokens/s, ms per step; on the Edge the server's steps, or, when it makes
   several together, «sedia e altri 7»: the one waiting longest, how many, and the time to the first piece), a bar against
   the last time, the headset's traces of the last 3 minutes like a chart recorder (fps against 72, CPU and GPU; on the Edge
@@ -860,6 +860,32 @@ made from nothing; from an object's turn to its first new tokens 0.9-2.2 s; 83-9
 headset, **72 frames per second (median; 57-73) while it generates**, 111-112 ms per pass; from an object's turn to its first new
 tokens 1.8 s from nothing, 2.5 s after 42 tokens of the Edge's, 9.7 s after 775 (they are fed again). Not tried yet: a whole room,
 and a Wi-Fi that really drops (`docs/prova_fase3.md`).
+
+### 9.3d The encoder on the Edge, the decoder on the headset (split)
+
+With everything on the headset, the encoder is what hurts: about 10 s per sketch on the Quest 2, with the app at 24 fps. Here the
+Edge only encodes (`POST /condition`, 0.3 MB per sketch, `X-Encoder-Ms` = what it took) and the headset generates every mesh, one
+at a time, with the reserve's decoder. `quest.py session wifi|usb --split` (`ondevice.json`: `"reserve": true, "split": true`);
+EdgeControl: Sessione, «Visore da solo», MeshInPainting, «Encoding» Edge. Unity test: `-streamExpect split`.
+
+The whole room on the Quest 2 (14 December, MeshInPainting; the Edge is a GT 1030):
+
+| | All on the headset | Encoder on the Edge | All on the Edge |
+|---|---|---|---|
+| Session (`benchmarks/results/quest/`) | `20261214_124446_device` | `20261214_161942_wifi` | `20261214_162646_wifi` |
+| Meshes | 12 | 11 (one never looked at) | 12 |
+| App started -> first request | about 130 s, 24 fps | 8 s | 3 s |
+| First request -> last mesh | 336 s | 304 s | 34 s |
+| Frames per second while generating (median) | 72 | 72 | 72 |
+| Objects together | 1 | 1 | up to 7 |
+
+With the Edge the sketches are encoded before the app opens (about 1.8 s each): not in these times. On the 11 objects in common
+the headset takes 306 and 301 s: moving the encoder removes the wait at the start, it does not make the generation faster.
+
+Also since 14 December, whenever a model runs on the headset: the app asks for fast CPU clocks while it works (`HeadsetPower`,
+XR_EXT_performance_settings: level 5 throughout, 125 ms per pass instead of 124-166), the meshes of MeshPad and MeshInPainting
+grow piece by piece without a server too, and what the headset's encoder made of a sketch is kept on it
+(`ondevice/conditions/`; `--encode-again` to measure the encoder). `--encoder-workers 1` froze the Quest 2: do not use it.
 
 ### 9.4 MeshAnything V2 running *on* the headset
 
