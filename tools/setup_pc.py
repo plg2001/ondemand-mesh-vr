@@ -368,6 +368,16 @@ def scene_ids() -> list[str]:
         return []
 
 
+def scene_is_old(scene: Path, ids: list[str]) -> list[str]:
+    """The objects of the Unity scene that the server's copy (data/scenes/demo_room) lacks: no reference cloud, or not
+    in its scene.json (a folder copied from a disk prepared before the scene grew)."""
+    try:
+        listed = {o["id"] for o in json.loads((scene / "scene.json").read_text(encoding="utf-8")).get("objects", [])}
+    except (OSError, ValueError, KeyError):
+        listed = set()
+    return [i for i in ids if i not in listed or not (scene / f"{i}_ref.npy").exists()]
+
+
 def step_network(r: Runner, py: Path) -> None:
     """What lets a headset on the Wi-Fi reach the Edge server: an address on the local network, a private network
     profile (Windows blocks incoming connections on public ones), a firewall rule for Python. Only warnings: over the
@@ -424,10 +434,10 @@ def step_data(r: Runner, py: Path, force: bool) -> None:
     else:
         print("  point clouds already there (data/inputs)")
     scene = ROOT / "data" / "scenes" / "demo_room"
-    missing = [i for i in scene_ids() if not (scene / f"{i}_ref.npy").exists()]
+    missing = scene_is_old(scene, scene_ids())
     if force or missing or not any(scene.glob("*_ref.npy")):
         if missing:
-            print(f"  reference clouds missing for {', '.join(missing)}: building the scene again")
+            print(f"  missing from the scene: {', '.join(missing)}: building it again")
         if r.run([py, ROOT / "data" / "scenes" / "build_scene.py"], check=False):
             problem("demo scene not built: the server cannot measure the accuracy (F-score) of every object",
                     "copy data/scenes/demo_room from a complete copy of the project, or run this again")

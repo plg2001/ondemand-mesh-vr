@@ -161,10 +161,12 @@ def test_the_scene_is_built_again_when_an_object_has_no_reference(tmp_path, monk
     r = FakeRunner()
     setup_pc.step_data(r, Path("python"), False)
     assert any("build_scene.py" in c for c in r.calls)
-    r = FakeRunner()
     (scene / "laptop_01_ref.npy").write_bytes(b"")
-    setup_pc.step_data(r, Path("python"), False)
-    assert not r.calls
+    for listed, built in (([], True), (["box_01"], True), (["box_01", "laptop_01"], False)):  # an old scene.json too
+        (scene / "scene.json").write_text(json.dumps({"objects": [{"id": i} for i in listed]}), encoding="utf-8")
+        r = FakeRunner()
+        setup_pc.step_data(r, Path("python"), False)
+        assert bool(r.calls) is built, listed
 
 
 def test_runner_tries_again_and_then_reports(monkeypatch):
