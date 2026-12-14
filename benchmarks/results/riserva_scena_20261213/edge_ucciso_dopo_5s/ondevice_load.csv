@@ -1,0 +1,4 @@
+timestamp,model,backend,precision,encoder,part,seconds,mb,object,detail
+2026-12-13T17:11:08.108,meshinpainting,cpu,fp32,edge,decoder,9.82,653.6,,
+2026-12-13T17:11:09.359,meshinpainting,cpu,fp32,edge,warm-up,1.24,0.0,,main thread held 20 ms at most
+2026-12-13T17:11:09.365,meshinpainting,cpu,fp32,edge,ready,11.29,653.6,,

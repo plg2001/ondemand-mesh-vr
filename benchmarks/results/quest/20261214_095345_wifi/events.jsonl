@@ -1,0 +1,25 @@
+{"t": 1797238500.47, "object": "microwave_01", "event": "requested", "where": "edge"}
+{"t": 1797238500.472, "object": "chair_01", "event": "requested", "where": "edge"}
+{"t": 1797238500.473, "object": "table_01", "event": "requested", "where": "edge"}
+{"t": 1797238500.588, "object": "microwave_01", "event": "first", "first_s": 0.12}
+{"t": 1797238500.63, "object": "chair_01", "event": "first", "first_s": 0.16}
+{"t": 1797238500.631, "object": "table_01", "event": "first", "first_s": 0.16}
+{"t": 1797238502.921, "object": "cylinder_01", "event": "requested", "where": "edge"}
+{"t": 1797238503.004, "object": "cylinder_01", "event": "first", "first_s": 0.08}
+{"t": 1797238506.091, "object": "table_01", "event": "done", "seconds": 5.4, "triangles": 70, "view_s": 5.6}
+{"t": 1797238506.092, "object": "table_01", "event": "done", "view_s": 5.624}
+{"t": 1797238506.748, "object": "box_01", "event": "requested", "where": "edge"}
+{"t": 1797238506.832, "object": "box_01", "event": "first", "first_s": 0.08}
+{"t": 1797238507.461, "object": "box_01", "event": "done", "seconds": 0.7, "triangles": 12, "view_s": 0.7}
+{"t": 1797238507.461, "object": "box_01", "event": "done", "view_s": 0.712}
+{"t": 1797238507.6, "object": "microwave_01", "event": "done", "seconds": 7.1, "triangles": 110, "view_s": 7.1}
+{"t": 1797238507.601, "object": "microwave_01", "event": "done", "view_s": 7.133}
+{"t": 1797238508.467, "object": "cylinder_01", "event": "done", "seconds": 5.5, "triangles": 92, "view_s": 5.5}
+{"t": 1797238508.467, "object": "cylinder_01", "event": "done", "view_s": 5.543}
+{"t": 1797238509.979, "object": "trashcan_01", "event": "requested", "where": "edge"}
+{"t": 1797238510.077, "object": "trashcan_01", "event": "first", "first_s": 0.1}
+{"t": 1797238510.314, "object": "bookcase_01", "event": "requested", "where": "edge"}
+{"t": 1797238510.481, "object": "bookcase_01", "event": "first", "first_s": 0.17}
+{"t": 1797238510.523, "object": "chair_01", "event": "failed", "seconds": 10.1, "error": "Failed to receive data (retry in 10 s)"}
+{"t": 1797238510.524, "object": "trashcan_01", "event": "failed", "seconds": 0.5, "error": "Failed to receive data (retry in 10 s)"}
+{"t": 1797238510.525, "object": "bookcase_01", "event": "failed", "seconds": 0.2, "error": "Failed to receive data (retry in 10 s)"}

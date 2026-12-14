@@ -381,3 +381,32 @@ identici:
 
 Al più 6 oggetti insieme, perché non ce n'erano altri in vista: con sei mesh che crescono gli fps restano a 72. I due
 cali (61 e 52, un secondo ciascuno) sono nei primi sei secondi. Con otto insieme, sul visore, non è ancora misurato.
+
+## 13. «Spostare», costruito: il visore continua quando l'Edge sparisce (13 dicembre)
+
+Lo stato di una generazione è la lista dei token fatti, meno di 1 KB: quindi si può spostare. Se l'Edge sparisce, il visore
+riprende dai token ricevuti; l'encoder, la parte pesante, resta sull'Edge, che ne manda il risultato in anticipo (299 KB a
+disegno). È lo split proposto dal relatore, usato come riserva: come regola fissa sarebbe più lento (sezione 4).
+
+Provato in Unity su questo PC, con il server vero tolto di mezzo mentre genera
+(`benchmarks/results/riserva_scena_20261213`): ucciso dopo 5 s, muto, riacceso, ucciso dopo 2 s mentre il visore carica
+ancora il modello. **In tutti e quattro i casi 12 mesh su 12 sono uguali a quelle di un Edge mai sparito.**
+
+| | Previsto | Misurato (CPU del PC, vicina a quella del Quest 2) |
+|---|---|---|
+| Accorgersi che l'Edge non c'è più | 0 s se la connessione cade, 2 s se tace | 0,1 s, 2,0 s |
+| Dal turno dell'oggetto ai primi token nuovi | 1,7 s + 9 ms a token ricevuto | 1,9 s (mediana di 30 riprese; 0,8-4,1) |
+| Un passaggio | 107-111 ms (Quest 2) | 97 ms (mediana; 83-149) |
+
+**Perché il visore scendeva a 19 fps.** Non era il calcolo: dopo ogni passaggio il codice scriveva la cache aspettando, sul
+thread che disegna, che il passaggio finisse (110 ms ogni volta). Ora aspetta senza fermarlo, e lancia il passaggio a fette
+di 4 ms per fotogramma; anche la cache cresce e si riempie uno strato alla volta. Nell'editor l'app resta a 72 fotogrammi al
+secondo mentre il modello genera, e il thread non è mai trattenuto per più di 15 ms (169 prima di spezzare la cache). Sul visore è da misurare (`docs/prova_fase3.md`): lì disegno e modello si dividono anche gli
+stessi core, e nell'editor la scena non veniva disegnata.
+
+**Due difetti trovati provando il ritorno dell'Edge**, entrambi corretti: un oggetto ricominciato dall'Edge e interrotto di
+nuovo riprendeva dal punto sbagliato (mesh rovinata); un Edge appena riacceso, occupato a codificare i disegni, taceva più di
+2 s e veniva dato per perso a ripetizione (ora si aspetta che abbia finito, e il silenzio si misura su tutte le richieste
+insieme).
+
+Il limite resta la velocità: il visore fa un oggetto alla volta, fino a 38 s ciascuno. È una riserva, non un sostituto.

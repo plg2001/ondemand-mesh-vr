@@ -1,0 +1,102 @@
+{
+ "session": "20261214_110459_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshinpainting",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-14T11:05:40",
+ "duration_s": 60.207897424697876,
+ "ready_s": 5.66,
+ "first_s": 0.16465000000000002,
+ "app_rss_mb": 1452.0,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "reserve": {
+  "finished": 2,
+  "made": 1,
+  "restart_s": 6.1031,
+  "fps_median": 72.0
+ },
+ "objects": [
+  {
+   "id": "cylinder_01",
+   "by": "edge",
+   "seconds": 5.3696,
+   "first_s": 0.165,
+   "tokens": 360,
+   "steps": 127,
+   "step_ms": null,
+   "triangles": 92,
+   "fscore": 0.0367,
+   "mesh": "meshes/3a6b0edb_cylinder_01.glb"
+  },
+  {
+   "id": "table_01",
+   "by": "edge",
+   "seconds": 5.410100000000001,
+   "first_s": 0.1643,
+   "tokens": 350,
+   "steps": 129,
+   "step_ms": null,
+   "triangles": 70,
+   "fscore": 0.3928,
+   "mesh": "meshes/68cc883e_table_01.glb"
+  },
+  {
+   "id": "microwave_01",
+   "by": "edge",
+   "seconds": 6.823600000000001,
+   "first_s": 0.1656,
+   "tokens": 480,
+   "steps": 173,
+   "step_ms": null,
+   "triangles": 110,
+   "fscore": 0.2441,
+   "mesh": "meshes/0a4dd9be_microwave_01.glb"
+  },
+  {
+   "id": "chair_01",
+   "by": "reserve",
+   "edge_tokens": 775,
+   "seconds": 24.2596,
+   "first_s": 0.1198,
+   "tokens": 873,
+   "steps": 37,
+   "step_ms": 111.7,
+   "triangles": 184,
+   "fscore": 0.32044755070202807,
+   "mesh": "meshes/20261214_110626_chair_01_a1.obj"
+  },
+  {
+   "id": "roundtable_01",
+   "by": "reserve",
+   "edge_tokens": 0,
+   "seconds": 17.2845,
+   "first_s": 3.8912,
+   "tokens": 333,
+   "steps": 120,
+   "step_ms": 111.4,
+   "triangles": 76,
+   "fscore": 0.010273773987206823,
+   "mesh": "meshes/20261214_110642_roundtable_01_a1.obj"
+  },
+  {
+   "id": "box_01",
+   "by": "reserve",
+   "edge_tokens": 42,
+   "seconds": 12.2161,
+   "first_s": 0.0,
+   "tokens": 43,
+   "steps": 0,
+   "step_ms": 0.0,
+   "triangles": 12,
+   "fscore": 0.35382240417872524,
+   "mesh": "meshes/20261214_110644_box_01_a1.obj"
+  }
+ ]
+}

@@ -1,0 +1,4 @@
+timestamp,object,edge_tokens,device_tokens,silent_ms,turn_ms,restart_ms,rest_ms,step_ms_p50,held_ms,longest_hold_ms
+2026-12-14T11:06:26.878,chair_01,775,98,11.7,69.3,9711.9,4432.6,111.7,2707.9,13.4
+2026-12-14T11:06:42.335,roundtable_01,0,333,0.0,0.0,1790.9,13642.6,111.4,3720.9,13.8
+2026-12-14T11:06:44.881,box_01,42,1,11.7,29719.7,2494.3,1.8,0.0,450.6,19.8
