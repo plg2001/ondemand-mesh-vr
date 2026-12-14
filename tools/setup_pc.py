@@ -169,6 +169,15 @@ def problem(what: str, fix: str) -> None:
     PROBLEMS.append((what, fix))
 
 
+# not faults: what may still be asked or done later, said again at the end
+NOTES: list[str] = []
+
+
+def note(text: str) -> None:
+    print(f"  note: {text}", flush=True)
+    NOTES.append(text)
+
+
 class Runner:
     def __init__(self, dry_run: bool):
         self.dry_run = dry_run
@@ -421,9 +430,8 @@ def step_network(r: Runner, py: Path) -> None:
     if added:
         print("  firewall: incoming connections to Python allowed on private networks")
     else:
-        problem("firewall rule not added (it needs an administrator)",
-                "when the server starts, Windows asks whether to allow Python: tick private networks and «Allow»; "
-                "or run EdgeControl once as administrator and prepare again; " + cable)
+        note("the first time the server starts, Windows may ask whether to allow Python: tick private networks and «Allow» "
+             "(or run EdgeControl once as administrator and prepare again, " + cable + ")")
 
 
 def step_data(r: Runner, py: Path, force: bool) -> None:
@@ -506,11 +514,16 @@ def main(argv=None) -> int:
             report(py)
         except OSError:
             pass
+    if NOTES:
+        print("\nTo know:")
+        for text in NOTES:
+            print(f"  - {text}")
     if PROBLEMS:
         print(f"\n[setup] done with {len(PROBLEMS)} problem(s) (the rest is ready):")
         for what, fix in PROBLEMS:
             print(f"  - {what}\n    -> {fix}")
         return 1
+    print("\n[setup] everything is ready.")
     return 0
 
 

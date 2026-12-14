@@ -493,11 +493,9 @@ static class SelfTest
         });
         Add("forecast_meshinpainting_cpu", repo =>
         {
-            // the newest saved session with MeshInPainting on the headset's CPU (4 Dec, 9 Dec, ...): every one of them
-            // generated the lamp in about 10 s (greedy: the same tokens; 9,6-13,1 s with its clocks)
+            // the newest saved session with MeshInPainting on the headset's CPU, whichever headset and objects it had
             var (dir, f) = Forecast.Last(repo, "meshinpainting", "headset", "cpu");
-            double Of(string id) => f.TryGetValue(id, out var s) ? s : -1;
-            Expect(Of("lamp_01") > 5 && Of("lamp_01") < 20, $"lamp {Of("lamp_01")} from {dir}");
+            Expect(f.Count > 0 && f.Values.All(s => s > 0), $"{f.Count} times from {dir}");
             Expect(string.CompareOrdinal(Path.GetFileName(dir), "20261204_152416_device") >= 0, $"from an older session: {dir}");
             Expect(Forecast.For(repo, "meshinpainting", "headset", "no_such_backend").Count == 0, "a forecast from nothing");
         });

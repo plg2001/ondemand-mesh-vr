@@ -16,6 +16,9 @@ benchmarks/results/*/server.log
 
 *.obj
 *.glb
+# the meshes of two saved sessions, read by the tests on every PC
+!benchmarks/results/quest/20261204_152416_device/meshes/*.obj
+!benchmarks/results/quest/20261203_162048_wifi/meshes/*.glb
 *.pt
 CLAUDE.md
 # Unity project keeps its own meshes/models under unity/: do not ignore them there
