@@ -70,6 +70,46 @@ def test_tiny_package_exercises_strips(tmp_path):
     assert any(t == od.SEP for t in toks)
 
 
+def _pass_ends(tokens):
+    """How many tokens there are after each pass: an x brings its y and z, a special token comes alone."""
+    ends, at = [0], 0
+    while at < len(tokens):
+        at += 1 if tokens[at] in od.SPECIAL else 3
+        ends.append(min(at, len(tokens)))
+    return ends
+
+
+def test_a_generation_resumes_from_the_tokens_of_another(tmp_path):
+    """Phase 3: the headset goes on from the tokens the edge had sent when it disappeared. Whatever the pass it was at,
+    and whatever the blocks the tokens are fed in, the sequence is the one generated without interruption."""
+    ref = _tiny_package(tmp_path)
+    for c in _conds(2, seed=5):
+        whole = ref.sample_tokens(c, seed=None, max_new_tokens=120)
+        ends = _pass_ends(whole.tokens)
+        assert len(ends) == whole.steps + 2  # the start, the first choice (from the prefill), then one per pass
+        for k, received in enumerate(ends):
+            got = ref.sample_tokens(c, seed=None, max_new_tokens=120, resume=whole.tokens[:received],
+                                    block=(1, 7, 64)[k % 3])
+            assert got.tokens == whole.tokens, received
+            assert got.truncated == whole.truncated and got.resumed == received
+            if received and received < len(whole.tokens):
+                assert got.steps == whole.steps - k  # only the passes that were missing
+
+
+def test_a_resumed_generation_keeps_the_strips(tmp_path):
+    ref = _tiny_package(tmp_path)
+    c = _conds(1, seed=6)[0]
+    whole = ref.generate(c, seed=None, max_new_tokens=120)
+    got = ref.generate(c, seed=None, max_new_tokens=120, resume=whole.tokens[:_pass_ends(whole.tokens)[9]])
+    assert (got.triangles is None and whole.triangles is None) or np.array_equal(got.triangles, whole.triangles)
+
+
+def test_only_a_greedy_generation_resumes(tmp_path):
+    ref = _tiny_package(tmp_path)
+    with pytest.raises(ValueError, match="greedy"):  # the random draws of the first tokens are not known
+        ref.sample_tokens(_conds(1)[0], seed=0, max_new_tokens=60, resume=[40, 41, 42])
+
+
 def test_single_sequence_matches_reference(tmp_path):
     from mesh_wrappers.passes import PassEngine
 
@@ -517,6 +557,37 @@ def test_server_streams_tokens_then_the_same_mesh(tmp_path):
             assert len(rows) == 3 and "first_triangle_ms" in rows[0]
     finally:
         backend.close()
+
+
+def test_server_hands_out_the_encoders_output(tmp_path):
+    """Phase 3, POST /condition: what the headset needs to go on without the edge, computed once per sketch; in fp16, as
+    the conditions exported for the headset. A server that cannot says so in /health and answers 400."""
+    from fastapi.testclient import TestClient
+
+    from edge.reconstruction import MockBackend, PassesBackend, decode_sketch
+    from edge.server import create_app
+
+    _tiny_package(tmp_path)
+    calls = []
+    backend = PassesBackend(1, device="cpu", folder=tmp_path, encode=_fake_encode(calls), warm_up=False)
+    try:
+        with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
+            assert client.get("/health").json()["condition"] is True
+            png = _sketch_png(45)
+            r = client.post("/condition?object_id=a", content=png)
+            assert r.status_code == 200, r.text
+            want = _fake_encode()(decode_sketch(png)).numpy().astype("<f2")
+            got = np.frombuffer(r.content, "<f2").reshape(int(r.headers["X-Rows"]), int(r.headers["X-Hidden"]))
+            assert np.array_equal(got, want)
+            assert r.headers["X-Package"] == json.loads((tmp_path / od.MANIFEST).read_text(encoding="utf-8"))["id"]
+            assert client.post("/condition", content=png).status_code == 200 and len(calls) == 1
+            assert client.post("/condition", content=b"not an image").status_code == 400
+            assert len(client.get("/requests").text.splitlines()) == 1  # not a reconstruction: no row
+    finally:
+        backend.close()
+    with TestClient(create_app(MockBackend(0.0), log_csv=None, verbose=False)) as client:
+        assert client.get("/health").json()["condition"] is False
+        assert client.post("/condition", content=_sketch_png(45)).status_code == 400
 
 
 def test_server_stream_failures(tmp_path):

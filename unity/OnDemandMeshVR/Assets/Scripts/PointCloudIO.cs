@@ -13,6 +13,12 @@ using UnityEngine.Networking;
 /// </summary>
 public static class PointCloudIO
 {
+#if UNITY_EDITOR
+    /// <summary>Editor tests: seconds each file of StreamingAssets takes. In the editor they are read at once, which hides
+    /// what happens on the headset, where the server answers while the scene is still loading.</summary>
+    public static float SecondsPerFile;
+#endif
+
     /// <summary>
     /// Reads a text file from StreamingAssets. On PC it is a plain folder; on Android (Quest) the files are packed
     /// inside the .apk and can only be read with UnityWebRequest.
@@ -20,6 +26,10 @@ public static class PointCloudIO
     public static async Task<string> ReadStreamingAssetTextAsync(string relativePath)
     {
         var path = Path.Combine(Application.streamingAssetsPath, relativePath).Replace('\\', '/');
+#if UNITY_EDITOR
+        if (SecondsPerFile > 0)
+            await Task.Delay(TimeSpan.FromSeconds(SecondsPerFile));
+#endif
         if (!path.Contains("://"))
             return File.ReadAllText(path);
         using var request = UnityWebRequest.Get(path);
@@ -35,6 +45,10 @@ public static class PointCloudIO
     public static async Task<byte[]> ReadStreamingAssetBytesAsync(string relativePath)
     {
         var path = Path.Combine(Application.streamingAssetsPath, relativePath).Replace('\\', '/');
+#if UNITY_EDITOR
+        if (SecondsPerFile > 0)
+            await Task.Delay(TimeSpan.FromSeconds(SecondsPerFile));
+#endif
         if (!path.Contains("://"))
             return File.ReadAllBytes(path);
         using var request = UnityWebRequest.Get(path);

@@ -247,3 +247,58 @@ def test_write_report_writes_summary_json(tmp_path):
     write_report(folder)
     assert (folder / "summary.md").exists()
     assert json.loads((folder / "summary.json").read_text(encoding="utf-8")) == session_data(folder)
+
+
+def test_a_session_whose_edge_was_lost(tmp_path):
+    """Phase 3: two meshes from the edge, one it had begun finished by the headset, one made by the headset alone. The
+    report says who made what, how long the user waited for the headset to go on, and the fps meanwhile."""
+    app, server = _rows(2)
+    _write(tmp_path / "edge_timings.csv", app)
+    _write(tmp_path / "edge_requests.csv", server)
+    start = T0.timestamp() - 5
+    at = lambda s: _iso(T0 + dt.timedelta(seconds=OFFSET + s))  # noqa: E731  headset clock
+    events = [{"timestamp": r["timestamp"], "object": r["label"], "source": "edge", "visible_to_mesh_ms": "2100",
+               "visible_to_first_ms": "150"} for r in app]
+    events += [{"timestamp": at(30), "object": "chair_01", "source": "reserve", "visible_to_mesh_ms": "25000", "visible_to_first_ms": "140"},
+               {"timestamp": at(40), "object": "lamp_01", "source": "reserve", "visible_to_mesh_ms": "18000", "visible_to_first_ms": "9000"}]
+    _write(tmp_path / "ondemand_events.csv", events)
+    _write(tmp_path / "reserve_events.csv", [
+        {"timestamp": _iso(T0 - dt.timedelta(days=1)), "object": "box_01", "edge_tokens": "6", "device_tokens": "37", "silent_ms": "0",
+         "turn_ms": "1", "restart_ms": "1", "rest_ms": "1", "step_ms_p50": "1", "held_ms": "1", "longest_hold_ms": "1"},  # another day
+        {"timestamp": at(30), "object": "chair_01", "edge_tokens": "300", "device_tokens": "573", "silent_ms": "2010", "turn_ms": "100",
+         "restart_ms": "4400", "rest_ms": "21000", "step_ms_p50": "108", "held_ms": "900", "longest_hold_ms": "6.5"},
+        {"timestamp": at(40), "object": "lamp_01", "edge_tokens": "0", "device_tokens": "223", "silent_ms": "0", "turn_ms": "0",
+         "restart_ms": "1800", "rest_ms": "8000", "step_ms_p50": "105", "held_ms": "300", "longest_hold_ms": "6.1"}])
+    row = {"model": "meshinpainting", "backend": "cpu", "precision": "fp32", "encoder": "edge", "attempt": "1", "shown": "1"}
+    _write(tmp_path / "ondevice_timings.csv", [
+        {**row, "timestamp": at(30), "object": "chair_01", "tokens": "873", "steps": "210", "triangles": "184", "total_ms": "25400"},
+        {**row, "timestamp": at(40), "object": "lamp_01", "tokens": "223", "steps": "82", "triangles": "44", "total_ms": "9800"}])
+    _write(tmp_path / "ondevice_load.csv", [{"timestamp": at(-4), "model": "meshinpainting", "part": "decoder", "seconds": "6.1", "mb": "654"}])
+    fps = [{"headset_time": start + OFFSET + 1 + i, "pid": 1, "process": "com.example.app", "fps_target": 72, "stale": 0,
+            "fps": 60 if 4.6 + 5 <= i + 1 <= 45 else 72} for i in range(48)]
+    _write(tmp_path / "fps.csv", fps)
+    session = {"link": "wifi", "server_url": "http://192.168.1.50:8000", "package": "com.example.app", "started_pc": start,
+               "ended_pc": start + 50, "clock_offset_s": {"start": OFFSET, "end": OFFSET}, "headset_utc_offset_s": None,
+               "reserve": {"model": "meshinpainting", "backend": "cpu", "precision": "fp32", "frame_ms": 4},
+               "edge_off": {"off_pc": T0.timestamp() + 2, "back_pc": None}}
+    (tmp_path / "session.json").write_text(json.dumps(session), encoding="utf-8")
+
+    data = session_data(tmp_path)
+    assert data["where"] == "edge"
+    by = {o["id"]: o for o in data["objects"]}
+    assert [o["id"] for o in data["objects"]] == ["obj0", "obj1", "chair_01", "lamp_01"]
+    assert (by["obj0"]["by"], by["chair_01"]["by"], by["chair_01"]["edge_tokens"]) == ("edge", "reserve", 300)
+    assert by["chair_01"]["triangles"] == 184 and by["lamp_01"]["edge_tokens"] == 0
+    assert data["reserve"]["finished"] == 1 and data["reserve"]["made"] == 1
+    assert data["reserve"]["restart_s"] == 4.4  # of the meshes it took over, from its turn to its first tokens
+    assert data["reserve"]["fps_median"] == 60 and data["fps"]["idle_median"] == 72
+    text = summarize(tmp_path)
+    assert "## Riserva sul visore" in text and "spento" in text
+    chair = next(line for line in text.splitlines() if line.startswith("| chair_01 "))
+    assert "300" in chair and "573" in chair and "4,4" in chair
+    assert "box_01" not in text and "## Generazione sul visore (nessun server)" not in text
+
+    from benchmarks import measures
+
+    where = {r["oggetto"]: r["dove"] for r in measures.session_rows(tmp_path)}
+    assert where == {"obj0": "edge", "obj1": "edge", "chair_01": "visore (riserva)", "lamp_01": "visore (riserva)"}

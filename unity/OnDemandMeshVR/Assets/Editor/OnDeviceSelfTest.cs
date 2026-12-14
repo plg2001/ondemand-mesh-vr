@@ -329,6 +329,22 @@ public static class OnDeviceSelfTest
                     KvCache.Chunk = chunk;
                 }
 
+                // phase 3: from the tokens another device had generated when it disappeared, whatever the pass it was at
+                var ends = new System.Collections.Generic.List<int>();
+                for (var at = 0; at < g.Tokens.Count; ends.Add(at))
+                    at += MeshPadSampling.IsSpecial(g.Tokens[at]) ? 1 : 3;
+                foreach (var at in new[] { ends[0], ends[ends.Count / 3], ends[2 * ends.Count / 3], ends[ends.Count - 2], g.Tokens.Count })
+                {
+                    var resumed = o;
+                    resumed.Resume = g.Tokens.GetRange(0, at);
+                    var r = await runtime.GenerateAsync(cond, resumed);
+                    var sameRest = r.Tokens.SequenceEqual(g.Tokens) && r.Resumed == at;
+                    var sameMesh = r.Triangles != null && g.Triangles != null && r.Triangles.SequenceEqual(g.Triangles);
+                    Line($"resumed after {at} of {g.Tokens.Count} tokens: {(sameRest ? "identical" : "DIFFERENT")}, {r.Steps} passes, " +
+                         $"prefill {r.PrefillMs:F0} ms, received tokens fed in {r.ResumeMs:F0} ms");
+                    ok &= sameRest && sameMesh;
+                }
+
                 if (!expected.Has("seed0_tokens"))  // MeshInPainting: greedy only
                     return ok;
                 var seeded = await runtime.GenerateAsync(cond, new GenerateOptions

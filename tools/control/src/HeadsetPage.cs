@@ -280,19 +280,20 @@ sealed class HeadsetPage : Page
                 : (h.Running == true ? "aperta" : "chiusa") + (h.Updated.HasValue ? $", installata il {h.Updated:dd/MM HH:mm}" : "") +
                   (h.Running == true && h.AppRssMb.HasValue ? $", {(h.AppRssMb.Value / 1024.0).ToString("0.0", It)} GB in memoria" : "");
         Set("App", appText);
-        Set("Server dell'app", !device || h.Override == null ? "–" : string.IsNullOrEmpty(h.OnDevice)
+        var active = Json.Parse(h.OnDevice ?? "");
+        bool reserve = active != null && string.Equals(Json.Str(active, "reserve"), "true", StringComparison.OrdinalIgnoreCase);
+        Set("Server dell'app", !device || h.Override == null ? "–" : string.IsNullOrEmpty(h.OnDevice) || reserve
             ? (h.Override.Length > 0 ? h.Override : "http://127.0.0.1:8000") : "nessuno: genera da sola");
         Set("Tunnel USB", !device ? "–" : string.IsNullOrEmpty(h.Reverse) ? "spento" : "acceso");
 
         // the models copied to the headset, the one the app runs lit
-        var active = Json.Parse(h.OnDevice ?? "");
         var rows = new List<(string Name, string Size, string Note, bool Active)>();
         if (device)
             foreach (var model in h.OnDevicePackages.Keys.Union(h.OnDeviceSizesMb.Keys).OrderBy(m => m))
             {
                 bool on = active != null && Json.Str(active, "model") == model;
                 var size = h.OnDeviceSizesMb.TryGetValue(model, out var mb) ? (mb / 1024.0).ToString("0.0", It) + " GB" : "";
-                var note = on ? $"attivo, {Json.Str(active, "backend")?.ToUpperInvariant()} {Json.Str(active, "precision")}" : "";
+                var note = on ? $"{(reserve ? "riserva" : "attivo")}, {Json.Str(active, "backend")?.ToUpperInvariant()} {Json.Str(active, "precision")}" : "";
                 rows.Add((SessionPage.ModelName(model), size, note, on));
             }
         packages.Rows = rows;

@@ -63,6 +63,7 @@ public class EdgeClient
         public StreamDone Done;
         public int BytesUp, BytesDown;
         public double RoundTripMs;
+        public double SilentMs;        // a stream that failed: time since the last thing the server had sent
         public double ServerMs = double.NaN, QueueMs = double.NaN, InferenceMs = double.NaN;
         public string Backend = "", Model = "", ModelLabel = "";
         public int BatchMax = 1;       // objects generated together with this one, at most (server --batch; 1 = alone)
@@ -86,6 +87,8 @@ public class EdgeClient
         public float typical_s;    // median server time of the last meshes (mock: its delay); 0 = no idea yet
         public float budget_s;     // the server gives up on a mesh after this many seconds; 0 = never
         public string input = "";  // what the backend takes: "points", "sketch" (MeshPad) or "both" (mock); "" = older server: points
+        public int preparing;      // sketches of the scene the server is still encoding (just started)
+        public bool condition;     // POST /condition gives the encoder's output, for the model on the headset (reserve)
         public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated (MeshInPainting, --batch)
         public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
     }
@@ -143,10 +146,29 @@ public class EdgeClient
         return SendAsync(request, png.Length);
     }
 
+    // What tells that the server is lost, for all the streams together: it writes a line a second on each, so as long as
+    // anything arrives on any of them it is there.
+    const double FirstLineSeconds = 5;  // a stream just asked for: the server may be busy with something else
+    int _streams, _losses, _countedFrame;
+    double _silence;
+
+    void Listen(bool heard)
+    {
+        if (heard)
+            _silence = 0;
+        else if (Time.frameCount != _countedFrame)
+            // at most 0.25 s a frame: an app paused for a while (headset taken off) has not been listening
+            _silence += Math.Min(Time.unscaledDeltaTime, 0.25f);
+        _countedFrame = Time.frameCount;
+    }
+
     /// <summary>POST /reconstruct?format=sketch&amp;stream=1: the tokens as they are generated, then Response.Done.
     /// onTokens runs on the main thread. A server that gives up in the middle (time budget) answers Ok = false with its
-    /// status and message, after the tokens already received.</summary>
-    public async Task<Response> ReconstructSketchStreamAsync(byte[] png, string objectId, Action<int[]> onTokens)
+    /// status and message, after the tokens already received. The server sends something every second even when it has
+    /// no tokens: after silenceSeconds without anything it is lost, whatever the connection says (a Wi-Fi that drops does
+    /// not close it).</summary>
+    public async Task<Response> ReconstructSketchStreamAsync(byte[] png, string objectId, Action<int[]> onTokens,
+                                                             double silenceSeconds)
     {
         var url = $"{BaseUrl}/reconstruct?format=sketch&stream=1&object_id={UnityWebRequest.EscapeURL(objectId)}";
         var handler = new TokenDownloadHandler();
@@ -162,11 +184,27 @@ public class EdgeClient
         handler.Parser.Done += d => r.Done = d;
         handler.Parser.Failed += (message, code) => (failure, status) = (message, code);
         var timer = Stopwatch.StartNew();
+        var lost = false;
+        if (_streams++ == 0)
+            _silence = 0;
+        var losses = _losses;
         try
         {
             var op = request.SendWebRequest();
-            while (!op.isDone)
+            for (long received = 0; !op.isDone;)
+            {
                 await Task.Yield();
+                Listen(handler.Received != received);
+                received = handler.Received;
+                var patience = received > 0 ? silenceSeconds : Math.Max(silenceSeconds, FirstLineSeconds);
+                if (r.Done != null || (_silence < patience && losses == _losses))
+                    continue;
+                if (losses == _losses)
+                    _losses++;  // the other streams end now too
+                lost = true;
+                request.Abort();
+                break;
+            }
         }
         catch (InvalidOperationException e)
         {
@@ -174,10 +212,21 @@ public class EdgeClient
             r.Error = e.Message;
             return r;
         }
+        finally
+        {
+            _streams--;
+        }
         timer.Stop();
         r.RoundTripMs = timer.Elapsed.TotalMilliseconds;
         r.BytesDown = (int)handler.Received;
         r.StatusCode = status != 0 ? status : request.responseCode;
+        r.SilentMs = _silence * 1e3;
+        if (r.Done == null && lost)
+        {
+            r.ConnectionFailed = true;
+            r.Error = FormattableString.Invariant($"the server has been silent for {_silence:F1} s") + UnreachableHint;
+            return r;
+        }
         if (r.Done == null)
         {
             var detail = failure ?? ErrorDetail(handler.Parser.Rest);
@@ -201,6 +250,31 @@ public class EdgeClient
         r.ChamferL2 = d2.chamfer_l2;
         r.Ok = true;
         return r;
+    }
+
+    /// <summary>POST /condition: the encoder's output for a sketch, little-endian fp16, and the weights it belongs to;
+    /// null when the server does not answer.</summary>
+    public async Task<(byte[] fp16, string package)> ConditionAsync(byte[] png, string objectId)
+    {
+        var url = $"{BaseUrl}/condition?object_id={UnityWebRequest.EscapeURL(objectId)}";
+        using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
+        {
+            uploadHandler = new UploadHandlerRaw(png) { contentType = "image/png" },
+            downloadHandler = new DownloadHandlerBuffer(), timeout = 30
+        };
+        try
+        {
+            var op = request.SendWebRequest();
+            while (!op.isDone)
+                await Task.Yield();
+        }
+        catch (InvalidOperationException)
+        {
+            return (null, "");
+        }
+        return request.result == UnityWebRequest.Result.Success
+            ? (request.downloadHandler.data, request.GetResponseHeader("X-Package") ?? "")
+            : (null, "");
     }
 
     string UnreachableHint => $"\nIs the server running and reachable at {BaseUrl}? On the PC: EdgeControl.exe, page Sessione " +

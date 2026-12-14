@@ -220,6 +220,15 @@ sealed class SummaryView : Control
         TextRenderer.DrawText(g, Folder, Theme.Small, new Point(x + title.Width + Theme.S(12), title.Height - Theme.LineHeight(Theme.Small) - Theme.S(4)),
                               Theme.Muted, Theme.Sheet, flags);
         int y = title.Height + Theme.S(10), rx = 0;
+        // the space between two readings: less when there are many, so that the last one stays in the page
+        int WidthOf((string Value, string Unit, string Caption) r)
+        {
+            int v = TextRenderer.MeasureText(r.Value, Theme.Big, Size.Empty, TextFormatFlags.NoPadding).Width;
+            int u = string.IsNullOrEmpty(r.Unit) ? 0 : TextRenderer.MeasureText(r.Unit, Theme.Heading, Size.Empty, TextFormatFlags.NoPadding).Width + Theme.S(3);
+            return Math.Max(v + u, TextRenderer.MeasureText(r.Caption, Theme.Small, Size.Empty, TextFormatFlags.NoPadding).Width);
+        }
+        int space = Readings.Length < 2 ? 0 : (Width - Readings.Sum(WidthOf)) / (Readings.Length - 1);
+        space = Math.Max(Theme.S(8), Math.Min(Theme.S(26), space));
         foreach (var (value, unit, caption) in Readings)
         {
             var v = TextRenderer.MeasureText(value, Theme.Big, Size.Empty, TextFormatFlags.NoPadding);
@@ -230,7 +239,7 @@ sealed class SummaryView : Control
                 TextRenderer.DrawText(g, unit, Theme.Heading, new Point(rx + v.Width + Theme.S(3), y + v.Height - u.Height - Theme.S(2)),
                                       Theme.Muted, Theme.Sheet, flags);
             TextRenderer.DrawText(g, caption, Theme.Small, new Point(rx, y + v.Height + Theme.S(1)), Theme.Muted, Theme.Sheet, flags);
-            rx += Math.Max(v.Width + (u.Width > 0 ? u.Width + Theme.S(3) : 0), c.Width) + Theme.S(26);
+            rx += Math.Max(v.Width + (u.Width > 0 ? u.Width + Theme.S(3) : 0), c.Width) + space;
         }
     }
 }

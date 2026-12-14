@@ -53,7 +53,7 @@ public class SceneObject : MonoBehaviour
     SketchCard _sketch;           // null if there is no sketch
     bool _useSketch;              // placeholder shown and representation sent: the sketch (if any) or the points
     ObjectLabel _label;           // null when labels are off
-    GrowingMesh _growing;         // the mesh being streamed by the edge, null otherwise
+    MeshSequence _sequence;       // the mesh being generated, or left half-way by an edge that was lost; null otherwise
     bool _partial;                // the mesh shown is what a failed stream left (time budget): incomplete
     byte[] _cachedGlb;            // last mesh received, kept only if the scene caches meshes
     float[] _cachedTriangles;     // or the last one generated on the headset (MeshPad's frame or the object's), likewise
@@ -83,8 +83,26 @@ public class SceneObject : MonoBehaviour
     public int CachedBytes => (_cachedGlb?.Length ?? 0) + (_cachedTriangles?.Length ?? 0) * sizeof(float);
     public double LastLoadMs => _loader != null ? _loader.LastLoadMs : 0;
 
-    /// <summary>Tokens of the mesh being streamed by the edge, 0 when none is.</summary>
-    public int StreamedTokens => _growing?.Tokens ?? 0;
+    /// <summary>Tokens of the mesh being generated piece by piece, 0 when none is.</summary>
+    public int StreamedTokens => _sequence?.Ids.Count ?? 0;
+
+    /// <summary>The edge was lost in the middle of this mesh: its pieces wait for the headset, or for the edge again.</summary>
+    public bool Interrupted => state == State.Failed && LastFailure == Failure.Connection && StreamedTokens > 0;
+
+    /// <summary>Interrupted when only the edge's last word was missing: all its tokens are here.</summary>
+    public bool InterruptedAtTheEnd => Interrupted && _sequence.Ended;
+
+    /// <summary>Pieces of an unfinished mesh are shown instead of the placeholder.</summary>
+    bool ShowsPieces => _sequence != null && _sequence.Growing.Triangles > 0;
+
+    /// <summary>The headset could not finish this object: only the edge is asked for it.</summary>
+    public bool ReserveFailed { get; private set; }
+
+    /// <summary>When the first piece of the mesh was shown (Time.realtimeSinceStartupAsDouble), -1 if none was.</summary>
+    public double FirstPieceAt { get; private set; } = -1;
+
+    /// <summary>How long the edge had been silent when it was given up as lost, in ms.</summary>
+    public double SilentMs { get; private set; }
 
     /// <summary>The mesh shown is incomplete: the server gave up on it in the middle.</summary>
     public bool ShowsPartialMesh => _partial;
@@ -141,7 +159,7 @@ public class SceneObject : MonoBehaviour
     public void UseSketch(bool sketch)
     {
         _useSketch = sketch;
-        if (state != State.MeshReady && !_partial)
+        if (state != State.MeshReady && !_partial && !ShowsPieces)
             ShowPlaceholder();
     }
 
@@ -164,6 +182,8 @@ public class SceneObject : MonoBehaviour
     /// <summary>Drops the kept mesh: it was made from the other representation, or by another model.</summary>
     public void ForgetCachedMesh()
     {
+        if (Interrupted)
+            ForgetPieces();
         _cachedGlb = null;
         _cachedTriangles = null;
     }
@@ -205,6 +225,84 @@ public class SceneObject : MonoBehaviour
         return result;
     }
 
+    void ForgetPieces()
+    {
+        _sequence = null;
+        _loader.Clear();
+        ShowPlaceholder();
+    }
+
+    /// <summary>The edge is lost: the headset generates the mesh, going on from the pieces the edge had sent (from the
+    /// beginning if there are none). They stay in view meanwhile. onFirst is called with its first new tokens.</summary>
+    public async Task<OnDevice.DeviceResult> ReconstructOnReserveAsync(OnDevice.OnDeviceReconstructor reserve, bool keep,
+                                                                       Action onFirst)
+    {
+        state = State.Requesting;
+        _partial = false;
+        var total = Stopwatch.StartNew();
+        var sequence = _sequence ??= new MeshSequence();
+        var received = sequence.Ids.ToArray();
+        var seen = received.Length;
+        if (seen == 0)
+            StartPieces();
+        void Take(OnDevice.Generation g)
+        {
+            if (g.Tokens.Count == seen)
+                return;
+            if (seen == received.Length)
+                onFirst?.Invoke();
+            seen = sequence.Add(seen, g.Tokens.GetRange(seen, g.Tokens.Count - seen));
+        }
+        var result = await reserve.ReconstructAsync(DeviceInput, Take, received);
+        if (this == null)
+            return null;
+        if (!result.Ok)
+        {
+            // asked to the edge again when it is back; the pieces stay
+            ReserveFailed = true;
+            SetFailed(Failure.Connection, $"on the headset: {result.Error}");
+            Debug.LogWarning($"[SceneObject] {objectId}: {result.Error} (on the headset, {received.Length} tokens from the edge)");
+            return result;
+        }
+        Take(result.Last);
+        var triangles = sequence.Growing.Finished();
+        var model = reserve.Settings.Display + (received.Length > 0 ? ", finished on the headset" : " on the headset");
+        ShowFinished(triangles, new MeshInfo
+        {
+            Model = model, Triangles = triangles.Length / 9, Seconds = total.Elapsed.TotalSeconds,
+            FScore = double.NaN, Precision = double.NaN, Recall = double.NaN, ChamferL2 = double.NaN
+        }, keep);
+        return result;
+    }
+
+    /// <summary>A mesh generated piece by piece is complete: its triangles in the object's frame take the pieces' place.</summary>
+    void ShowFinished(float[] triangles, MeshInfo info, bool keep)
+    {
+        _sequence = null;
+        LastError = "";
+        LastFailure = Failure.None;
+        FailedAttempts = 0;
+        NotServedByChoice = false;
+        ReserveFailed = false;
+        _loader.ShowMesh(OnDevice.OnDeviceReconstructor.BuildMesh(triangles, true), objectId);
+        Info = info;
+        ShowMesh(false);
+        if (!keep)
+            return;
+        _cachedTriangles = triangles;
+        _cachedObjectFrame = true;
+        _cachedModel = info.Model;
+    }
+
+    /// <summary>A new mesh starts: nothing of it is shown yet.</summary>
+    void StartPieces()
+    {
+        _loader.Clear();
+        ShowPlaceholder();
+        FirstPieceAt = -1;
+        _askedAt = Time.realtimeSinceStartupAsDouble;
+    }
+
     void ShowDeviceMesh(float[] triangles, bool objectFrame, string model, double seconds, bool fromCache)
     {
         _loader.ShowMesh(OnDevice.OnDeviceReconstructor.BuildMesh(triangles, objectFrame), objectId);
@@ -218,15 +316,17 @@ public class SceneObject : MonoBehaviour
     }
 
     /// <summary>Sends the cloud, or the sketch, to the edge and shows the mesh that comes back. Returns the timings, or
-    /// null. stream: a sketch's mesh is shown while it is generated (the server says it can in /health).</summary>
-    public async Task<EdgeTimingLog.Row?> ReconstructAsync(EdgeClient client, string source, bool keepGlb, bool stream = false)
+    /// null. stream: a sketch's mesh is shown while it is generated (the server says it can in /health); silenceSeconds:
+    /// without anything from the server for this long it is lost.</summary>
+    public async Task<EdgeTimingLog.Row?> ReconstructAsync(EdgeClient client, string source, bool keepGlb, bool stream = false,
+                                                           double silenceSeconds = 10)
     {
         state = State.Requesting;
         _partial = false;
         var total = Stopwatch.StartNew();
         var sketch = UsesSketch;
         if (stream && sketch)
-            return await ReconstructStreamedAsync(client, source, keepGlb, total);
+            return await ReconstructStreamedAsync(client, source, keepGlb, total, silenceSeconds);
         var body = sketch ? _sketchPng : PointCloudIO.ToBytes(_pointsGltf);
         var prepareMs = total.Elapsed.TotalMilliseconds;
         var response = await (sketch ? client.ReconstructSketchAsync(body, objectId)
@@ -273,83 +373,82 @@ public class SceneObject : MonoBehaviour
     /// <summary>The mesh while it is generated: the tokens the server sends after each decoder pass become triangles in
     /// GrowingMesh (Update shows them, the sketch stays until the first one); at the end the same triangles in the
     /// mesh's frame, with the server's exact transform, as the finished mesh. A server that gives up in the middle
-    /// (time budget) leaves what it made, marked incomplete.</summary>
-    async Task<EdgeTimingLog.Row?> ReconstructStreamedAsync(EdgeClient client, string source, bool keep, Stopwatch total)
+    /// (time budget) leaves what it made, marked incomplete; one that is lost leaves it for the headset, or for itself
+    /// when it is back (it then repeats the same tokens: the pieces shown stay).</summary>
+    async Task<EdgeTimingLog.Row?> ReconstructStreamedAsync(EdgeClient client, string source, bool keep, Stopwatch total,
+                                                            double silenceSeconds)
     {
-        _loader.Clear();
-        ShowPlaceholder();
-        var growing = _growing = new GrowingMesh();
-        _firstPieceMs = double.NaN;
-        _streamClock = total;
-        var response = await client.ReconstructSketchStreamAsync(_sketchPng, objectId, growing.Add);
+        var asked = Time.realtimeSinceStartupAsDouble;
+        if (_sequence == null)
+        {
+            _sequence = new MeshSequence();
+            StartPieces();
+        }
+        var sequence = _sequence;
+        var at = 0;  // the edge always starts from the beginning: what is already here is not shown again
+        var response = await client.ReconstructSketchStreamAsync(_sketchPng, objectId, ids => at = sequence.Add(at, ids), silenceSeconds);
         if (this == null)  // Play mode stopped while waiting
             return null;
-        _growing = null;
         if (!response.Ok)
         {
             var kind = Classify(response);
             SetFailed(kind, response.Error);
             NotServedByChoice = response.StatusCode == 409;
-            if (growing.Update(double.PositiveInfinity))  // the last pieces, not shown yet
-                _loader.ShowGrowing(growing.Mesh, growing.Triangles);
-            if (kind == Failure.TooSlow && growing.Triangles > 0)
+            SilentMs = response.SilentMs;
+            ShowPieces(double.PositiveInfinity);  // the last ones, not shown yet
+            var triangles = sequence.Growing.Triangles;
+            if (kind == Failure.TooSlow && triangles > 0)
             {
-                HidePlaceholder();
                 _partial = true;  // the same sketch would end the same way: what arrived stays, and it is not asked again
+                _sequence = null;
                 if (_label != null)
-                    _label.Show($"<b>{objectId}</b>  incomplete\n{growing.Triangles} triangles\n" +
+                    _label.Show($"<b>{objectId}</b>  incomplete\n{triangles} triangles\n" +
                                 "<color=#a0a0a0>the server gave up (time limit)</color>");
             }
-            else
-            {
-                _loader.Clear();
-                ShowPlaceholder();
-            }
+            else if (kind != Failure.Connection)
+                ForgetPieces();
             if (NotServedByChoice)
                 Debug.Log($"[SceneObject] {objectId}: not served by this server, stays as a sketch ({response.Error})");
+            else if (kind == Failure.Connection)
+                Debug.LogWarning($"[SceneObject] {objectId}: edge lost after {sequence.Ids.Count} tokens: {response.Error}");
             else
                 Debug.LogError($"[SceneObject] {objectId}: {response.Error} ({LastFailure}{(WillRetry ? "" : ", not retried")})");
             return null;
         }
         var d = response.Done;
-        var triangles = growing.Finished(d.raw_triangles, d.centre, d.scale);
-        LastError = "";
-        LastFailure = Failure.None;
-        FailedAttempts = 0;
-        NotServedByChoice = false;
-        _loader.ShowMesh(OnDevice.OnDeviceReconstructor.BuildMesh(triangles, true), objectId);
-        total.Stop();
-        Info = new MeshInfo
+        ShowFinished(sequence.Growing.Finished(d.raw_triangles, d.centre, d.scale), new MeshInfo
         {
             Model = response.ModelLabel, Triangles = d.triangles, Seconds = total.Elapsed.TotalSeconds,
             Together = response.BatchMax, FScore = response.FScore, Precision = response.Precision,
             Recall = response.Recall, ChamferL2 = response.ChamferL2
-        };
-        ShowMesh(false);
-        if (keep)
-        {
-            _cachedTriangles = triangles;
-            _cachedObjectFrame = true;
-            _cachedModel = response.ModelLabel;
-        }
+        }, keep);
+        total.Stop();
         return EdgeTimingLog.From(objectId, source, 0, response, d.triangles, _loader.LastLoadMs, 0,
-                                  total.Elapsed.TotalMilliseconds, _firstPieceMs);
+                                  total.Elapsed.TotalMilliseconds,
+                                  FirstPieceAt < 0 ? double.NaN : Math.Max(0, (FirstPieceAt - asked) * 1e3));
     }
 
-    double _firstPieceMs;       // from the request to the first piece shown, NaN until then
-    Stopwatch _streamClock;
+    double _askedAt;  // when this mesh was asked for the first time
 
     void Update()
     {
-        if (_growing == null || !_growing.Update(Time.realtimeSinceStartupAsDouble))
+        if (state == State.Requesting && _sequence != null)
+            ShowPieces(Time.realtimeSinceStartupAsDouble);
+    }
+
+    /// <summary>The new pieces, if any, in the mesh shown.</summary>
+    void ShowPieces(double now)
+    {
+        var growing = _sequence?.Growing;
+        if (growing == null || !growing.Update(now))
             return;
-        if (double.IsNaN(_firstPieceMs))
+        if (FirstPieceAt < 0)
         {
-            _firstPieceMs = _streamClock.Elapsed.TotalMilliseconds;
+            FirstPieceAt = Time.realtimeSinceStartupAsDouble;
             HidePlaceholder();
-            Debug.Log(FormattableString.Invariant($"[Progress] {objectId}: first piece after {_firstPieceMs / 1000:F2} s"));
+            Debug.Log(FormattableString.Invariant($"[Progress] {objectId}: first piece after {FirstPieceAt - _askedAt:F2} s"));
         }
-        _loader.ShowGrowing(_growing.Mesh, _growing.Triangles);
+        _loader.ShowGrowing(growing.Mesh, growing.Triangles);
     }
 
     /// <summary>Shows the mesh received (or generated) earlier again, without asking the edge.</summary>
@@ -381,7 +480,7 @@ public class SceneObject : MonoBehaviour
         LastError = "";
         LastFailure = Failure.None;
         FailedAttempts = 0;
-        NotServedByChoice = false;
+        NotServedByChoice = ReserveFailed = false;
     }
 
     void SetFailed(Failure kind, string error)
@@ -410,6 +509,7 @@ public class SceneObject : MonoBehaviour
     {
         _loader.Clear();
         _partial = false;
+        _sequence = null;
         state = State.PointsOnly;
         ShowPlaceholder();
         if (_label != null)

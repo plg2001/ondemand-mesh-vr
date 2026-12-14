@@ -25,6 +25,8 @@ Protocol
                                           application/x-ndjson, the mesh while it is generated (see below)
     GET  /shapes                          point clouds stored on the edge (data/inputs/manifest.json)
     GET  /shapes/{name}/points?points=N   float32 xyz of a stored cloud (scenario: the edge holds the scene)
+    POST /condition                       body = a sketch: the encoder's output for it (fp16, X-Rows x X-Hidden; when /health
+                                          "condition" is true): what the headset needs to go on when this server is lost
     GET  /shapes/{name}/mesh?points=N     .glb reconstructed from a stored cloud
     GET  /requests?since=<unix time>      CSV of the requests logged since then (sessions on another PC fetch it)
     GET  /meshes/{file}                   a mesh saved with --save-meshes
@@ -161,6 +163,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                   description="Sparse point cloud in, reconstructed mesh (.glb) out.")
     model_lock = asyncio.Lock()  # one reconstruction at a time: the model owns the GPU
     streams = bool(getattr(backend, "streams", False))  # POST /reconstruct?...&stream=1: the mesh while it grows
+    conditions = hasattr(backend, "condition")  # POST /condition: the encoder's output, for a model on the headset
     batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
     streams_running: set = set()  # keeps the tasks of streamed requests referenced until they end
     log = RequestLog(log_csv)
@@ -368,7 +371,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             "object": now["object"], "elapsed_s": round(time.time() - now["started"], 1),
             "steps": backend.progress().get("steps") if hasattr(backend, "progress") else None}
         return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label, "current": current,
-                "stream": streams,
+                "stream": streams, "condition": conditions,
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
@@ -404,6 +407,24 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             raise HTTPException(400, str(e)) from e
         return await reconstruct_and_reply(xyz, normals, source="client", object_id=object_id, seed=seed,
                                            bytes_in=len(body), request=request)
+
+    @app.post("/condition", response_class=Response,
+              responses={200: {"content": {"application/octet-stream": {}}, "description": "fp16, rows x hidden"}})
+    async def condition(request: Request, object_id: str = "") -> Response:
+        """Body: a sketch (image file). The encoder's output for it, little-endian fp16, X-Rows x X-Hidden: with it the
+        decoder on the headset can go on when this server disappears. X-Package: the weights it belongs to. Encoded
+        once per sketch, as for /reconstruct."""
+        if not conditions:
+            raise HTTPException(400, "this server has no conditions to give (it does with MeshInPainting and --batch)")
+        try:
+            strokes = decode_sketch(await request.body())
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from e
+        cond, _ = await asyncio.to_thread(backend.condition, strokes)
+        values = cond.float().cpu().numpy().astype("<f2")
+        return Response(content=values.tobytes(), media_type="application/octet-stream",
+                        headers={"X-Rows": str(values.shape[0]), "X-Hidden": str(values.shape[1]),
+                                 "X-Package": str(backend.manifest.get("id", ""))})
 
     @app.get("/requests", response_class=PlainTextResponse)
     async def requests_since(since: float = 0.0) -> PlainTextResponse:

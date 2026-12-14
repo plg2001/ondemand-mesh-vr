@@ -179,6 +179,32 @@ static class SelfTest
             Expect(live.Generating.Count == 1 && live.Generating[0].Id == "lamp_01", $"{live.Generating.Count} generating");
             Expect(Math.Abs(live.FirstMedian.Value - 0.65) < 1e-9, $"median {live.FirstMedian}");
         }));
+        Add("live_the_headset_takes_over", _ => WithFolder(dir =>
+        {
+            // the edge is lost: its meshes wait (not failures) and the headset finishes them one at a time
+            var events = Path.Combine(dir, "events.jsonl");
+            File.WriteAllText(events, string.Join("\n",
+                "{\"t\": 100.0, \"object\": \"chair_01\", \"event\": \"requested\", \"where\": \"edge\"}",
+                "{\"t\": 100.0, \"object\": \"bench_01\", \"event\": \"requested\", \"where\": \"edge\"}",
+                "{\"t\": 100.2, \"object\": \"chair_01\", \"event\": \"first\", \"first_s\": 0.2}",
+                "{\"t\": 105.0, \"object\": \"chair_01\", \"event\": \"failed\", \"seconds\": 5.0, \"error\": \"Failed to receive data (the headset goes on)\"}",
+                "{\"t\": 105.0, \"object\": \"bench_01\", \"event\": \"failed\", \"seconds\": 5.0, \"error\": \"Failed to receive data (the headset goes on)\"}",
+                "{\"t\": 105.1, \"object\": \"chair_01\", \"event\": \"requested\", \"where\": \"headset\", \"edge_tokens\": 300}", ""));
+            double now = 105.1;
+            var live = new SessionLive(dir, "com.x", new[] { "chair_01", "bench_01" }) { Clock = () => now };
+            live.Poll();
+            now = 109;
+            var chair = live.Objects["chair_01"];
+            Expect(chair.State == "generating" && chair.OnHeadset && chair.First == 0.2, $"chair {chair.State} {chair.OnHeadset} {chair.First}");
+            Expect(live.Objects["bench_01"].State == "queued", $"bench {live.Objects["bench_01"].State}");
+            Expect(live.Generating.Count == 1 && Math.Abs(live.ElapsedOf(chair) - 9) < 0.01, $"since the first request: {live.ElapsedOf(chair)}");
+            File.AppendAllText(events, "{\"t\": 120.0, \"object\": \"chair_01\", \"event\": \"done\", \"seconds\": 14.9, \"triangles\": 184, \"tokens\": 873}\n" +
+                                       "{\"t\": 120.5, \"object\": \"bench_01\", \"event\": \"requested\", \"where\": \"edge\"}\n");
+            now = 121;
+            live.Poll();
+            Expect(chair.State == "done" && Math.Abs(chair.Seconds.Value - 20) < 0.01, $"chair {chair.State} {chair.Seconds}");
+            Expect(!live.Objects["bench_01"].OnHeadset, "the edge is back: not the headset's");
+        }));
         Add("live_replay_from_events", _ => WithFolder(dir =>
         {
             // a saved Edge session: replayed from the events it recorded
@@ -236,6 +262,29 @@ static class SelfTest
                                "--server-args=--backend model --model meshpad --time-budget-s 300" };
             Expect(args.SequenceEqual(want), string.Join(" | ", args));
         });
+        Add("settings_reserve_on_the_headset", _ => WithFolder(dir =>
+        {
+            var s = new SessionSettings { Where = "edge", Link = "wifi", EdgeBackend = "model", EdgeModel = "meshinpainting" };
+            Expect(s.EdgeSessionCommand().Contains("--reserve") && !s.EdgeSessionCommand().Any(a => a.StartsWith("--edge-off-after")), Cmd.Join(s.EdgeSessionCommand()));
+            s.EdgeOffOn = true;
+            s.EdgeOffAfter = 5;
+            Expect(s.EdgeSessionCommand().Contains("--edge-off-after=5"), Cmd.Join(s.EdgeSessionCommand()));
+            s.ReserveOn = false;  // the server may be switched off without a reserve too: what happens then
+            Expect(!s.EdgeSessionCommand().Contains("--reserve") && s.EdgeSessionCommand().Contains("--edge-off-after=5"), Cmd.Join(s.EdgeSessionCommand()));
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(!again.ReserveOn, "the choice was not kept");
+            Expect(!again.EdgeOffOn, "a planned outage must not outlive its session");
+            s.ReserveOn = true;
+            s.BatchOn = false;
+            Expect(!s.EdgeSessionCommand().Contains("--reserve"), "no reserve without the engine that streams");
+            s.EdgeModel = "meshpad";
+            Expect(!s.CanReserve, "MeshPad has no reserve");
+            // the reserve's ondevice.json is not a choice of «Visore da solo»
+            var before = new SessionSettings { HeadsetModel = "fastmesh" };
+            Expect(!before.AlignTo("{\"model\": \"meshinpainting\", \"reserve\": true, \"backend\": \"cpu\"}") && before.HeadsetModel == "fastmesh", before.HeadsetModel);
+        }));
         Add("settings_edge_batch_for_meshinpainting", _ =>
         {
             string Args(string model, string variant) =>
@@ -355,6 +404,16 @@ static class SelfTest
             Expect(report.Fps.Count > 100 && report.Spans.Count == 6, $"{report.Fps.Count} fps, {report.Spans.Count} spans");
             Expect(report.FirstS == null && Math.Abs(report.TotalS.Value - report.Objects.Sum(o => o.Seconds.Value)) < 0.1,
                    $"first {report.FirstS}, total {report.TotalS}");  // one at a time: the total is the sum
+        });
+        Add("session_end_can_be_asked_again_when_saving_is_slow", _ =>
+        {
+            bool Can(SessionRunner.Phase state, double seconds, bool discarding = false) =>
+                SessionRunner.CanEndAfter(state, discarding, TimeSpan.FromSeconds(seconds));
+            Expect(Can(SessionRunner.Phase.Running, 0), "a running session cannot be ended");
+            Expect(!Can(SessionRunner.Phase.Ending, 5), "the button is on while the session is being saved");
+            Expect(Can(SessionRunner.Phase.Ending, 25), "a stuck saving leaves the button off for ever");
+            Expect(!Can(SessionRunner.Phase.Ending, 25, true), "a session being discarded can be ended");
+            Expect(!Can(SessionRunner.Phase.Idle, 1e6), "the button is on without a session");
         });
         Add("setup_steps_parse", _ =>
         {

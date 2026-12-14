@@ -14,7 +14,8 @@ namespace OnDevice
 {
     /// <summary>
     /// ondevice.json in Application.persistentDataPath, written by tools/quest/quest.py ondevice push (EdgeControl:
-    /// page Sul visore): when it is there the app generates the meshes by itself, with no edge server.
+    /// page Sul visore): when it is there the app generates the meshes by itself, with no edge server. With "reserve" the
+    /// app uses the edge server, and the model on the headset takes over only when the server disappears.
     /// </summary>
     [Serializable]
     public class OnDeviceSettings
@@ -25,7 +26,9 @@ namespace OnDevice
         public string package = "ondevice/meshpad";  // relative to persistentDataPath, or an absolute folder (Editor)
         public string backend = "gpu";               // gpu | cpu
         public string precision = "fp16";            // decoder weights in memory: fp16 | fp32
-        public string encoder = "start";             // start (all objects at load, then freed) | demand | pc
+        public string encoder = "start";             // start (all objects at load, then freed) | demand | pc | edge (reserve: the server sends its output)
+        public bool reserve;                         // MeshInPainting: the edge generates, the headset goes on without it when it is lost
+        public float frame_ms = 4;                   // main-thread time per frame to queue a decoder pass (0 = the whole pass at once)
         public bool speculator = true;               // MeshPad only
         public bool sync_readback;
         public int max_new_tokens = 4000;
@@ -53,7 +56,7 @@ namespace OnDevice
         /// <summary>The file on the headset, or null: the app then uses the edge server.</summary>
         public static OnDeviceSettings Load()
         {
-            var path = Path.Combine(Application.persistentDataPath, FileName);
+            var path = CsvLog.PathOf(FileName);
             try
             {
                 if (!File.Exists(path))
@@ -61,6 +64,7 @@ namespace OnDevice
                 var s = JsonUtility.FromJson<OnDeviceSettings>(File.ReadAllText(path));
                 Debug.Log($"[OnDevice] {path}: {s.model}, {s.backend}, {s.precision}, encoder {s.encoder}, " +
                           $"speculator {s.speculator}, at most {s.max_new_tokens} tokens / {s.time_budget_s:F0} s, " +
+                          (s.reserve ? "only when the edge server is lost, " : "") +
                           $"objects {(s.objects == null || s.objects.Length == 0 ? "all" : string.Join(", ", s.objects))}" +
                           (s.all_objects ? ", all of them one after the other, in view or not" : ""));
                 return s;
@@ -140,6 +144,32 @@ namespace OnDevice
 
         bool Points => Settings.InputKind == "points";
 
+        /// <summary>The package's manifest has been read (LoadAsync): only now can a condition be told to be its own.</summary>
+        public bool KnowsPackage => _rt != null;
+
+        /// <summary>The object can be generated without its encoder: its output is already here.</summary>
+        public bool HasCondition(string objectId) => _conds.ContainsKey(objectId);
+
+        /// <summary>The encoder's output for an object's sketch, computed by the edge server (encoder "edge"); also while
+        /// the decoder is still loading, so that it is here if the edge is lost meanwhile. False: not this package's
+        /// (other weights on the server).</summary>
+        public bool SetCondition(string objectId, float[] cond, string package)
+        {
+            if (_rt == null || package != _rt.PackageId)
+                return false;
+            _conds[objectId] = new Conditions { Cond = cond };
+            return true;
+        }
+
+        /// <summary>Takes a sketch's condition from an earlier run, if the edge sent it then.</summary>
+        public bool LoadCondition(ObjectInput o)
+        {
+            if (_rt == null || o.Sketch == null)
+                return false;
+            var cond = ConditionStore.Load(_rt.PackageId, o.Sketch);
+            return cond != null && SetCondition(o.Id, cond, _rt.PackageId);
+        }
+
         /// <summary>The object's input as the encoder takes it: MeshPad's sketch, or the points models' cloud.</summary>
         static bool HasInput(ObjectInput o, bool points) => points ? o.Points != null && o.Points.Length >= 9 : o.Sketch != null;
 
@@ -179,7 +209,7 @@ namespace OnDevice
                             };
                     OnDeviceLog.AppendLoad(s, "conditions", t.Elapsed.TotalSeconds, f.DataBytes, "", $"{_conds.Count} objects");
                 }
-                else
+                else if (s.encoder != "edge")
                 {
                     Info = "loading the encoder";
                     var t = Stopwatch.StartNew();
@@ -205,6 +235,16 @@ namespace OnDevice
                 var d = Stopwatch.StartNew();
                 await _rt.LoadDecoderAsync(ct);
                 OnDeviceLog.AppendLoad(s, "decoder", d.Elapsed.TotalSeconds, _rt.DecoderBytes, "", "");
+                if (s.reserve)  // the memory and the first run of every part now, not when the server has just been lost
+                {
+                    d.Restart();
+                    var g = await _rt.GenerateAsync(new float[_rt.CondLength * _rt.Hidden], new GenerateOptions
+                    {
+                        Greedy = true, MaxNewTokens = 6, Speculator = true, FrameMs = s.frame_ms
+                    }, null, ct);
+                    OnDeviceLog.AppendLoad(s, "warm-up", d.Elapsed.TotalSeconds, 0, "",
+                        FormattableString.Invariant($"main thread held {g.LongestHoldMs:F0} ms at most"));
+                }
                 ReadySeconds = _sinceStart.Elapsed.TotalSeconds;
                 OnDeviceLog.AppendLoad(s, "ready", ReadySeconds, WeightBytes, "",
                                        double.IsNaN(OnDeviceLog.RssMb()) ? "" : $"rss {OnDeviceLog.RssMb():F0} MB");
@@ -281,8 +321,10 @@ namespace OnDevice
             return PointInput.ToObject(g.Triangles, f.center, f.scale, _rt.PointsFrame.OutputScale);
         }
 
-        /// <summary>One object's mesh; progress is called after every decoder pass.</summary>
-        public async Task<DeviceResult> ReconstructAsync(ObjectInput input, Action<Generation> progress)
+        /// <summary>One object's mesh; progress is called after every decoder pass. resume: the tokens the edge server had
+        /// sent of it before it was lost, from which the generation goes on.</summary>
+        public async Task<DeviceResult> ReconstructAsync(ObjectInput input, Action<Generation> progress,
+                                                         IReadOnlyList<int> resume = null)
         {
             var s = Settings;
             var objectId = input.Id;
@@ -316,6 +358,8 @@ namespace OnDevice
                     if (Points && !_frames.ContainsKey(objectId))
                         _frames[objectId] = (prepare.Center, prepare.Scale);
                 }
+                if (cond.Cond.Length != _rt.CondLength * _rt.Hidden)
+                    throw new InvalidDataException($"{objectId}: {cond.Cond.Length} values in its condition, {_rt.CondLength * _rt.Hidden} expected");
                 // greedy: the same sequence again; FastMesh: one attempt, as the server
                 var attempts = _greedy || _rt.IsFastMesh ? 1 : Math.Max(1, s.attempts);
                 for (var a = 1; a <= attempts; a++)
@@ -325,7 +369,7 @@ namespace OnDevice
                         Seed = (ulong)(s.seed + a - 1), Greedy = _greedy,
                         MaxNewTokens = Math.Min(s.max_new_tokens, _rt.MaxNewTokens),  // the model's own limit too
                         Speculator = s.speculator, SyncReadback = s.sync_readback, TopK = _topK, TopP = _topP,
-                        Temperature = _temperature,
+                        Temperature = _temperature, Resume = resume, FrameMs = s.frame_ms,
                         TimeBudgetSeconds = Math.Max(1, s.time_budget_s - total.Elapsed.TotalSeconds)
                     };
                     Current = null;
@@ -463,7 +507,7 @@ namespace OnDevice
                    "timestamp,object,model,backend,precision,encoder,speculator,sync_readback,attempt,seed,prepare_ms," +
                    "encoder_ms,prefill_ms,decode_ms,speculator_ms,steps,tokens,mesh_tokens,tokens_per_s,step_ms_p50,step_ms_p90," +
                    "cache_positions,triangles,detokenize_error,truncated,timed_out,shown,total_ms,rss_mb,mesh_file," +
-                   "vertices,refine_ms,faces_ms",
+                   "vertices,refine_ms,faces_ms,resumed,resume_ms,held_ms,longest_hold_ms",
                    string.Join(",", Now, objectId, s.model, s.backend, s.precision, s.encoder,
                                B(g.SpeculatorUsed), B(s.sync_readback), attempt.ToString(Inv),
                                g.Seed.ToString(Inv), F(prepareMs), F(encoderMs), F(g.PrefillMs), F(g.DecodeMs),
@@ -472,13 +516,14 @@ namespace OnDevice
                                F(g.StepPercentile(0.9)), g.CachePositions.ToString(Inv),
                                ((g.Triangles?.Length ?? 0) / 9).ToString(Inv), B(g.DetokenizeError), B(g.Truncated),
                                B(g.TimedOut), B(shown), F(totalMs), F(RssMb(), "F0"), meshFile,
-                               g.Vertices.ToString(Inv), F(g.RefineMs), F(g.FacesMs)));
+                               g.Vertices.ToString(Inv), F(g.RefineMs), F(g.FacesMs), g.Resumed.ToString(Inv),
+                               F(g.ResumeMs), F(g.HeldMs), F(g.LongestHoldMs)));
 
         /// <summary>The triangles as OBJ (3 vertices per face): yyyyMMdd_HHmmss_object_aN.obj, in MeshPad's frame, or in
         /// the object's frame for the points models (its header line says which).</summary>
         public static string SaveObj(OnDeviceSettings s, string objectId, int attempt, float[] tri)
         {
-            var dir = Path.Combine(Application.persistentDataPath, Meshes);
+            var dir = CsvLog.PathOf(Meshes);
             var name = $"{DateTime.Now:yyyyMMdd_HHmmss}_{objectId}_a{attempt}.obj";
             try
             {

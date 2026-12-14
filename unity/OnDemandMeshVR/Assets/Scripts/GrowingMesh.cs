@@ -99,6 +99,25 @@ public sealed class GrowingMesh
         return triangles;
     }
 
+    /// <summary>The finished mesh when there is no server to say how to place it: as its canonical() does, the box
+    /// centred and its longest side 1. Empty without triangles.</summary>
+    public float[] Finished()
+    {
+        Look();
+        double[] lo = { double.MaxValue, double.MaxValue, double.MaxValue }, hi = { double.MinValue, double.MinValue, double.MinValue };
+        foreach (var f in _kept)
+            for (var i = 0; i < 9; i++)
+            {
+                var x = Decoder.Triangles[9 * f + i];
+                lo[i % 3] = Math.Min(lo[i % 3], x);
+                hi[i % 3] = Math.Max(hi[i % 3], x);
+            }
+        if (_kept.Count == 0)
+            return Array.Empty<float>();
+        var size = Math.Max(hi[0] - lo[0], Math.Max(hi[1] - lo[1], hi[2] - lo[2]));
+        return Finished(int.MaxValue, new[] { (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2 }, 1 / Math.Max(size, 1e-9));
+    }
+
     /// <summary>Goes through the decoder's new triangles: one with area whose corners are not those of another is part
     /// of the mesh. On the tokens' grid (128 steps per axis), where both are exact.</summary>
     void Look()

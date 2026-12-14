@@ -174,7 +174,7 @@ sealed class ReportView : Control
             TextRenderer.DrawText(g, nameOf(o.Id), Theme.Heading, new Rectangle(nameX, top, nameWidth, twoLines ? nameHeight : rowHeight),
                                   Theme.Ink, Theme.Sheet, Middle);
             if (twoLines)
-                TextRenderer.DrawText(g, Format.Count(o.Triangles.Value, "triangolo", "triangoli"), Theme.Small,
+                TextRenderer.DrawText(g, Format.Count(o.Triangles.Value, "triangolo", "triangoli") + (o.ByHeadset ? ", dal visore" : ""), Theme.Small,
                                       new Point(nameX, top + nameHeight), Theme.Muted, Theme.Sheet, Line);
             var barBox = new Rectangle(barX, y + (rowHeight - Theme.S(6)) / 2, Math.Max(0, barRight - barX - valueWidth - Theme.S(8)), Theme.S(6));
             Bar(g, barBox, (o.Seconds ?? 0) / max, Theme.MeshInk);

@@ -76,6 +76,7 @@ ONDEVICE_MESHES = "ondevice_meshes"  # meshes the app generated (OBJ), for the a
 ONDEVICE_MODELS = {"meshpad": "MeshPad", "meshanything": "MeshAnything V2",
                    "fastmesh": "FastMesh", "meshinpainting": "MeshInPainting"}  # OnDeviceSettings.model
 ONDEVICE_RESULTS = ("ondevice_timings.csv", "ondevice_load.csv")
+RESERVE_RESULTS = ("reserve_events.csv",)  # the meshes the headset took over from a lost edge
 ONDEVICE_PACKAGES = ROOT / "checkpoints" / "ondevice"
 RESULT_FILES = ("edge_timings.csv", "ondemand_events.csv")
 ADB = "adb.exe" if os.name == "nt" else "adb"
@@ -159,7 +160,8 @@ class Adb:
         self.path = path
 
     def run(self, *args: str, timeout: float = 60) -> subprocess.CompletedProcess:
-        return subprocess.run([self.path, *args], capture_output=True, text=True, timeout=timeout)
+        return subprocess.run([self.path, *args], capture_output=True, text=True, timeout=timeout,
+                              stdin=subprocess.DEVNULL)  # never the session's own, where it waits for Enter
 
     def shell(self, *args: str) -> str:
         return self.run("shell", *args).stdout.strip()
@@ -482,7 +484,7 @@ def copy_files(adb: Adb, folder: Path, manifest: dict, names: list, remote_dir: 
             continue
         print(f"copying {name} ({size / 2**20:.0f} MB) to the headset...", flush=True)
         t0 = time.time()
-        if subprocess.call([adb.path, "push", str(local), f"{remote_dir}/{name}"]) != 0:
+        if subprocess.call([adb.path, "push", str(local), f"{remote_dir}/{name}"], stdin=subprocess.DEVNULL) != 0:
             print(f"Could not copy {name}: is there enough space on the headset? ('ondevice status')")
             return None
         print(f"  {size / 2**20 / max(time.time() - t0, 1e-3):.0f} MB/s", flush=True)
@@ -505,6 +507,43 @@ def local_packages() -> list:
         if all((folder / n).exists() for n in names):
             found.append((model, folder, manifest, names))
     return found
+
+
+def reserve_fits(args) -> bool:
+    """The server of this session can have a reserve on the headset: MeshInPainting's pass engine, which streams the
+    tokens and gives the encoder's output. A server on another PC says so to the app itself (/health)."""
+    if args.server:
+        return True
+    given = shlex.split(args.server_args)
+    model = given[given.index("--model") + 1] if "--model" in given[:-1] else ""
+    return model == "meshinpainting" and "--batch" in given
+
+
+def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
+    """The headset goes on by itself when the edge is lost: copies MeshInPainting's decoder and speculator (343 MB,
+    once; the encoder stays on the edge) and writes ondevice.json with "reserve". The settings, or None (why printed)."""
+    files = app_files_dir(package)
+    folder = ONDEVICE_PACKAGES / "meshinpainting"
+    if not (folder / "manifest.json").exists() and export_package("meshinpainting", None) != 0:
+        return None
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    given = shlex.split(args.server_args)
+    objects = given[given.index("--objects") + 1] if "--objects" in given[:-1] else ""
+    settings = {"model": "meshinpainting", "package": f"{ONDEVICE_DIR}/meshinpainting", "reserve": True, "encoder": "edge",
+                "backend": "cpu", "precision": "fp32",  # on the Quest 2 the CPU is 6 times its GPU with this model
+                "frame_ms": args.frame_ms, "speculator": True, "sync_readback": False, "max_new_tokens": 4000,
+                "time_budget_s": 300, "attempts": 1, "seed": 0, "scene": args.scene,
+                "objects": [o for o in objects.split(",") if o], "all_objects": False}
+    remote_dir = f"{files}/{ONDEVICE_DIR}/meshinpainting"
+    names = [manifest["files"][part]["name"] for part in ("decoder", "speculator")]
+    if copy_files(adb, folder, manifest, names, remote_dir) is None:
+        return None
+    if not push_text(adb, json.dumps(manifest, indent=2), f"{remote_dir}/manifest.json") or \
+            not push_text(adb, json.dumps(settings, indent=2), f"{files}/{ONDEVICE_FILE}"):
+        print("Could not write the settings on the headset: start the app once (it creates its data folder).")
+        return None
+    print("Reserve on the headset: it goes on by itself if the edge server is lost.")
+    return settings
 
 
 def free_bytes(adb: Adb) -> Optional[int]:
@@ -743,8 +782,8 @@ class LogcatFollower:
         self.proc = self._spawn()
 
     def _spawn(self) -> subprocess.Popen:
-        return subprocess.Popen(self.cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                                encoding="utf-8", errors="replace")
+        return subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
 
     def lines(self):
         while True:
@@ -832,12 +871,14 @@ class ProgressPrinter:
                ("triangles", r"(\d+) triangles", int), ("view_s", r"in view -> mesh ([\d.]+) s", float))
 
     def __init__(self, adb: Optional[Adb], events: Optional[Path] = None,
-                 on_done: Optional[Callable[[dict], dict]] = None):
-        """events: the session's events.jsonl (one JSON object per line, for EdgeControl's live page); on_done: called
+                 on_done: Optional[Callable[[dict], dict]] = None,
+                 on_event: Optional[Callable[[dict], None]] = None):
+        """on_event: called with every event as it happens. events: the session's events.jsonl (one JSON object per line, for EdgeControl's live page); on_done: called
         with every "done" event, returns the event to write (on the headset it adds the mesh and its F-score)."""
         self.adb = adb
         self.events = events
         self.on_done = on_done
+        self.on_event = on_event
         self.follower: Optional[LogcatFollower] = None
         self.thread: Optional[threading.Thread] = None
         self.done: set[str] = set()
@@ -845,8 +886,8 @@ class ProgressPrinter:
     @classmethod
     def event(cls, line: str) -> Optional[dict]:
         """The line as an event: t (epoch from the log's local time, this year), object, event (requested | generating |
-        first = the first piece of a mesh the Edge streams | done | failed) and the numbers it carries; None for the
-        other lines."""
+        first = the first piece of a mesh the Edge streams | resumed = the headset's first tokens of a mesh it took over
+        from a lost edge | done | failed) and the numbers it carries; None for the other lines."""
         m = re.match(r"\s*(\d\d)-(\d\d)\s+(\d\d):(\d\d):(\d\d)\.(\d+)", line)
         t = None
         if m:
@@ -859,13 +900,20 @@ class ProgressPrinter:
                             line)
             return {"t": t, "object": old.group(1), "event": "done", "view_s": int(old.group(2)) / 1000} if old else None
         body = line[i + len(cls.MARK):].strip()
-        m = re.match(r"(\S+): (requested|generating|first|done|failed)\b(.*)", body)
+        m = re.match(r"(\S+): (requested|generating|first|resumed|done|failed)\b(.*)", body)
         if not m:
             return None
         obj, kind, rest = m.groups()
         e = {"t": t, "object": obj, "event": kind}
         if kind == "requested":
             e["where"] = "headset" if "headset" in rest else "edge"
+            f = re.search(r"the edge (?:was lost after (\d+) tokens|is not there)", rest)
+            if f:
+                e["edge_tokens"] = int(f.group(1) or 0)
+        elif kind == "resumed":
+            f = re.search(r"after ([\d.]+) s", rest)
+            if f:
+                e["restart_s"] = float(f.group(1))
         elif kind == "failed":
             f = re.match(r" after ([\d.]+) s, (.*)", rest)
             if f:
@@ -894,6 +942,8 @@ class ProgressPrinter:
                 self.done.add(m.group(1))
                 text += f"  [{len(self.done)} done]"
             print(f"[session] {text}", flush=True)
+        if e is not None and self.on_event:
+            self.on_event(e)
         if e is None or self.events is None:
             return
         if e["event"] == "done" and self.on_done:
@@ -930,6 +980,58 @@ class ProgressPrinter:
             self.follower.stop()
         if self.thread:
             self.thread.join(timeout=5)
+
+
+class EdgeOutage:
+    """The session's server, killed for real ``off_after`` seconds after the first object is asked for and started again
+    ``back_after`` seconds later (None: never): what the headset does without it, measured the same way every time.
+    Whoever wears the headset cannot also stop the server."""
+
+    def __init__(self, proc, start: Callable[[], object], off_after: Optional[float] = None,
+                 back_after: Optional[float] = None, on_back: Optional[Callable[[], None]] = None):
+        self.proc, self.start = proc, start
+        self.off_after, self.back_after, self.on_back = off_after, back_after, on_back
+        self.off_at: Optional[float] = None
+        self.back_at: Optional[float] = None
+        self._ended = threading.Event()
+        self._lock = threading.Lock()
+        self._thread: Optional[threading.Thread] = None
+
+    def event(self, e: dict) -> None:
+        """An event of the session: the first request starts the clock."""
+        if self.off_after is not None and self._thread is None and e["event"] == "requested":
+            self._thread = threading.Thread(target=self._run, daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        if self._ended.wait(self.off_after):
+            return
+        with self._lock:
+            if self._ended.is_set():
+                return
+            self.off_at = time.time()
+            self._kill()
+        print("[session] EDGE OFF (planned): the headset goes on by itself", flush=True)
+        if self.back_after is None or self._ended.wait(self.back_after):
+            return
+        with self._lock:
+            if self._ended.is_set():
+                return
+            self.proc = self.start()
+            self.back_at = time.time()
+        print("[session] EDGE STARTING AGAIN (planned)", flush=True)
+        if self.on_back:
+            self.on_back()
+
+    def _kill(self) -> None:
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+
+    def stop(self) -> None:
+        self._ended.set()
+        with self._lock:
+            if self.proc.poll() is None:
+                self._kill()
 
 
 WEAR_SENSOR_OFF = "com.oculus.vrpowermanager.prox_close"     # the headset behaves as worn: no pause when put down
@@ -1120,6 +1222,14 @@ def cmd_session(adb: Adb, args) -> int:
         print(f"link: Wi-Fi, the app uses {url}. Keep the cable plugged in: it only carries the fps log.")
     if not ondevice:  # a model active on the headset would not ask this session's server
         use_edge_server(adb, package, restart=args.no_restart)
+    reserve = None
+    if args.reserve and not ondevice:
+        if not reserve_fits(args):
+            print("No reserve on the headset: it needs MeshInPainting with --batch on the server.")
+        else:
+            reserve = push_reserve(adb, args, package)
+            if reserve is None:
+                return 1
 
     dest = QUEST_RESULTS / f"{dt.datetime.now():%Y%m%d_%H%M%S}_{args.link}"
     dest.mkdir(parents=True, exist_ok=True)
@@ -1137,7 +1247,7 @@ def cmd_session(adb: Adb, args) -> int:
         adb.shell("am", "force-stop", package)
         if not ondevice:
             print("App closed on the headset: it opens by itself when the edge server is ready.")
-    server_proc, server_log = None, dest / "edge_requests.csv"
+    server_log, outage = dest / "edge_requests.csv", None
     if remote or ondevice:
         pass  # running on the other PC, or no server at all
     elif server_answers(local):
@@ -1151,14 +1261,18 @@ def cmd_session(adb: Adb, args) -> int:
                "--log-csv", str(server_log), "--save-meshes", str(dest / "meshes"),
                *shlex.split(args.server_args)]
         print("Starting the edge server: " + " ".join(cmd[2:]))
-        server_proc = subprocess.Popen(cmd, cwd=ROOT)
-        if not wait_for_server(local, SERVER_START_S, server_proc):
+        start_server = lambda: subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL)  # noqa: E731
+        outage = EdgeOutage(start_server(), start_server, args.edge_off_after, args.edge_back_after)
+        if not wait_for_server(local, SERVER_START_S, outage.proc):
             print("The edge server did not start: see the messages above.")
-            server_proc.terminate()
+            outage.stop()
             return 1
+    if outage is None and args.edge_off_after is not None:
+        print("Note: --edge-off-after is ignored, this session did not start the server.")
 
     if not ondevice and not wait_for_sketches(remote or local):
         print("Some sketches are not ready yet: their objects will wait for the edge server's image encoder.")
+    info = {} if ondevice else server_health(remote or local)  # what serves it: at the end it may be off
 
     # 3. fps, then a fresh start of the app (it reads the server address at start)
     started = time.time()
@@ -1179,7 +1293,8 @@ def cmd_session(adb: Adb, args) -> int:
                 e = {**e, "mesh": f"meshes/{path.name}", "fscore": q["fscore@0.01"] if q else None}
             return e
     # objects requested / done / failed, printed as they happen and written to events.jsonl for EdgeControl
-    progress = ProgressPrinter(adb, events=dest / "events.jsonl", on_done=on_done)
+    progress = ProgressPrinter(adb, events=dest / "events.jsonl", on_done=on_done,
+                               on_event=outage.event if outage else None)
     progress.start()
     set_wear_sensor(adb, on=False)
     print("Wear sensor off until the end of the session: the headset keeps running when put down "
@@ -1224,7 +1339,6 @@ def cmd_session(adb: Adb, args) -> int:
     # 4. results
     offset_end = clock_offset(adb)
     server_offset_end = server_clock_offset(remote) if remote else None
-    info = {} if ondevice else server_health(remote or local)  # what served it, while it still answers
     if remote:
         shift = server_offset_start if server_offset_start is not None else 0.0
         try:
@@ -1233,15 +1347,14 @@ def cmd_session(adb: Adb, args) -> int:
             print(f"fetched {fetch_meshes(remote, server_log, dest / 'meshes')} meshes")
         except OSError as e:
             print(f"Could not fetch the server log from {remote}: {e}")
-    elif server_proc:
-        server_proc.terminate()
-        server_proc.wait(timeout=10)
+    elif outage:
+        outage.stop()
     elif not ondevice:
         print(f"copied {copy_server_rows(SERVER_LOG, server_log, started, ended)} rows of the server log")
     pull_files(adb, package, dest, names=ONDEVICE_RESULTS if ondevice else RESULT_FILES,
-               optional=RESULT_FILES if ondevice else ONDEVICE_RESULTS)
+               optional=RESULT_FILES if ondevice else (*ONDEVICE_RESULTS, *RESERVE_RESULTS))
     utc_offset = headset_utc_offset(adb)
-    if ondevice:
+    if ondevice or reserve:
         n = pull_ondevice_meshes(adb, package, dest / "meshes", started + (offset_start or 0.0), utc_offset)
         print(f"copied {n} meshes generated on the headset")
     model = adb.shell("getprop", "ro.product.model")
@@ -1253,6 +1366,10 @@ def cmd_session(adb: Adb, args) -> int:
                "app_restarted": not args.no_restart, "fps_rows": fps.rows}
     if ondevice:
         session["ondevice"] = ondevice
+    if reserve:
+        session["reserve"] = reserve
+    if outage and outage.off_at:
+        session["edge_off"] = {"off_pc": outage.off_at, "back_pc": outage.back_at}
     if info:
         session["server"] = {k: info.get(k) for k in ("label", "backend", "model", "variant", "device", "device_name",
                                                       "precision", "budget_s", "objects") if k in info}
@@ -1339,6 +1456,13 @@ def build_parser() -> argparse.ArgumentParser:
                    help="wifi: use the edge server already running on another PC, e.g. http://192.168.1.50:8000")
     p.add_argument("--ip", default=None, help="wifi: this PC's address to give the headset (default: detected)")
     p.add_argument("--no-restart", action="store_true", help="do not restart the app at the start of the session")
+    p.add_argument("--reserve", action="store_true",
+                   help="MeshInPainting with --batch: the headset finishes the meshes by itself if the edge is lost "
+                        "(copies its decoder there, 343 MB, the first time)")
+    p.add_argument("--frame-ms", type=float, default=4, help="reserve: main-thread time per frame for the model (0: no limit)")
+    p.add_argument("--edge-off-after", type=float, default=None, metavar="S",
+                   help="kill the server S seconds after the first object is asked for, to see the headset go on")
+    p.add_argument("--edge-back-after", type=float, default=None, metavar="S", help="and start it again S seconds later")
     add_ondevice_options(p.add_argument_group("session device", "the model on the headset, as for ondevice push"))
     return ap
 

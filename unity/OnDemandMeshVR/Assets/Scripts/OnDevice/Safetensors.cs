@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Newtonsoft.Json.Linq;
 using Unity.InferenceEngine;
 using UnityEngine;
@@ -159,6 +161,48 @@ namespace OnDevice
             return t;
         }
 
+        /// <summary>The tensor's empty CPU storage (main thread) for Fill.</summary>
+        public CPUTensorData Storage(string name, bool asFloat)
+        {
+            var e = Get(name);
+            return new CPUTensorData(e.DType == "F16" && !StoredAsFloat(name, asFloat) ? (int)((e.Bytes + 3) / 4) : e.Length);
+        }
+
+        /// <summary>Reads the tensor into its storage; any thread, one at a time, after PrepareToFill.</summary>
+        public void Fill(string name, bool asFloat, CPUTensorData data)
+        {
+            var e = Get(name);
+            ReadBytes(e);
+            if (e.DType != "F16" || !StoredAsFloat(name, asFloat))
+            {
+                NativeTensorArray.BlockCopy(_buffer, 0, data.array, 0, (int)e.Bytes);
+                return;
+            }
+            if (_floats.Length < e.Length)
+                _floats = new float[e.Length];
+            for (int i = 0, b = 0; i < e.Length; i++, b += 2)
+                _floats[i] = _halfToFloat[_buffer[b] | (_buffer[b + 1] << 8)];
+            NativeTensorArray.Copy(_floats, 0, data.array, 0, e.Length);
+        }
+
+        float[] _floats = new float[0];
+
+        /// <summary>What Fill needs of Unity, which only the main thread may ask.</summary>
+        public static void PrepareToFill() => HalfToFloat(new byte[0], 0);
+
+        /// <summary>The filled storage as the tensor Load returns (main thread).</summary>
+        public Tensor Wrap(string name, bool asFloat, CPUTensorData data, BackendType backend)
+        {
+            var e = Get(name);
+            var shape = new TensorShape(e.Shape);
+            var t = e.DType == "I32" ? new Tensor<int>(shape, data)
+                : e.DType == "F16" && !StoredAsFloat(name, asFloat) ? new Tensor<short>(shape, data)
+                : (Tensor)new Tensor<float>(shape, data);
+            if (backend == BackendType.GPUCompute)
+                ComputeTensorData.Pin(t);
+            return t;
+        }
+
         /// <summary>A tensor's values as float (fp16 converted), for small tensors read on the CPU.</summary>
         public float[] ReadFloats(string name)
         {
@@ -204,7 +248,8 @@ namespace OnDevice
             }
         }
 
-        static float[] HalfToFloat(byte[] bytes, int count)
+        /// <summary>count little-endian fp16 values as float.</summary>
+        public static float[] HalfToFloat(byte[] bytes, int count)
         {
             if (_halfToFloat == null)
             {
@@ -223,6 +268,7 @@ namespace OnDevice
         public void Dispose()
         {
             _buffer = new byte[0];
+            _floats = new float[0];
             _stream.Dispose();
         }
     }
@@ -248,14 +294,63 @@ namespace OnDevice
             get
             {
                 if (!_tensors.TryGetValue(name, out var t))
-                {
-                    t = File.Load(name, AsFloat, Backend);
-                    _tensors[name] = t;
-                    var e = File.Get(name);
-                    Bytes += t.dataType == DataType.Short ? e.Length * 2L : e.Length * 4L;
-                }
+                    Add(name, t = File.Load(name, AsFloat, Backend));
                 return t;
             }
+        }
+
+        void Add(string name, Tensor t)
+        {
+            _tensors[name] = t;
+            var e = File.Get(name);
+            Bytes += t.dataType == DataType.Short ? e.Length * 2L : e.Length * 4L;
+        }
+
+        const long BatchBytes = 16 << 20;
+
+        /// <summary>Loads the tensors not there yet while the app draws: another thread reads and converts them, about
+        /// 16 MB at a time, and the main thread only wraps the result.</summary>
+        public async Task PreloadAsync(IEnumerable<string> names, CancellationToken ct)
+        {
+            SafetensorsFile.PrepareToFill();
+            var batch = new List<(string name, CPUTensorData data)>();
+            long bytes = 0;
+
+            async Task Flush()
+            {
+                if (batch.Count == 0)
+                    return;
+                try
+                {
+                    await Task.Run(() =>
+                    {
+                        foreach (var (name, data) in batch)
+                            File.Fill(name, AsFloat, data);
+                    });
+                }
+                catch
+                {
+                    foreach (var (_, data) in batch)
+                        data.Dispose();
+                    throw;
+                }
+                foreach (var (name, data) in batch)
+                    Add(name, File.Wrap(name, AsFloat, data, Backend));
+                batch.Clear();
+                bytes = 0;
+                ct.ThrowIfCancellationRequested();
+            }
+
+            foreach (var name in names)
+            {
+                if (_tensors.ContainsKey(name))
+                    continue;
+                batch.Add((name, File.Storage(name, AsFloat)));
+                bytes += File.Get(name).Bytes;
+                if (bytes > BatchBytes)
+                    await Flush();
+            }
+            await Flush();
         }
 
         public int Count => _tensors.Count;

@@ -279,10 +279,11 @@ class MeshInPaintingReference(od.MeshPadReference):
             return h[-1] @ d("lm_head.weight"), state, kv
 
     def generate(self, cond, seed: Optional[int] = 0, max_new_tokens: Optional[int] = None, speculator: bool = True,
-                 time_budget_s: Optional[float] = None, keep_logits: bool = False) -> od.Generation:
+                 time_budget_s: Optional[float] = None, keep_logits: bool = False,
+                 resume: Sequence[int] = ()) -> od.Generation:
         """As DecoderReference.generate, but her generate returns input_ids, which start with the bos: MeshPadAdd's
         post-processing (first and last slot dropped) drops that bos, not the first generated token."""
-        out = self.sample_tokens(cond, seed, max_new_tokens, speculator, time_budget_s, keep_logits)
+        out = self.sample_tokens(cond, seed, max_new_tokens, speculator, time_budget_s, keep_logits, resume)
         limit = int(max_new_tokens or self.manifest["generation"]["max_new_tokens"])
         toks = od.mesh_tokens([od.BOS] + out.tokens, limit)
         out.n_mesh_tokens = sum(1 for t in toks if t != -1)

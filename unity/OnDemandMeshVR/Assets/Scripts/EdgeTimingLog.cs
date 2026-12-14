@@ -46,12 +46,28 @@ public static class EdgeTimingLog
     /// <summary>One on-demand event: an object came into view and its mesh is now shown.</summary>
     public struct OnDemandEvent
     {
-        public string ObjectId, Source;          // Source: "edge" (new request) or "cache" (glb kept in memory)
+        public string ObjectId, Source;          // Source: "edge" (new request), "reserve" (finished, or made, by the headset
+                                                 // because the edge was lost), "device" or "cache" (kept in memory)
         public double VisibleToMeshMs;           // what the user waits: from "in view" to "mesh shown"
         public double WaitedMs;                  // part of it spent waiting for the previous object's request
         public double RoundTripMs, ServerMs, LoadMs;
         public double VisibleToFirstMs;          // from "in view" to the first piece of a streamed mesh (else the mesh)
         public int Triangles, BytesDown, ObjectsInView, MeshesShown;
+    }
+
+    /// <summary>A mesh the headset took over from a lost edge (reserve_events.csv): tokens made by each, how long the
+    /// edge had been silent when it was given up, the wait for the headset's turn (one mesh at a time), the time to the
+    /// headset's first new tokens, and from there to the mesh.</summary>
+    public static void AppendReserve(string objectId, int edgeTokens, int deviceTokens, double silentMs, double turnMs,
+                                     double restartMs, double restMs, double stepMs, double heldMs, double longestHoldMs)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        CsvLog.Append("reserve_events.csv",
+            "timestamp,object,edge_tokens,device_tokens,silent_ms,turn_ms,restart_ms,rest_ms,step_ms_p50,held_ms,longest_hold_ms",
+            string.Join(",", CsvLog.Now, objectId, edgeTokens.ToString(inv), deviceTokens.ToString(inv),
+                silentMs.ToString("F1", inv), turnMs.ToString("F1", inv), restartMs.ToString("F1", inv),
+                restMs.ToString("F1", inv), stepMs.ToString("F1", inv), heldMs.ToString("F1", inv),
+                longestHoldMs.ToString("F1", inv)));
     }
 
     /// <summary>Appends to ondemand_events.csv in Application.persistentDataPath.</summary>

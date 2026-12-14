@@ -15,6 +15,8 @@ sealed class LiveObject
     public string Id = "";
     public string State = "queued";    // queued | generating | done | failed
     public double? Requested, Done;    // headset clock, epoch seconds
+    public int EdgeTokens;             // of the tokens, those the Edge had sent before it was lost
+    public bool OnHeadset;             // made by the headset (in an Edge session: the Edge was lost)
     public double? Seconds;            // generating: so far; done: the whole generation
     public double? First;              // seconds to the first piece of a mesh the Edge streams
     public int? Tokens, Steps, Triangles;
@@ -170,10 +172,13 @@ sealed class SessionLive
         {
             case "requested":
                 o.State = "generating";
+                o.OnHeadset = Json.Str(e, "where") == "headset";
+                o.EdgeTokens = Int("edge_tokens") ?? 0;
+                o.Error = null;
+                if (o.OnHeadset && Int("edge_tokens") > 0) break;  // it goes on: the same mesh, since its first request
                 o.Requested = t;
                 o.Seconds = o.First = null;
                 o.Tokens = o.Steps = o.Triangles = null;
-                o.Error = null;
                 break;
             case "generating":
                 o.State = "generating";
@@ -189,6 +194,7 @@ sealed class SessionLive
                 o.State = "done";
                 o.Done = t;
                 o.Seconds = Json.Num(e, "seconds") ?? (t - o.Requested) ?? o.Seconds;
+                if (o.OnHeadset && o.First.HasValue && t - o.Requested is double all) o.Seconds = all;  // the Edge's part too
                 o.Tokens = Int("tokens") ?? o.Tokens;
                 o.Steps = Int("steps") ?? o.Steps;
                 o.Triangles = Int("triangles") ?? o.Triangles;
@@ -196,6 +202,11 @@ sealed class SessionLive
                 o.Mesh = Json.Str(e, "mesh") ?? o.Mesh;
                 break;
             case "failed":
+                if ((Json.Str(e, "error") ?? "").Contains("the headset goes on"))  // the Edge was lost: its turn comes
+                {
+                    o.State = "queued";
+                    break;
+                }
                 o.State = "failed";
                 o.Done = t;
                 o.Seconds = Json.Num(e, "seconds") ?? o.Seconds;
@@ -221,7 +232,8 @@ sealed class SessionLive
         var zone = TimeSpan.FromSeconds(Json.Num(session, "headset_utc_offset_s") ?? TimeZoneInfo.Local.BaseUtcOffset.TotalSeconds);
 
         var timings = Path.Combine(savedDir, "ondevice_timings.csv");
-        var rows = File.Exists(timings) ? Csv.Parse(File.ReadAllText(timings)) : new List<string[]>();
+        bool onHeadset = (Json.Str(session, "link") ?? "device") == "device";  // an Edge session may have a reserve's timings
+        var rows = onHeadset && File.Exists(timings) ? Csv.Parse(File.ReadAllText(timings)) : new List<string[]>();
         var header = rows.Count > 0 ? rows[0] : new string[0];
         string Cell(string[] r, string name) { int i = Array.IndexOf(header, name); return i >= 0 && i < r.Length ? r[i] : ""; }
         double D(string[] r, string name) => double.TryParse(Cell(r, name), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : 0;

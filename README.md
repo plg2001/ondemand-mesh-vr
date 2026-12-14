@@ -798,7 +798,8 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
   MeshPad's detokenizer), `GrowingMesh` adds them to the mesh on screen at most every 100 ms, the sketch stays until the
   first triangle, and at the end the finished mesh, equal to the server's `.glb`, takes its place. A server that gives up
   in the middle (time limit) leaves the pieces received, labelled «incomplete», and the object is not asked for again; a
-  connection that drops takes the object back to its sketch, asked for again when the server answers.
+  server that is lost leaves them too, and the headset goes on from there (9.3c) or, without the reserve, the object is
+  asked for again when the server answers (the pieces shown stay: the same tokens come again).
 - **Same meshes**: `python models/check_passes.py` (the 12 objects of `demo_room` against the reference on the CPU,
   alone, in a group, from the kept starts, and in rows so short that most outgrow them): 12/12 identical on the GT 1030.
 - **Measure**: `python -m benchmarks.passes_scene --server-args "--backend model --model meshinpainting --batch 8"
@@ -807,7 +808,7 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
   `--compare DIR1 DIR2` writes `confronto.md`.
 - **The app without a headset**: `Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod
   StreamingSelfTest.RunFromCommandLine` checks the decoder, the lines split at any byte and the growing mesh;
-  `StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamExpect growing|whole|partial|restart
+  `StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamExpect growing|whole|partial|restart|reserve
   -streamOutput DIR` runs the scene in Play mode against a running server (every mesh against the server's `.glb`,
   pictures while they grow; a server that does not stream, one that gives up, one stopped and started again).
 
@@ -823,6 +824,42 @@ The 12 objects of `demo_room` on the GT 1030 (11-12 December, `benchmarks/result
 With twelve objects at once the last four wait for one of the group's eight places: they show their first piece after
 1-7 s. 11 of the 12 meshes are byte-identical to the previous server's; the bookcase is the
 headset's (856 tokens), because the fp16 server takes another branch at a near-tie (1043 tokens).
+
+### 9.3c The headset goes on when the Edge is lost (the reserve)
+
+What a generation has done so far is its list of tokens, less than 1 KB, so it can move: if the Edge disappears in the
+middle, the headset goes on from the tokens it has received, and it makes the objects the Edge had not begun. The encoder
+(1.2 GB, the heavy part) stays on the Edge: the headset only needs what it made of each sketch, 299 KB.
+
+- **Server**: `POST /condition` (body: a sketch) gives the encoder's output, fp16, `X-Rows` x `X-Hidden`, and `X-Package`,
+  the weights it belongs to; `"condition": true` in `/health`. The scene's are ready at start.
+- **App**: `ondevice.json` with `"reserve": true, "encoder": "edge"`. At start it asks the Edge for the conditions (kept on
+  the headset too: the next time it can go on even if the Edge is off from the beginning) and loads MeshInPainting's decoder
+  and speculator (654 MB in memory) while it draws. The server writes a line every second at least: after 2 s of silence, or
+  when the connection drops, it is lost. The pieces received stay on screen; the headset takes the objects one at a time,
+  the one closest to the centre of the view first, feeds it the tokens received 64 at a time and goes on choosing the next
+  ones. When `/health` answers again, the objects that follow go to the Edge.
+- **Frames first**: the decoder runs on the headset's CPU; queueing a pass takes at most `frame_ms` (4) of each frame's main
+  thread (`Worker.ScheduleIterable`), and the key/value cache is written only when the pass has ended. Before, writing it
+  made the main thread wait for every pass: that is why the model on the headset drew 19 fps (9.7).
+- **Session**: `quest.py session wifi --reserve` copies the decoder and the speculator (343 MB, once) and writes the settings;
+  `--edge-off-after S` kills the server S seconds after the first request, `--edge-back-after S` starts it again later.
+  EdgeControl: Sessione, «Riserva» (on by default with MeshInPainting), «spegni l'Edge dopo» (for that session only). The
+  app writes `reserve_events.csv`: for each object the tokens made by each side, the silence, the wait for its turn, the
+  time to go on. The summary has a section on it, and Risultati says which meshes the headset made.
+- **Checks**: from any pass of another's generation the same tokens follow (`tests/test_passes.py` on a tiny model; the
+  app's self-test on the real weights). The whole app in Unity on this PC, with the real server killed, made silent, or
+  stopped and started again in the middle (`StreamingSelfTest.RunSceneFromCommandLine -streamExpect reserve`): every mesh is
+  equal to the `.glb` of a server that was never lost.
+
+Measured on this PC (Unity editor, the decoder on its CPU, about as fast as the Quest 2's), server killed 5 s after the first
+request, 12 objects (`benchmarks/results/riserva_scena_20261213`): 8 meshes finished from 45-295 tokens of the Edge's and 2
+made from nothing; from an object's turn to its first new tokens 0.9-2.2 s; 83-97 ms per pass; 72 frames per second meanwhile
+(without drawing the scene), the main thread never held for more than 15 ms. On the Quest 2
+(14 December, `quest/20261214_110459_wifi`, server killed after 10 s, a one-minute session): 3 meshes finished or made by the
+headset, **72 frames per second (median; 57-73) while it generates**, 111-112 ms per pass; from an object's turn to its first new
+tokens 1.8 s from nothing, 2.5 s after 42 tokens of the Edge's, 9.7 s after 775 (they are fed again). Not tried yet: a whole room,
+and a Wi-Fi that really drops (`docs/prova_fase3.md`).
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

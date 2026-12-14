@@ -19,6 +19,7 @@ sealed class SessionRunner
 
     readonly MainForm app;
     bool ending, discarding;
+    DateTime endAsked;
 
     public SessionRunner(MainForm app)
     {
@@ -34,6 +35,15 @@ sealed class SessionRunner
 
     public Phase State => app.IsRunning(ConsoleKind.Session) ? (ending ? Phase.Ending : Phase.Running)
                         : app.IsRunning(ConsoleKind.Server) ? Phase.ServerOnly : Phase.Idle;
+
+    /// <summary>«Termina e salva» and «Annulla» can be pressed: while the session runs, and again when its saving takes
+    /// longer than usual (an Enter that got lost, a headset that does not answer), or only closing the window would be left.</summary>
+    public bool CanEnd => CanEndAfter(State, discarding, DateTime.Now - endAsked);
+
+    internal const double SlowSavingSeconds = 20;
+
+    internal static bool CanEndAfter(Phase state, bool discarding, TimeSpan asked) =>
+        state == Phase.Running || (state == Phase.Ending && !discarding && asked.TotalSeconds > SlowSavingSeconds);
 
     /// <summary>The folder of the running session (quest.py prints it at the start), null before.</summary>
     public string SessionDir { get; private set; }
@@ -248,8 +258,9 @@ sealed class SessionRunner
     /// <summary>The Enter that ends the session: quest.py copies the results and writes the summary.</summary>
     public void End()
     {
-        if (!app.IsRunning(ConsoleKind.Session) || ending) return;
+        if (!CanEnd) return;
         ending = true;
+        endAsked = DateTime.Now;
         app.ConsoleOf(ConsoleKind.Session).Write("[EdgeControl] Invio: fine della sessione\n");
         app.SendLine(ConsoleKind.Session, "");
         app.ShowConsole(ConsoleKind.Session);
@@ -259,7 +270,7 @@ sealed class SessionRunner
     /// <summary>Stops the session (quest.py, its server, adb) and deletes its folder: nothing of it is kept.</summary>
     public void Discard()
     {
-        if (!app.IsRunning(ConsoleKind.Session) || ending) return;
+        if (!CanEnd) return;
         if (MessageBox.Show(app, "Terminare la sessione senza salvare?\n\nLa sua cartella" +
                                  (SessionDir != null ? $" ({Path.GetFileName(SessionDir)})" : "") +
                                  " viene cancellata: richieste, mesh e fps registrati finora.",

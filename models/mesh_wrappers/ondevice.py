@@ -631,6 +631,7 @@ class Generation:
     logits: list = field(default_factory=list)       # the decoder's logits each time a token was chosen (fp32)
     spec: list = field(default_factory=list)         # (y, z) the speculator added after each choice, or None
     steps: int = 0                                   # decoder passes after the prefill
+    resumed: int = 0                                 # of the tokens, those another device had generated (resume=)
     truncated: bool = False
     seconds: float = 0.0
     triangles: Optional[np.ndarray] = None
@@ -773,9 +774,10 @@ class DecoderReference:
         return out[0], out[1]
 
     def generate(self, cond, seed: Optional[int] = 0, max_new_tokens: Optional[int] = None, speculator: bool = True,
-                 time_budget_s: Optional[float] = None, keep_logits: bool = False) -> Generation:
+                 time_budget_s: Optional[float] = None, keep_logits: bool = False,
+                 resume: Sequence[int] = ()) -> Generation:
         """The tokens (sample_tokens), then MeshPad's / MeshAnything V2's post-processing and detokenizer: triangles."""
-        out = self.sample_tokens(cond, seed, max_new_tokens, speculator, time_budget_s, keep_logits)
+        out = self.sample_tokens(cond, seed, max_new_tokens, speculator, time_budget_s, keep_logits, resume)
         limit = int(max_new_tokens or self.manifest["generation"]["max_new_tokens"])
         toks = mesh_tokens(out.tokens, limit)
         out.n_mesh_tokens = sum(1 for t in toks if t != -1)
@@ -784,19 +786,30 @@ class DecoderReference:
         return out
 
     def sample_tokens(self, cond, seed: Optional[int] = 0, max_new_tokens: Optional[int] = None,
-                      speculator: bool = True, time_budget_s: Optional[float] = None,
-                      keep_logits: bool = False) -> Generation:
+                      speculator: bool = True, time_budget_s: Optional[float] = None, keep_logits: bool = False,
+                      resume: Sequence[int] = (), block: int = 64) -> Generation:
         """seed None = greedy. The sampling loop of MeshPad (and of transformers' generate for MeshAnything V2 and
         FastMesh): choose a token from the last logits; with a speculator, after an x token it adds y and z; stop at
-        eos (as the last token added) or at max_new_tokens."""
+        eos (as the last token added) or at max_new_tokens. resume: the first tokens of a greedy generation, whole
+        passes, made by another device (the edge, before it disappeared): they are fed ``block`` at a time instead of
+        being chosen again, and the generation goes on from there."""
         g = self.manifest["generation"]
         limit = int(max_new_tokens or g["max_new_tokens"])
         rng = None if seed is None else SplitMix64(seed)
+        resume = list(resume)
+        if resume and rng is not None:
+            raise ValueError("only a greedy generation can resume from another's tokens (seed=None)")
         speculator = speculator and self.has_speculator
         t0 = time.perf_counter()
-        logits, state, kv = self.prefill(cond)
         prefix = self.prefix_length
-        faces, out = self.face_ids(), Generation()
+        faces, out = self.face_ids(), Generation(tokens=resume, resumed=len(resume))
+        if resume and (resume[-1] == EOS or len(resume) >= limit):  # the other device had finished
+            out.truncated = resume[-1] != EOS
+            return out
+        logits, state, kv = self.prefill(cond)
+        for at in range(0, out.resumed, block):
+            new = out.tokens[at: at + block]
+            logits, state, kv = self.step(new, prefix + at, [faces.next(t) for t in new], kv)
         while True:
             row = logits.numpy()
             if keep_logits:

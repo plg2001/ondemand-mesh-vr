@@ -377,6 +377,124 @@ def test_session_updates_an_app_of_another_build(monkeypatch):
     assert quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb"])) == 1
 
 
+RESERVE_ARGS = "--backend model --model meshinpainting --batch 8 --time-budget-s 300"
+
+
+def test_session_with_the_reserve_copies_the_decoder_only(tmp_path, monkeypatch):
+    """Phase 3: the edge keeps the encoder (1.2 GB), the headset gets what it needs to go on without it."""
+    import json
+    folder = tmp_path / "meshinpainting"
+    folder.mkdir()
+    parts = {"encoder": b"1234567", "decoder": b"dec", "speculator": b"sp"}
+    for name, data in parts.items():
+        (folder / f"{name}.safetensors").write_bytes(data)
+    manifest = {"id": "abc", "display": "MeshInPainting", "files": {k: {"name": f"{k}.safetensors"} for k in parts}}
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path)
+    copied = []
+    monkeypatch.setattr(quest.subprocess, "call", lambda cmd, **kw: copied.append(Path(cmd[2]).name) or 0)
+    headset = _Headset()
+    args = quest.build_parser().parse_args(["session", "wifi", "--reserve", "--server-args",
+                                            RESERVE_ARGS + " --objects box_01,lamp_01"])
+    settings = quest.push_reserve(headset, args, PACKAGE)
+    assert copied == ["decoder.safetensors", "speculator.safetensors"]
+    assert json.loads(headset.files[ONDEVICE_JSON]) == settings
+    assert (settings["reserve"], settings["encoder"], settings["backend"], settings["precision"], settings["all_objects"]) == \
+        (True, "edge", "cpu", "fp32", False)
+    assert settings["objects"] == ["box_01", "lamp_01"]  # those the server serves
+
+
+def test_a_session_sets_the_reserve_before_the_app_starts(tmp_path, monkeypatch):
+    """The whole start of a session: a model the headset ran by itself is put aside, the reserve takes its place, and only
+    then the server starts. Without --reserve, or with another server, the app has no model to load."""
+    import json
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_starts(cmd, **kw):
+        raise Reached
+
+    folder = tmp_path / "meshinpainting"
+    folder.mkdir()
+    for part in ("decoder", "speculator"):
+        (folder / f"{part}.safetensors").write_bytes(b"x")
+    (folder / "manifest.json").write_text(json.dumps({"id": "abc", "files": {
+        k: {"name": f"{k}.safetensors"} for k in ("encoder", "decoder", "speculator")}}), encoding="utf-8")
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path)
+    monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path / "quest")
+    monkeypatch.setattr(quest, "clock_offset", lambda adb: None)
+    monkeypatch.setattr(quest, "server_answers", lambda url: False)
+    monkeypatch.setattr(quest.subprocess, "call", lambda cmd, **kw: 0)
+    monkeypatch.setattr(quest.subprocess, "Popen", server_starts)
+    for server_args, options, reserve in ((RESERVE_ARGS, ["--reserve", "--edge-off-after", "10"], True), (RESERVE_ARGS, [], False),
+                                          ("--mock-delay-s 2", ["--reserve"], False)):
+        headset = _Headset({ONDEVICE_JSON: '{"model": "fastmesh"}'})
+        args = quest.build_parser().parse_args(["session", "usb", "--server-args", server_args, *options])
+        with pytest.raises(Reached):
+            quest.cmd_session(headset, args)
+        written = json.loads(headset.files.get(ONDEVICE_JSON, "{}"))
+        assert (written.get("reserve") is True, written.get("model")) == ((True, "meshinpainting") if reserve else (False, None)), options
+
+
+def test_the_reserve_needs_the_server_that_streams():
+    parse = quest.build_parser().parse_args
+    for server_args, fits in ((RESERVE_ARGS, True), ("--mock-delay-s 2", False),
+                              ("--backend model --model meshpad --batch 3", False),
+                              ("--backend model --model meshinpainting", False)):
+        assert quest.reserve_fits(parse(["session", "wifi", "--reserve", "--server-args", server_args])) is fits, server_args
+
+
+def test_the_edge_goes_off_and_comes_back_by_itself(monkeypatch):
+    """--edge-off-after: whoever wears the headset cannot also stop the server. It is killed for real, S seconds after
+    the first object is asked for, and started again B seconds later."""
+    import threading
+
+    class Server:
+        def __init__(self):
+            self.stopped = False
+
+        def terminate(self):
+            self.stopped = True
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0 if self.stopped else None
+
+    servers = []
+    start = lambda: servers.append(Server()) or servers[-1]  # noqa: E731
+    back = threading.Event()
+    outage = quest.EdgeOutage(start(), start, off_after=0.05, back_after=0.05, on_back=back.set)
+    assert not servers[0].stopped
+    outage.event({"event": "done", "object": "box_01"})
+    outage.event({"event": "requested", "object": "box_01", "where": "edge"})
+    outage.event({"event": "requested", "object": "lamp_01", "where": "edge"})  # only the first one counts
+    assert back.wait(5)
+    assert servers[0].stopped and len(servers) == 2 and outage.proc is servers[1]
+    assert outage.off_at and outage.back_at >= outage.off_at + 0.04
+    outage.stop()
+    assert servers[1].stopped
+
+    servers.clear()  # for good, and a session that ends before its time
+    outage = quest.EdgeOutage(start(), start, off_after=60, back_after=None)
+    outage.event({"event": "requested", "object": "box_01", "where": "edge"})
+    outage.stop()
+    assert servers[0].stopped and len(servers) == 1 and outage.off_at is None
+
+
+def test_events_of_a_mesh_the_headset_takes_over():
+    event = quest.ProgressPrinter.event
+    e = event(HEAD + "[Progress] chair_01: requested on the headset, the edge was lost after 312 tokens")
+    assert (e["event"], e["where"], e["edge_tokens"]) == ("requested", "headset", 312)
+    e = event(HEAD + "[Progress] lamp_01: requested on the headset, the edge is not there")
+    assert (e["event"], e["where"], e["edge_tokens"]) == ("requested", "headset", 0)
+    e = event(HEAD + "[Progress] chair_01: resumed on the headset after 4.21 s")
+    assert (e["event"], e["object"], e["restart_s"]) == ("resumed", "chair_01", 4.21)
+
+
 def test_session_waits_for_the_scene_sketches(monkeypatch, capsys):
     """The pass engine prepares the scene's sketches in the background at start (/health preparing): the app starts when
     they are all ready, as with an Edge that is always on. The other servers have nothing to prepare."""
@@ -530,3 +648,45 @@ def test_accuracy_libraries_are_loaded_before_the_session_waits_for_enter(tmp_pa
     quest.warm_up_quality("no_such_room")  # nothing to warm up, nothing raised
     source = (Path(__file__).resolve().parents[1] / "tools" / "quest" / "quest.py").read_text(encoding="utf-8")
     assert source.index("warm_up_quality(args.scene)") < source.index("progress.start()")
+
+
+def test_what_a_session_starts_does_not_share_its_input(tmp_path):
+    """A session waits for Enter on its standard input, a pipe when EdgeControl runs it. A program it starts must not
+    inherit that pipe: on Windows it can stay blocked as long as the session waits, or take the Enter in its place."""
+    import subprocess
+    import sys
+    code = ("import sys, importlib.util as u\n"
+            f"s = u.spec_from_file_location('quest', r'{ROOT / 'tools' / 'quest' / 'quest.py'}')\n"
+            "q = u.module_from_spec(s); s.loader.exec_module(q)\n"
+            "reads = ['-c', 'import sys; print(repr(sys.stdin.read()))']\n"
+            "print(q.Adb(sys.executable).run(*reads, timeout=10).stdout.strip())\n"
+            "f = q.LogcatFollower.__new__(q.LogcatFollower); f.cmd = [sys.executable, *reads]\n"
+            "print(f._spawn().communicate(timeout=10)[0].strip())\n"
+            "print('enter', repr(input()))\n")
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True)
+    try:
+        lines = [p.stdout.readline().strip() for _ in range(2)]
+        assert lines == ["''", "''"], lines  # an empty input at once, not the session's
+        assert p.communicate("\n", timeout=10)[0].strip() == "enter ''"
+    finally:
+        p.kill()
+
+
+def test_the_server_of_a_session_has_no_input(monkeypatch, tmp_path):
+    import subprocess
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def starts(cmd, **kw):
+        assert kw.get("stdin") == subprocess.DEVNULL
+        raise Reached
+
+    monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path)
+    monkeypatch.setattr(quest, "clock_offset", lambda adb: None)
+    monkeypatch.setattr(quest, "server_answers", lambda url: False)
+    monkeypatch.setattr(quest.subprocess, "Popen", starts)
+    with pytest.raises(Reached):
+        quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb"]))

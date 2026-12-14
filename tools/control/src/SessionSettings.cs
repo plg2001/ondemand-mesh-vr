@@ -53,6 +53,16 @@ sealed class SessionSettings
 
     public bool Batching => CanBatch && BatchOn;
 
+    /// <summary>The headset can go on by itself when the edge is lost (quest.py session --reserve): with the engine that
+    /// streams the tokens, MeshInPainting's.</summary>
+    public bool CanReserve => Batching && EdgeModel == "meshinpainting";
+    public bool ReserveOn = true;
+
+    /// <summary>The server killed some seconds after the first object is asked for, to see the headset go on. Only for the
+    /// session being prepared: never saved.</summary>
+    public bool EdgeOffOn;
+    public decimal EdgeOffAfter = 10;
+
     static List<string> List(string csv) => (csv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 
     /// <summary>A copy the page can keep changing without touching this one (what a session was started with).</summary>
@@ -89,6 +99,7 @@ sealed class SessionSettings
         padBatch = s.GetDecimal("batch", 3);
         mipBatchOn = s.GetBool("mip_batch_on", true);
         mipBatch = s.GetDecimal("mip_batch", 8);
+        ReserveOn = s.GetBool("mip_reserve", true);
         Method = s.Get("method", "ball_pivoting");
         FacesOn = s.GetBool("faces_on", false);
         Faces = s.GetDecimal("faces", 1000);
@@ -129,6 +140,7 @@ sealed class SessionSettings
         s.Set("batch", padBatch);
         s.Set("mip_batch_on", mipBatchOn);
         s.Set("mip_batch", mipBatch);
+        s.Set("mip_reserve", ReserveOn);
         s.Set("method", Method);
         s.Set("faces_on", FacesOn);
         s.Set("faces", Faces);
@@ -192,6 +204,8 @@ sealed class SessionSettings
     {
         var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", Link == "usb" ? "usb" : "wifi",
                                    ServerArgsOption(ServerArgs(true)) };
+        if (CanReserve && ReserveOn) a.Add("--reserve");
+        if (CanReserve && EdgeOffOn) a.Add("--edge-off-after=" + Cmd.Num(EdgeOffAfter));
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;
     }
@@ -224,6 +238,7 @@ sealed class SessionSettings
         alignedTo = ondeviceJson;
         string before = Snapshot();
         string Str(string key, string fallback) => Json.Str(j, key) ?? fallback;
+        if (string.Equals(Json.Str(j, "reserve"), "true", StringComparison.OrdinalIgnoreCase)) return false;  // the edge's reserve
         bool Bool(string key, bool fallback) => j.ContainsKey(key) ? string.Equals(Json.Str(j, key), "true", StringComparison.OrdinalIgnoreCase) : fallback;
         HeadsetModel = Str("model", HeadsetModel);
         Backend = Str("backend", Backend);

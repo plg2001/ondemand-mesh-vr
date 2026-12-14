@@ -88,13 +88,13 @@ sealed class SessionPage : Page
     // the options, the forecast
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
-    NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort;
+    NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
     KeySwitch keyEncoder, keyOther, keyMethod;
     Label lblEncoder, lblPackage, lblServer;
-    CheckBox chkSpeculator, chkSync, chkUnseen, chkBatch, chkFaces, chkQuality, chkSave;
+    CheckBox chkSpeculator, chkSync, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
     TextBox tbExtra, tbLabel;
-    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
     ForecastView forecast;
@@ -345,6 +345,13 @@ sealed class SessionPage : Page
         rowDelay = OptionRow("Attesa", nDelay, Unit("s"));
         rowLimits = OptionRow("Limiti", Unit("rinuncia dopo"), nBudget, Unit("s"), Unit("max"), nTokens, Unit("token"));
         rowBatch = OptionRow("Insieme", chkBatch, nBatch, Unit("oggetti"));
+        chkReserve = Make.Check("sul visore", true);
+        chkEdgeOff = Make.Check("spegni l'Edge dopo");
+        foreach (var c in new[] { chkReserve, chkEdgeOff }) c.Margin = new Padding(0, Theme.S(4), Theme.S(8), 0);
+        nEdgeOff = Make.Number(1, 600, 10, 46);
+        rowReserve = OptionRow("Riserva", chkReserve, chkEdgeOff, nEdgeOff, Unit("s"));
+        tips.SetToolTip(chkReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB).");
+        tips.SetToolTip(chkEdgeOff, "--edge-off-after: il server viene chiuso davvero, tanti secondi dopo la prima richiesta. Vale solo per la prossima sessione.");
         tips.SetToolTip(nTokens, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
         tips.SetToolTip(chkBatch, "--batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per tutti. " +
                                   "Spento: un oggetto alla volta.");
@@ -375,7 +382,7 @@ sealed class SessionPage : Page
             OptionRow("", chkQuality, chkSave),
             OptionRow("", tbExtra, copy, docs));
         advanced.Visible = false;
-        optEdge = Make.Stack(lblServer, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, lnkAdvanced, advanced);
+        optEdge = Make.Stack(lblServer, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, lnkAdvanced, advanced);
 
         keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
         keyMethod.Changed += v => Choose(() => choices.Method = v);
@@ -385,6 +392,9 @@ sealed class SessionPage : Page
         nBudget.ValueChanged += (s, e) => Choose(() => choices.EdgeBudget = nBudget.Value);
         nTokens.ValueChanged += (s, e) => Choose(() => choices.EdgeTokens = nTokens.Value);
         chkBatch.CheckedChanged += (s, e) => Choose(() => choices.BatchOn = chkBatch.Checked);
+        chkReserve.CheckedChanged += (s, e) => Choose(() => choices.ReserveOn = chkReserve.Checked);
+        chkEdgeOff.CheckedChanged += (s, e) => Choose(() => choices.EdgeOffOn = chkEdgeOff.Checked);
+        nEdgeOff.ValueChanged += (s, e) => Choose(() => { choices.EdgeOffAfter = nEdgeOff.Value; if (!loading) chkEdgeOff.Checked = true; });
         nBatch.ValueChanged += (s, e) => Choose(() => { choices.Batch = nBatch.Value; if (!loading) chkBatch.Checked = true; });
         nPort.ValueChanged += (s, e) => Choose(() => { choices.Port = nPort.Value; App.Runner.UsePort((int)nPort.Value); });
         cbDevice.SelectedIndexChanged += (s, e) => Choose(() => choices.Device = cbDevice.SelectedItem?.ToString() ?? "auto");
@@ -509,6 +519,7 @@ sealed class SessionPage : Page
             nTokens.Value = Clamp(nTokens, choices.EdgeTokens);
             chkBatch.Checked = choices.BatchOn;
             nBatch.Value = Clamp(nBatch, choices.Batch);
+            chkReserve.Checked = choices.ReserveOn;
             nPort.Value = Clamp(nPort, choices.Port);
             SelectText(cbDevice, choices.Device);
             SelectText(cbEdgePrecision, choices.EdgePrecision);
@@ -567,7 +578,9 @@ sealed class SessionPage : Page
     {
         if (App.IsRunning(ConsoleKind.Session) || !ObjectsChosen()) return;
         Save();
-        await App.Runner.StartSession(choices.Clone());
+        var started = choices.Clone();
+        chkEdgeOff.Checked = choices.EdgeOffOn = false;  // a planned outage is for this session only
+        await App.Runner.StartSession(started);
     }
 
     /// <summary>«Avvia solo il server» (simulator, free use) or, when one is on, «Ferma il server».</summary>
@@ -629,6 +642,8 @@ sealed class SessionPage : Page
         ShowChoices(false);
     }
 
+    void UpdateEnd() => btnCancel.Enabled = btnEnd.Enabled = App.Runner.CanEnd || replaying;
+
     void UpdateActions()
     {
         var phase = App.Runner.State;
@@ -650,7 +665,7 @@ sealed class SessionPage : Page
         }
         btnStart.Visible = !running;
         btnCancel.Visible = btnEnd.Visible = running;
-        btnCancel.Enabled = btnEnd.Enabled = phase == SessionRunner.Phase.Running || replaying;
+        UpdateEnd();
         var run = phase == SessionRunner.Phase.Ending ? "salvataggio…" : "";
         if (lblRun.Text != run) lblRun.Text = run;
         lblRun.Visible = run.Length > 0;
@@ -740,6 +755,8 @@ sealed class SessionPage : Page
         rowDelay.Visible = choices.EdgeBackend == "mock";
         rowLimits.Visible = choices.EdgeBackend == "model";
         rowBatch.Visible = choices.CanBatch;
+        rowReserve.Visible = choices.CanReserve;
+        nEdgeOff.Enabled = chkEdgeOff.Checked;
         nFaces.Enabled = chkFaces.Checked;
         nBatch.Enabled = chkBatch.Checked;
         FillVariants();
@@ -972,6 +989,7 @@ sealed class SessionPage : Page
 
     void Tick()
     {
+        UpdateEnd();  // a saving that takes too long: the buttons come back
         if (session == null) return;
         if (!replaying) session.Poll();
         blink = !blink;
@@ -1057,15 +1075,17 @@ sealed class SessionPage : Page
         {
             now.Waiting = false;
             now.Title = NameOf(id) + (together ? $" e altri {making.Count - 1}" : "");
-            now.State = "in generazione";
+            now.State = current != null && current.OnHeadset && !s.OnHeadset ? "sul visore, senza Edge" : "in generazione";
             now.Lit = blink || replaying;
-            string Per(double? count) => count is double c && c > 0 && elapsed > 0 ? (c / elapsed).ToString("0.0", It) : "–";
-            string StepMs(int? n) => n is int k && k > 0 ? (elapsed * 1000 / k).ToString("0", It) : "–";
-            now.Readings = s.OnHeadset
+            // a mesh the headset took over: its own speed, without the Edge's part and the wait in between
+            double working = current != null && current.OnHeadset && current.Seconds is double own ? own : elapsed;
+            string Per(double? count) => count is double c && c > 0 && working > 0 ? (c / working).ToString("0.0", It) : "–";
+            string StepMs(int? n) => n is int k && k > 0 ? (working * 1000 / k).ToString("0", It) : "–";
+            now.Readings = s.OnHeadset || (current != null && current.OnHeadset)
                 ? new[]
                 {
                     (Numbers.Seconds(elapsed), "s", "dall'inizio"), (tokens?.ToString(It) ?? "–", "", "token scritti"),
-                    (Per(tokens), "token/s", "velocità"), (StepMs(steps), "ms", "per passo"),
+                    (Per(tokens - (current?.EdgeTokens ?? 0)), "token/s", "velocità"), (StepMs(steps), "ms", "per passo"),
                 }
                 : together || o.FirstMedian.HasValue  // the Edge makes several at once and sends them piece by piece
                 ? new[]

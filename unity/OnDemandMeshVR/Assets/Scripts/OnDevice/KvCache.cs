@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using Unity.InferenceEngine;
 using UnityEngine;
 
@@ -75,14 +76,17 @@ namespace OnDevice
             Capacity = 0;
         }
 
-        /// <summary>Makes room for `needed` positions; true if the tensors were replaced (set them on the worker).</summary>
-        public bool Ensure(int needed)
+        /// <summary>Makes room for `needed` positions; true if the tensors were replaced (set them on the worker).
+        /// pause is awaited after every layer: a growth copies tens of MB, too much for one frame.</summary>
+        public async Task<bool> EnsureAsync(int needed, Func<Task> pause)
         {
             if (needed <= Capacity && _k[0] != null)
                 return false;
             var capacity = ChunkedCapacity(needed);
             for (var i = 0; i < Layers; i++)
             {
+                if (i > 0)
+                    await pause();
                 var k = NewTensor(new TensorShape(Heads, HeadDim, capacity));
                 var v = NewTensor(new TensorShape(Heads, capacity, HeadDim));
                 if (_k[i] != null && Length > 0)
@@ -113,13 +117,16 @@ namespace OnDevice
             Mask.Upload(_mask);
         }
 
-        /// <summary>Writes the keys/values of `count` new tokens, (heads, count, head_dim) per layer, at position Length.</summary>
-        public void Append(Func<int, Tensor> newK, Func<int, Tensor> newV, int count)
+        /// <summary>Writes the keys/values of `count` new tokens, (heads, count, head_dim) per layer, at position Length.
+        /// pause is awaited after every layer, as in EnsureAsync: a prefill writes 200 positions (null: all at once).</summary>
+        public async Task AppendAsync(Func<int, Tensor> newK, Func<int, Tensor> newV, int count, Func<Task> pause = null)
         {
             if (Length + count > Capacity)
-                throw new InvalidOperationException("KvCache: Ensure() first");
+                throw new InvalidOperationException("KvCache: EnsureAsync() first");
             for (var i = 0; i < Layers; i++)
             {
+                if (i > 0 && pause != null)
+                    await pause();
                 Copy(newK(i), _k[i], Heads, count, HeadDim, count * HeadDim, HeadDim, 1, 0, HeadDim * Capacity, 1, Capacity, Length);
                 Copy(newV(i), _v[i], Heads, count, HeadDim, count * HeadDim, HeadDim, 1, 0, Capacity * HeadDim, HeadDim, 1, Length * HeadDim);
             }
@@ -159,6 +166,13 @@ namespace OnDevice
             {
                 for (var a = 0; a < h; a++)  // rows of a head are contiguous on both sides
                     NativeArrayCopy(s, sOff + a * sH, o, dOff + a * dH, n * d);
+                return;
+            }
+            if (sN == 1 && dN == 1)
+            {
+                for (var a = 0; a < h; a++)  // a growing cache's keys: the positions of a dimension are contiguous
+                    for (var c = 0; c < d; c++)
+                        NativeArrayCopy(s, sOff + a * sH + c * sD, o, dOff + a * dH + c * dD, n);
                 return;
             }
             for (var a = 0; a < h; a++)
