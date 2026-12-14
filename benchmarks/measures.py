@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-from benchmarks.quest_report import _f, _load, session_data
+from benchmarks.quest_report import _f, _load, is_split, session_data
 
 ROOT = Path(__file__).resolve().parents[1]
 SESSIONS = ROOT / "benchmarks" / "results" / "quest"
@@ -93,7 +93,7 @@ def session_rows(folder: Path) -> list[dict]:
                      "secondi": _number(o.get("seconds")),
                      "token": _number(o.get("tokens"), 0), "triangoli": _number(o.get("triangles"), 0) if ok else "",
                      "fscore": _number(o.get("fscore"), 3) if ok else "",
-                     **({"dove": "visore (riserva)"} if o.get("by") == "reserve" else {})})  # the edge was lost
+                     **({"dove": "visore (codifica edge)" if is_split(session) else "visore (riserva)"} if o.get("by") == "reserve" else {})})  # the edge was lost
     if not on_headset:
         for r in ses.server:  # the requests the server could not serve are measures too
             if r.get("status") and r["status"] != "ok":

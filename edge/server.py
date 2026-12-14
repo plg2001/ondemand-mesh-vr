@@ -413,7 +413,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     async def condition(request: Request, object_id: str = "") -> Response:
         """Body: a sketch (image file). The encoder's output for it, little-endian fp16, X-Rows x X-Hidden: with it the
         decoder on the headset can go on when this server disappears. X-Package: the weights it belongs to. Encoded
-        once per sketch, as for /reconstruct."""
+        once per sketch, as for /reconstruct; X-Encoder-Ms: what that took, now or before."""
         if not conditions:
             raise HTTPException(400, "this server has no conditions to give (it does with MeshInPainting and --batch)")
         try:
@@ -424,7 +424,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         values = cond.float().cpu().numpy().astype("<f2")
         return Response(content=values.tobytes(), media_type="application/octet-stream",
                         headers={"X-Rows": str(values.shape[0]), "X-Hidden": str(values.shape[1]),
-                                 "X-Package": str(backend.manifest.get("id", ""))})
+                                 "X-Package": str(backend.manifest.get("id", "")),
+                                 "X-Encoder-Ms": f"{1e3 * backend.encode_s.get(backend.sketch_key(strokes), 0.0):.1f}"})
 
     @app.get("/requests", response_class=PlainTextResponse)
     async def requests_since(since: float = 0.0) -> PlainTextResponse:

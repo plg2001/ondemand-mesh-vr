@@ -42,7 +42,8 @@ _LOGCAT = re.compile(r"^\s*(\d+\.\d+)\s+(\d+)\s+\d+\s+[VDIWEF]\s+VrApi\s*:\s*(.*
 _VRAPI = {
     "fps": (r"FPS=(\d+)/\d+", int), "fps_target": (r"FPS=\d+/(\d+)", int), "stale": (r"Stale=(\d+)", int),
     "app_ms": (r"App=([\d.]+)ms", float), "cpu_gpu_ms": (r"CPU&GPU=([\d.]+)ms", float),
-    "cpu_level": (r"CPU4/GPU=(\d+)/\d+", int), "gpu_level": (r"CPU4/GPU=\d+/(\d+)", int),
+    # CPU4: the core it reports, another one on other headsets
+    "cpu_level": (r"CPU\d*/GPU=(\d+)/\d+", int), "gpu_level": (r"CPU\d*/GPU=\d+/(\d+)", int),
     "cpu_util": (r"CPU%=(-?[\d.]+)", float), "gpu_util": (r"GPU%=(-?[\d.]+)", float),
     "temp_c": (r"Temp=([\d.]+)C", float), "free_mb": (r"Free=(\d+)MB", int),
 }
@@ -280,7 +281,8 @@ def summarize(folder: Path) -> str:
     device_rows, device_load = ses.device_rows, ses.device_load
     if ses.reserve:
         by_headset = sum(1 for e in events if e.get("source") == "reserve")
-        lines.append(f"- Mesh dall'Edge: {len(app)}; finite o fatte dal visore, senza Edge: {by_headset}; dalla cache: "
+        lines.append(f"- Codifica sull'Edge, mesh generate dal visore: {by_headset}" if is_split(session) else
+                     f"- Mesh dall'Edge: {len(app)}; finite o fatte dal visore, senza Edge: {by_headset}; dalla cache: "
                      f"{sum(1 for e in events if e.get('source') == 'cache')}")
     elif device_rows or link == "device":
         lines.append(f"- Mesh generate sul visore: {sum(1 for r in device_rows if r.get('shown') == '1')}; "
@@ -508,10 +510,16 @@ def reserve_fps(ses) -> Optional[float]:
     return _median([_f(r, "fps") for r in ses.steady if _generating(ses.spans, r)])
 
 
+def is_split(session: dict) -> bool:
+    """The edge only encoded the sketches: the headset generated every mesh (quest.py session --split)."""
+    return bool((session.get("reserve") or {}).get("split"))
+
+
 def reserve_lines(ses) -> list[str]:
     """The meshes the headset finished or made because the edge was lost (reserve_events.csv)."""
     cfg, rows = ses.session.get("reserve") or {}, ses.reserve_rows
-    lines = ["## Riserva sul visore", ""]
+    split = is_split(ses.session)
+    lines = ["## Codifica sull'Edge, decodifica sul visore" if split else "## Riserva sul visore", ""]
     if cfg:
         lines.append(f"- Decoder sul visore: {cfg.get('model')}, Sentis {str(cfg.get('backend', '?')).upper()}, "
                      f"{cfg.get('precision')}, al più {_it(_f(cfg, 'frame_ms'), '{:.0f}')} ms per fotogramma; l'encoder resta sull'Edge")
@@ -519,13 +527,19 @@ def reserve_lines(ses) -> list[str]:
     if "decoder" in load:
         lines.append(f"- Caricato in {_it(_f(load['decoder'], 'seconds'))} s ({_f(load['decoder'], 'mb') or 0:.0f} MB) mentre "
                      "l'app disegna" + (f"; primo giro a vuoto {_it(_f(load['warm-up'], 'seconds'))} s" if "warm-up" in load else ""))
+    got = [r for r in ses.device_load if r.get("part") == "condition"]
+    if got:
+        coded = [float(m.group(1)) / 1e3 for r in got for m in [re.search(r"in (\d+) ms", r.get("detail") or "")] if m]
+        lines.append(f"- Codifiche ricevute dall'Edge: {len(got)} ({_f(got[0], 'mb') or 0:.1f} MB l'una), "
+                     f"{_range([_f(r, 'seconds') or 0 for r in got], '{:.2f}')} s ciascuna"
+                     + (f"; l'Edge le aveva calcolate in {_range(coded, '{:.1f}')} s" if coded else ""))
     off = ses.session.get("edge_off") or {}
     if off.get("off_pc") and ses.start:
         lines.append(f"- Edge spento dopo {off['off_pc'] - ses.start:.0f} s di sessione" +
                      (f", riacceso dopo altri {off['back_pc'] - off['off_pc']:.0f} s" if off.get("back_pc") else
                       " e non più riacceso"))
     if not rows:
-        return lines + ["- Non è servita: l'Edge ha generato tutte le mesh.", ""]
+        return lines + ["- Il visore non ha generato nessuna mesh.", ""] if split else lines + ["- Non è servita: l'Edge ha generato tutte le mesh.", ""]
     fps = reserve_fps(ses)
     if fps is not None:
         lines.append(f"- fps mentre il visore genera: mediana {fps:.0f}")
@@ -578,6 +592,10 @@ def ondevice_lines(folder: Path, session: dict, rows: list[dict], load: list[dic
         if enc:
             desc.append(f"{'normali, punti e codifica delle nuvole' if points else 'codifica degli schizzi'} "
                         f"{_range(enc, '{:.1f}')} s ciascuno ({len(enc)})")
+        for r in parts.get("kept", []):  # sketches the headset had encoded in an earlier run
+            m = re.match(r"(\d+) of (\d+)", r.get("detail") or "")
+            if m:
+                desc.append(f"schizzi già codificati in un avvio precedente: {m.group(1)} su {m.group(2)}")
         normals = [float(m.group(1)) for r in parts.get("encode", [])
                    for m in [re.search(r"normals (\d+) ms", r.get("detail") or "")] if m]
         if normals:
@@ -720,7 +738,7 @@ def session_data(folder: Path) -> dict:
     if s.reserve:
         began = [r for r in s.reserve_rows if (_int(r, "edge_tokens") or 0) > 0]
         restart = _median([_f(r, "restart_ms") for r in began])
-        reserve = {"finished": len(began), "made": len(s.reserve_rows) - len(began),
+        reserve = {"split": is_split(s.session), "finished": len(began), "made": len(s.reserve_rows) - len(began),
                    "restart_s": restart / 1e3 if restart is not None else None, "fps_median": reserve_fps(s)}
     return {"session": s.folder.name, "label": s.session.get("label") or "", "headset": s.session.get("headset"),
             "link": s.link, "where": "headset" if on_headset else "edge", "model": model,

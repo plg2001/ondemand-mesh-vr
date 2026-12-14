@@ -163,6 +163,7 @@ public class PointCloudScene : MonoBehaviour
     EdgeClient.Health _health;   // last /health answer: model, typical time, time budget
     OnDeviceReconstructor _onDevice;  // not null: the headset generates the meshes itself, no server
     OnDeviceReconstructor _reserve;   // not null: the headset generates when the server is lost
+    bool _split;                      // the edge only encodes the sketches: the reserve generates every mesh
     bool _fetchingConditions, _wasLost;
     bool _busy;                  // ReconstructAll running
     bool _loaded;
@@ -192,7 +193,7 @@ public class PointCloudScene : MonoBehaviour
           (input == InputMode.Auto && _health != null && (_health.input == "sketch" || _health.input == "both"));
 
     /// <summary>Meshes can be asked for: the server answers /health, or the model on the headset is loaded.</summary>
-    bool CanServe => _onDevice != null ? _onDevice.State == OnDeviceReconstructor.Status.Ready : _serverOk;
+    bool CanServe => _onDevice != null ? _onDevice.State == OnDeviceReconstructor.Status.Ready : _serverOk && !_split;
 
     /// <summary>Requests kept open at once: as many as the server generates together (/health max_batch, its
     /// --batch N), so that the objects in view get their meshes together; one with the model on the headset, or a
@@ -245,7 +246,10 @@ public class PointCloudScene : MonoBehaviour
             onDevice.precision = onDevicePrecisionInEditor;
         }
         if (onDevice != null && onDevice.reserve)
+        {
             _reserve = new OnDeviceReconstructor(onDevice);
+            _split = onDevice.split;
+        }
         else if (onDevice != null)
             _onDevice = new OnDeviceReconstructor(onDevice);
         if (showStatusPanel && (statusPanelInEditor || !Application.isEditor))
@@ -276,7 +280,7 @@ public class PointCloudScene : MonoBehaviour
     async Task LoadReserveAsync()
     {
         var loading = _reserve.LoadAsync(Array.Empty<ObjectInput>());  // reads the manifest before its first wait
-        var kept = _objects.Count(o => o != null && _reserve.LoadCondition(o.DeviceInput));
+        var kept = _split ? 0 : _objects.Count(o => o != null && _reserve.LoadCondition(o.DeviceInput));
         _ = FetchConditionsAsync();
         await loading;
         if (this != null && ReserveReady)
@@ -301,7 +305,8 @@ public class PointCloudScene : MonoBehaviour
             {
                 if (o == null || !o.HasSketch || !_reserve.Settings.Serves(o.objectId) || _reserve.HasCondition(o.objectId))
                     continue;
-                var (fp16, package) = await _client.ConditionAsync(o.SketchPng, o.objectId);
+                var asked = Time.realtimeSinceStartupAsDouble;
+                var (fp16, package, encoderMs) = await _client.ConditionAsync(o.SketchPng, o.objectId);
                 if (this == null || fp16 == null)
                     return;  // asked again after the next /health
                 if (!_reserve.SetCondition(o.objectId, SafetensorsFile.HalfToFloat(fp16, fp16.Length / 2), package))
@@ -312,6 +317,8 @@ public class PointCloudScene : MonoBehaviour
                     return;
                 }
                 ConditionStore.Save(package, o.SketchPng, fp16);
+                OnDeviceLog.AppendLoad(_reserve.Settings, "condition", Time.realtimeSinceStartupAsDouble - asked, fp16.Length, o.objectId,
+                                       FormattableString.Invariant($"encoded by the edge in {encoderMs:F0} ms"));
                 got++;
                 bytes += fp16.Length;
             }
@@ -623,8 +630,8 @@ public class PointCloudScene : MonoBehaviour
                 break;
             _ = Serve(next);  // adds it to _inFlight and marks it Requesting before returning
         }
-        // The server is lost: the headset goes on, one object at a time.
-        if (_onDevice == null && !_serverOk && ReserveReady && !_busy && _inFlight.Count == 0)
+        // The server is lost, or only encodes: the headset generates, one object at a time.
+        if (_onDevice == null && (_split || !_serverOk) && ReserveReady && !_busy && _inFlight.Count == 0)
         {
             var next = PickNext(cam.transform, now, onReserve: true);
             if (next != null)
@@ -752,7 +759,7 @@ public class PointCloudScene : MonoBehaviour
         var (silentMs, turnMs) = o.Interrupted ? (o.SilentMs, (request.Since - o.FailedAt) * 1e3) : (0, 0);
         var first = double.NaN;
         Debug.Log($"[Progress] {o.objectId}: requested on the headset, " +
-                  (edgeTokens > 0 ? $"the edge was lost after {edgeTokens} tokens" : "the edge is not there"));
+                  (edgeTokens > 0 ? $"the edge was lost after {edgeTokens} tokens" : _split ? "encoded by the edge" : "the edge is not there"));
         try
         {
             var waitedMs = WaitedMs(o);
@@ -776,7 +783,7 @@ public class PointCloudScene : MonoBehaviour
                 EdgeTimingLog.AppendReserve(o.objectId, edgeTokens, g.Tokens.Count - edgeTokens, silentMs, turnMs, restartMs,
                                             seconds * 1e3 - restartMs, g.StepPercentile(0.5), g.HeldMs, g.LongestHoldMs);
             LogEvent(o, "reserve", r.TotalMs, g.PrefillMs + g.ResumeMs + g.DecodeMs, 0, waitedMs, true,
-                     $"generated on the headset, edge lost: {edgeTokens} tokens from the edge, {g.Tokens.Count - edgeTokens} here, " +
+                     $"generated on the headset, {(_split ? "encoded by the edge" : "edge lost")}: {edgeTokens} tokens from the edge, {g.Tokens.Count - edgeTokens} here, " +
                      $"resumed after {restartMs:F0} ms, {g.StepPercentile(0.5):F0} ms per pass",
                      $"{o.objectId}: {{0:F1}} s, {(edgeTokens > 0 ? "finished" : "made")} on the headset",
                      $", {g.Tokens.Count} tokens, {edgeTokens} from the edge");
@@ -810,7 +817,7 @@ public class PointCloudScene : MonoBehaviour
         var how = $"generated on the headset ({_onDevice.Settings.Label}): {g.Tokens.Count} tokens in {g.Steps} steps, " +
                   $"{g.TokensPerSecond:F1} tokens/s, prefill {g.PrefillMs:F0} ms, attempt {r.Attempts}, " +
                   $"{o.MeshTriangles} triangles, mesh built in {o.LastLoadMs:F1} ms";
-        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, false, how,
+        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, _onDevice.Settings.InputKind == "sketch", how,
                  $"{o.objectId}: {r.TotalMs / 1000:F1} s on the headset ({g.Tokens.Count} tokens, {g.TokensPerSecond:F0}/s)",
                  $", {g.Tokens.Count} tokens, {g.Steps} steps");
     }
@@ -892,7 +899,9 @@ public class PointCloudScene : MonoBehaviour
             });
         else
             sb.Append(_serverOk
-                ? $"Edge <color=#70ff70>OK</color> {EffectiveServerUrl} ({_serverInfo})\n"
+                ? $"Edge <color=#70ff70>OK</color> {EffectiveServerUrl} ({_serverInfo})\n" + (!_split ? "" :
+                  _reserve == null ? "<color=#ff6060>The edge's model is not the headset's</color>\n" :
+                  $"The edge encodes, the headset generates: {(ReserveReady ? "ready" : _reserve.Info)}\n")
                 : $"Edge <color=#ff6060>NOT REACHABLE</color> {EffectiveServerUrl}\n<size=80%>{_serverInfo}</size>\n" +
                   (ReserveReady ? "<color=#ffd760>The headset goes on by itself</color>\n" : _reserve != null &&
                       _reserve.State == OnDeviceReconstructor.Status.Loading ? "<color=#ffd760>The headset is about to go on by itself</color>\n" : ""));

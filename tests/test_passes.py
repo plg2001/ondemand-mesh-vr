@@ -580,7 +580,9 @@ def test_server_hands_out_the_encoders_output(tmp_path):
             got = np.frombuffer(r.content, "<f2").reshape(int(r.headers["X-Rows"]), int(r.headers["X-Hidden"]))
             assert np.array_equal(got, want)
             assert r.headers["X-Package"] == json.loads((tmp_path / od.MANIFEST).read_text(encoding="utf-8"))["id"]
-            assert client.post("/condition", content=png).status_code == 200 and len(calls) == 1
+            again = client.post("/condition", content=png)
+            assert again.status_code == 200 and len(calls) == 1
+            assert float(again.headers["X-Encoder-Ms"]) >= 0 and again.headers["X-Encoder-Ms"] == r.headers["X-Encoder-Ms"]
             assert client.post("/condition", content=b"not an image").status_code == 400
             assert len(client.get("/requests").text.splitlines()) == 1  # not a reconstruction: no row
     finally:

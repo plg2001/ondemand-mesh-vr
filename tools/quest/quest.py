@@ -417,12 +417,13 @@ def ondevice_settings(args) -> dict:
     attempt) and its spec_long package always uses its speculator (the app reads speculator_required)."""
     meshpad = args.model == "meshpad"
     speculator = (meshpad and not args.no_speculator) or args.model == "meshinpainting"
-    return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend,
-            "precision": args.precision, "encoder": args.encoder, "speculator": speculator,
+    return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend or "gpu",
+            "precision": args.precision or "fp16", "encoder": args.encoder, "speculator": speculator,
             "sync_readback": args.sync_readback, "max_new_tokens": args.max_new_tokens,
             "time_budget_s": args.time_budget_s, "attempts": args.attempts if meshpad else 1, "seed": args.seed,
             "scene": args.scene, "objects": [o for o in (args.objects or "").split(",") if o],
-            "all_objects": bool(getattr(args, "all_objects", False))}
+            "all_objects": bool(getattr(args, "all_objects", False)), "frame_ms": getattr(args, "frame_ms", 4),
+            "encoder_workers": args.encoder_workers, "encode_again": args.encode_again}
 
 
 def remote_text(adb: Adb, path: str) -> str:
@@ -529,10 +530,13 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     given = shlex.split(args.server_args)
     objects = given[given.index("--objects") + 1] if "--objects" in given[:-1] else ""
-    settings = {"model": "meshinpainting", "package": f"{ONDEVICE_DIR}/meshinpainting", "reserve": True, "encoder": "edge",
+    split = {"backend": args.backend or "cpu", "precision": args.precision or "fp32", "sync_readback": args.sync_readback,
+             "max_new_tokens": args.max_new_tokens, "time_budget_s": args.time_budget_s} if args.split else {}
+    settings = {"model": "meshinpainting", "package": f"{ONDEVICE_DIR}/meshinpainting", "reserve": True, "split": bool(args.split),
+                "encoder": "edge",
                 "backend": "cpu", "precision": "fp32",  # on the Quest 2 the CPU is 6 times its GPU with this model
                 "frame_ms": args.frame_ms, "speculator": True, "sync_readback": False, "max_new_tokens": 4000,
-                "time_budget_s": 300, "attempts": 1, "seed": 0, "scene": args.scene,
+                "time_budget_s": 300, **split, "attempts": 1, "seed": 0, "scene": args.scene,
                 "objects": [o for o in objects.split(",") if o], "all_objects": False}
     remote_dir = f"{files}/{ONDEVICE_DIR}/meshinpainting"
     names = [manifest["files"][part]["name"] for part in ("decoder", "speculator")]
@@ -542,7 +546,8 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
             not push_text(adb, json.dumps(settings, indent=2), f"{files}/{ONDEVICE_FILE}"):
         print("Could not write the settings on the headset: start the app once (it creates its data folder).")
         return None
-    print("Reserve on the headset: it goes on by itself if the edge server is lost.")
+    print("Split: the edge server encodes the sketches, the headset generates every mesh." if args.split else
+          "Reserve on the headset: it goes on by itself if the edge server is lost.")
     return settings
 
 
@@ -649,8 +654,8 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
             not push_text(adb, json.dumps(settings, indent=2), f"{files}/{ONDEVICE_FILE}"):
         print("Could not write the settings on the headset: start the app once (it creates its data folder).")
         return None
-    print(f"{manifest.get('display', args.model)} on the headset ({pushed} files copied): {args.backend.upper()}, "
-          f"{args.precision}, encoder {args.encoder}"
+    print(f"{manifest.get('display', args.model)} on the headset ({pushed} files copied): {settings['backend'].upper()}, "
+          f"{settings['precision']}, encoder {args.encoder}"
           + (f", speculator {'on' if settings['speculator'] else 'off'}" if args.model == "meshpad" else
              ", greedy" if args.model == "meshanything" else
              f", {manifest.get('variant', '')}, greedy" if args.model == "meshinpainting" else f", sampled (seed {args.seed})")
@@ -1223,8 +1228,11 @@ def cmd_session(adb: Adb, args) -> int:
     if not ondevice:  # a model active on the headset would not ask this session's server
         use_edge_server(adb, package, restart=args.no_restart)
     reserve = None
-    if args.reserve and not ondevice:
+    if (args.reserve or args.split) and not ondevice:
         if not reserve_fits(args):
+            if args.split:  # without it the edge would make the meshes: another measure
+                print("The headset cannot generate from this server: it needs MeshInPainting with --batch.")
+                return 1
             print("No reserve on the headset: it needs MeshInPainting with --batch on the server.")
         else:
             reserve = push_reserve(adb, args, package)
@@ -1394,11 +1402,16 @@ def add_ondevice_options(p) -> None:
     p.add_argument("--model", default="meshpad", choices=tuple(ONDEVICE_MODELS),
                    help="meshpad or meshinpainting (from the objects' sketches), meshanything (MeshAnything V2) or "
                         "fastmesh (FastMesh), from their points")
-    p.add_argument("--backend", default="gpu", choices=("gpu", "cpu"), help="Sentis backend on the headset")
+    p.add_argument("--backend", default=None, choices=("gpu", "cpu"),
+                   help="Sentis backend on the headset (default gpu; with --split cpu, 6 times faster with MeshInPainting)")
+    p.add_argument("--encoder-workers", type=int, default=0, metavar="N",
+                   help="worker threads while the encoder runs on the headset CPU (0: all; 1 froze the headset on 14 Dec 2026)")
+    p.add_argument("--encode-again", action="store_true",
+                   help="sketch models: encode also the sketches the headset keeps from an earlier run (to measure the encoder)")
     p.add_argument("--all-objects", action="store_true",
                    help="generate every object one after the other, in view or not (no need to look at them)")
-    p.add_argument("--precision", default="fp16", choices=("fp16", "fp32"),
-                   help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32")
+    p.add_argument("--precision", default=None, choices=("fp16", "fp32"),
+                   help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32 (default fp16; with --split fp32)")
     p.add_argument("--encoder", default="start", choices=("start", "demand", "pc"),
                    help="encoder of the sketches (MeshPad) or of the points (MeshAnything V2, FastMesh: with their "
                         "normals): on the headset at start for every object (then freed), on the headset at each "
@@ -1459,7 +1472,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reserve", action="store_true",
                    help="MeshInPainting with --batch: the headset finishes the meshes by itself if the edge is lost "
                         "(copies its decoder there, 343 MB, the first time)")
-    p.add_argument("--frame-ms", type=float, default=4, help="reserve: main-thread time per frame for the model (0: no limit)")
+    p.add_argument("--split", action="store_true",
+                   help="MeshInPainting with --batch: the edge only encodes the sketches, the headset generates every mesh")
+    p.add_argument("--frame-ms", type=float, default=4, help="the model on the headset: main-thread time per frame to queue its work (0: no limit)")
     p.add_argument("--edge-off-after", type=float, default=None, metavar="S",
                    help="kill the server S seconds after the first object is asked for, to see the headset go on")
     p.add_argument("--edge-back-after", type=float, default=None, metavar="S", help="and start it again S seconds later")

@@ -548,6 +548,7 @@ class PassesBackend:
         self._encoder_lock = threading.Lock()  # one sketch at a time: the encoder uses every CPU core
         self._asking, self._asking_lock = 0, threading.Lock()  # requests waiting for the encoder
         self._conds: dict = {}  # sha1 of the strokes -> condition embeddings
+        self.encode_s: dict = {}  # and the seconds its encoding took
         self._preparing, self._preparing_lock = 0, threading.Lock()  # prefetch: sketches not ready yet
         try:
             self.engine = PassEngine(folder, device, rows=int(max_batch))
@@ -610,8 +611,9 @@ class PassesBackend:
                     return self._conds[key], 0.0
                 t0 = time.perf_counter()
                 cond = self._encode(strokes)
+                self.encode_s[key] = time.perf_counter() - t0
                 self._conds[key] = cond
-                return cond, time.perf_counter() - t0
+                return cond, self.encode_s[key]
         finally:
             if not background:
                 with self._asking_lock:

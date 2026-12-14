@@ -254,7 +254,7 @@ public class EdgeClient
 
     /// <summary>POST /condition: the encoder's output for a sketch, little-endian fp16, and the weights it belongs to;
     /// null when the server does not answer.</summary>
-    public async Task<(byte[] fp16, string package)> ConditionAsync(byte[] png, string objectId)
+    public async Task<(byte[] fp16, string package, double encoderMs)> ConditionAsync(byte[] png, string objectId)
     {
         var url = $"{BaseUrl}/condition?object_id={UnityWebRequest.EscapeURL(objectId)}";
         using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
@@ -270,11 +270,13 @@ public class EdgeClient
         }
         catch (InvalidOperationException)
         {
-            return (null, "");
+            return (null, "", 0);
         }
-        return request.result == UnityWebRequest.Result.Success
-            ? (request.downloadHandler.data, request.GetResponseHeader("X-Package") ?? "")
-            : (null, "");
+        if (request.result != UnityWebRequest.Result.Success)
+            return (null, "", 0);
+        double.TryParse(request.GetResponseHeader("X-Encoder-Ms"), System.Globalization.NumberStyles.Float,
+                        System.Globalization.CultureInfo.InvariantCulture, out var encoderMs);
+        return (request.downloadHandler.data, request.GetResponseHeader("X-Package") ?? "", encoderMs);
     }
 
     string UnreachableHint => $"\nIs the server running and reachable at {BaseUrl}? On the PC: EdgeControl.exe, page Sessione " +

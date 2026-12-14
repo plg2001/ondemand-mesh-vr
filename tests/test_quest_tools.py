@@ -402,6 +402,15 @@ def test_session_with_the_reserve_copies_the_decoder_only(tmp_path, monkeypatch)
     assert (settings["reserve"], settings["encoder"], settings["backend"], settings["precision"], settings["all_objects"]) == \
         (True, "edge", "cpu", "fp32", False)
     assert settings["objects"] == ["box_01", "lamp_01"]  # those the server serves
+    assert settings["split"] is False
+    args = quest.build_parser().parse_args(["session", "wifi", "--split", "--server-args", RESERVE_ARGS])
+    split = quest.push_reserve(headset, args, PACKAGE)  # the edge only encodes: the same copy, every mesh made there
+    assert split["split"] and split["reserve"] and json.loads(headset.files[ONDEVICE_JSON]) == split
+    assert (split["backend"], split["precision"]) == ("cpu", "fp32")  # unless asked otherwise, as EdgeControl can
+    args = quest.build_parser().parse_args(["session", "wifi", "--split", "--backend", "gpu", "--precision", "fp16",
+                                            "--max-new-tokens", "2000", "--server-args", RESERVE_ARGS])
+    asked = quest.push_reserve(headset, args, PACKAGE)
+    assert (asked["backend"], asked["precision"], asked["max_new_tokens"]) == ("gpu", "fp16", 2000)
 
 
 def test_a_session_sets_the_reserve_before_the_app_starts(tmp_path, monkeypatch):

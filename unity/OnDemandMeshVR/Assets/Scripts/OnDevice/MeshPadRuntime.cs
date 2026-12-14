@@ -228,31 +228,31 @@ namespace OnDevice
         }
 
         /// <summary>strokes (224 * 224, row-major from the top, true = black) -> condition embeddings (199 * hidden).</summary>
-        public async Task<float[]> EncodeAsync(bool[] strokes, bool syncReadback)
+        public async Task<float[]> EncodeAsync(bool[] strokes, bool syncReadback, double frameMs = 0)
         {
             if (_encoder == null || _image == null)
                 throw new InvalidOperationException("sketch encoder not loaded");
             _image.Upload(SketchImage.ToImage(strokes, RedStrokes));
-            _encoder.Schedule();
+            await ScheduleAsync(_encoder, null, frameMs);
             return await ReadFloats(_encoder.PeekOutput("cond"), syncReadback);
         }
 
         /// <summary>MeshAnything V2: features (rows * 54, PointInput.Features) -> condition embeddings (257 * hidden).
         /// FastMesh: also its second encoder (the vertex encoder's latents and the features) -> the refiner's and the
         /// face network's.</summary>
-        public async Task<Conditions> EncodePointsAsync(float[] features, int rows, bool syncReadback)
+        public async Task<Conditions> EncodePointsAsync(float[] features, int rows, bool syncReadback, double frameMs = 0)
         {
             if (_encoder == null || Input != "points")
                 throw new InvalidOperationException("point encoder not loaded");
             using var input = new Tensor<float>(new TensorShape(rows, PointInput.FeatureCount), features);
             _encoder.SetInput("features", input);
-            _encoder.Schedule();
+            await ScheduleAsync(_encoder, null, frameMs);
             var c = new Conditions { Cond = await ReadFloats(_encoder.PeekOutput("cond"), syncReadback) };
             if (IsFastMesh)
             {
                 _encoder2.SetInput("features", input);
                 _encoder2.SetInput("latents", _encoder.PeekOutput("latents"));
-                _encoder2.Schedule();
+                await ScheduleAsync(_encoder2, null, frameMs);
                 c.Refine = await ReadFloats(_encoder2.PeekOutput("refine_cond"), syncReadback);
                 c.Face = await ReadFloats(_encoder2.PeekOutput("face_cond"), syncReadback);
             }
@@ -431,7 +431,8 @@ namespace OnDevice
         }
 
         /// <summary>Queues a network's work without taking a frame whole: a pass is over a thousand operations, queued by
-        /// the main thread; every frameMs of it the frame goes on and the rest is queued at the next one.</summary>
+        /// the main thread; every frameMs of it the frame goes on and the rest is queued at the next one. g: null for the
+        /// encoders.</summary>
         static async Task ScheduleAsync(Worker worker, Generation g, double frameMs)
         {
             if (frameMs <= 0 || !YieldToFrames)
@@ -445,9 +446,9 @@ namespace OnDevice
                 if (slice.Elapsed.TotalMilliseconds < frameMs)
                     continue;
                 JobHandle.ScheduleBatchedJobs();  // the other cores start on what is queued so far
-                g.Release();
+                g?.Release();
                 await Task.Yield();
-                g.Hold();
+                g?.Hold();
                 slice.Restart();
             }
             JobHandle.ScheduleBatchedJobs();

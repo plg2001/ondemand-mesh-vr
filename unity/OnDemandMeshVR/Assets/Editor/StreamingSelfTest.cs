@@ -18,7 +18,7 @@ using UnityEngine;
 /// StripDecoder against MeshPad's detokenizer on MeshInPainting's real sequences and on random ones, the server's lines
 /// split at any byte, the growing mesh, the CSVs of an older app put aside;
 ///   ... -executeMethod StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamOutput DIR
-///     -streamExpect growing|whole|partial|restart|reserve|return [-streamMeshes DIR -streamPackage DIR]
+///     -streamExpect growing|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR]
 /// the app itself: SampleScene in Play mode against a running server, with every object in view (see Scene).
 /// </summary>
 public static class StreamingSelfTest
@@ -294,7 +294,7 @@ public static class StreamingSelfTest
 
     // ------------------------------------------------------------------ the app against a server
     const string ServerKey = "StreamingSelfTest.server", ExpectKey = "StreamingSelfTest.expect",
-                 OutputKey = "StreamingSelfTest.output", MeshesKey = "StreamingSelfTest.meshes", SettleKey = "StreamingSelfTest.settle";
+                 OutputKey = "StreamingSelfTest.output", MeshesKey = "StreamingSelfTest.meshes", WorkersKey = "StreamingSelfTest.workers", SettleKey = "StreamingSelfTest.settle";
     const double GiveUpSeconds = 400, QuietSeconds = 12;  // no object is asked for again in the last QuietSeconds
     static readonly double[] PictureTimes = { 0.6, 1.5, 3, 6, 10, 15, 20, 30 };  // seconds after the first request
 
@@ -311,6 +311,7 @@ public static class StreamingSelfTest
     ///  - reserve (whoever runs the test stops the server in the middle for good): the model of -streamPackage goes on
     ///    here, on the CPU as on the headset, from the pieces the server had sent, and makes the objects it had not
     ///    begun; every mesh ends equal to the server's .glb in -streamMeshes (*_object.glb of an earlier run);
+    ///  - split: the server only encodes; the model here generates every mesh, without receiving a token.
     ///  - return: as reserve, but the server is started again while the model here is generating, and makes the rest.
     /// DIR gets the app's CSVs and "[Progress]" lines, a table of the times and pictures of the scene meanwhile.
     /// </summary>
@@ -329,10 +330,18 @@ public static class StreamingSelfTest
         SessionState.SetString(OutputKey, output);
         SessionState.SetString(MeshesKey, Arg("-streamMeshes", ""));
         SessionState.SetFloat(SettleKey, float.Parse(Arg("-streamSettle", "15"), CultureInfo.InvariantCulture));
-        if (Arg("-streamExpect", "growing") is "reserve" or "return")  // as quest.py writes it on the headset
+        SessionState.SetInt(WorkersKey, int.Parse(Arg("-streamWorkers", "0")));
+        if (Arg("-streamExpect", "growing") == "device")  // the model here makes everything, without a server
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
-                reserve = true, model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu",
+                model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu", precision = "fp32",
+                encoder = "start", attempts = 1, all_objects = true, objects = Arg("-streamObjects", "box_01,lamp_01").Split(','),
+                frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
+            }));
+        if (Arg("-streamExpect", "growing") is "reserve" or "return" or "split")  // as quest.py writes it on the headset
+            File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
+            {
+                reserve = true, split = Arg("-streamExpect", "") == "split", model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu",
                 precision = "fp32", encoder = "edge", attempts = 1,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
@@ -366,8 +375,10 @@ public static class StreamingSelfTest
     static double _playing = -1, _start = -1, _settled = -1;
     static int _picture;
     static Task _comparing;
+    static readonly List<float> Loading = new List<float>();  // ms, before the first object is asked for (device)
     static readonly List<float> Frames = new List<float>();  // ms, while the model here generates (reserve)
     static int _lastFrame;
+    static RenderTexture _drawn;
 
     [InitializeOnLoadMethod]
     static void AfterReload()
@@ -375,6 +386,8 @@ public static class StreamingSelfTest
         if (SessionState.GetString(ServerKey, "").Length == 0 || !EditorApplication.isPlayingOrWillChangePlaymode)
             return;
         CsvLog.Folder = SessionState.GetString(OutputKey, "");  // not the editor's own CSVs
+        if (SessionState.GetInt(WorkersKey, 0) > 0)  // the headset's: 3 cores for the app, one of them the main thread's
+            Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobWorkerCount = SessionState.GetInt(WorkersKey, 0);
         PointCloudIO.SecondsPerFile = 0.4f;  // 25 files: the second /health answers with half of the scene loaded
         QualitySettings.vSyncCount = 0;
         Application.targetFrameRate = 72;  // the headset's: thousands of frames a second would take the server's GPU
@@ -418,6 +431,18 @@ public static class StreamingSelfTest
                 return;
             }
             _scene = _scene != null ? _scene : UnityEngine.Object.FindFirstObjectByType<PointCloudScene>();
+            if (Expect == "device" && Time.frameCount != _lastFrame && Time.realtimeSinceStartupAsDouble > 12)
+                (Tracks.Count == 0 ? Loading : Frames).Add(Time.unscaledDeltaTime * 1000);
+            if (Expect == "device")
+            {
+                if (Time.frameCount != _lastFrame && Camera.main != null)  // the scene is drawn as on the headset: its jobs
+                {                                                          // share the worker threads with the model's
+                    Camera.main.targetTexture = _drawn = _drawn != null ? _drawn : new RenderTexture(1832, 1920, 24);
+                    Camera.main.Render();
+                    Camera.main.targetTexture = null;
+                }
+                _lastFrame = Time.frameCount;
+            }
             if (_scene == null || _scene.Objects.Count == 0)
                 return;
             var now = Time.realtimeSinceStartupAsDouble;
@@ -447,7 +472,7 @@ public static class StreamingSelfTest
             if (_picture < PictureTimes.Length && now - _start >= PictureTimes[_picture])
                 TakePicture($"{PictureTimes[_picture++]:00.0}s");
             // settled: every object has its mesh or will not be asked for again
-            if (!_scene.Objects.All(o => o.state == SceneObject.State.MeshReady ||
+            if (!_scene.Objects.All(o => o.state == SceneObject.State.MeshReady || NotAsked(o) ||
                                          (o.state == SceneObject.State.Failed && !o.WillRetry)))
                 _settled = -1;
             else if (_settled < 0)
@@ -455,7 +480,7 @@ public static class StreamingSelfTest
             if (_settled >= 0 && now - _settled > (Expect == "partial" ? QuietSeconds : 1))
             {
                 TakePicture("end");
-                _comparing = Expect is "growing" or "restart" or "reserve" or "return" ? CompareWithServer() : Task.CompletedTask;
+                _comparing = Expect is "growing" or "restart" or "reserve" or "return" or "split" or "device" ? CompareWithServer() : Task.CompletedTask;
             }
             else if (now - _start > GiveUpSeconds)
                 throw new TimeoutException($"not finished after {GiveUpSeconds} s: " + string.Join(", ",
@@ -467,6 +492,9 @@ public static class StreamingSelfTest
             Finish();
         }
     }
+
+    /// <summary>device: the objects the model here was not given.</summary>
+    static bool NotAsked(SceneObject o) => Expect == "device" && o.NotServedByChoice;
 
     static string Expect => SessionState.GetString(ExpectKey, "growing");
 
@@ -495,7 +523,7 @@ public static class StreamingSelfTest
     static async Task CompareWithServer()
     {
         var client = new EdgeClient(_scene.EffectiveServerUrl);
-        await Task.WhenAll(_scene.Objects.Select(async o =>
+        await Task.WhenAll(_scene.Objects.Where(o => !NotAsked(o)).Select(async o =>
         {
             var saved = SessionState.GetString(MeshesKey, "");
             byte[] glb;
@@ -552,7 +580,7 @@ public static class StreamingSelfTest
         var output = SessionState.GetString(OutputKey, "");
         var table = new StringBuilder("object,state,requests,first_s,end_s,growths,triangles,partial\n");
         if (_scene != null)
-            foreach (var o in _scene.Objects)
+            foreach (var o in _scene.Objects.Where(o => !NotAsked(o)))
             {
                 var t = TrackOf(o.objectId);
                 table.AppendLine(string.Join(",", o.objectId, o.state, t.Requests, t.First.ToString("F2", inv),
@@ -565,7 +593,7 @@ public static class StreamingSelfTest
                 var ready = o.state == SceneObject.State.MeshReady;
                 if (Expect == "whole")
                     Check(ready && t.Growths == 0, $"{o.objectId}: {o.state}, {t.Growths} pieces from a server that does not stream");
-                else if (Expect is "growing" or "restart" or "reserve" or "return")
+                else if (Expect is "growing" or "restart" or "reserve" or "return" or "split" or "device")
                     Check(ready && t.Growths > 0 && t.First < t.End, $"{o.objectId}: {o.state}, {t.Growths} pieces, first " +
                           $"{t.First:F2} s, end {t.End:F2} s");
                 else
@@ -579,8 +607,16 @@ public static class StreamingSelfTest
             Check(_scene.Objects.Any(o => o.ShowsPartialMesh), "no object ran out of time: give the server a shorter --time-budget-s");
         if (Expect == "restart" && _scene != null)
             Check(_scene.Objects.Any(o => TrackOf(o.objectId).Requests > 1), "no object was asked for again: was the server stopped?");
-        if (Expect is "reserve" or "return")
+        if (Expect is "reserve" or "return" or "split")
             CheckReserve(output);
+        if (Expect == "device")
+            foreach (var (what, frames) in new[] { ("loading and encoding", Loading), ("generating", Frames) })
+                if (frames.Count > 0)
+                {
+                    var ms = frames.OrderBy(x => x).ToList();
+                    Debug.Log(FormattableString.Invariant($"[StreamingSelfTest] {what}: {ms.Count} frames, median {ms[ms.Count / 2]:F1} ms, p95 {ms[(int)(ms.Count * 0.95)]:F1}, ") +
+                              FormattableString.Invariant($"max {ms[^1]:F1}, over 20 ms {ms.Count(x => x > 20)}, {1000 * ms.Count / ms.Sum():F1} frames per second"));
+                }
         if (Expect == "return" && _scene != null)
             Check(_scene.Objects.Any(o => TrackOf(o.objectId).Requests > 1 && !File.ReadAllText(Path.Combine(output, "reserve_events.csv")).Contains(o.objectId)),
                   "no interrupted mesh went back to the edge: was the server started again in time?");
@@ -600,7 +636,10 @@ public static class StreamingSelfTest
         var path = Path.Combine(output, "reserve_events.csv");
         var rows = File.Exists(path) ? File.ReadAllLines(path).Skip(1).Select(l => l.Split(',')).ToList() : new List<string[]>();
         var begun = rows.Count(r => int.Parse(r[2]) > 0);
-        Check(begun > 0, "no mesh passed from the edge to the model here: was the server stopped while it was generating?");
+        if (Expect == "split")
+            Check(begun == 0 && rows.Count == _scene.Objects.Count, $"{rows.Count} meshes made here, {begun} of them begun by the edge");
+        else
+            Check(begun > 0, "no mesh passed from the edge to the model here: was the server stopped while it was generating?");
         Debug.Log($"[StreamingSelfTest] reserve: {begun} meshes finished here, {rows.Count - begun} made here\n" +
                   (File.Exists(path) ? File.ReadAllText(path) : ""));
         if (Frames.Count == 0)
@@ -620,7 +659,7 @@ public static class StreamingSelfTest
         foreach (var (file, first, whole) in new[] { ("edge_timings.csv", "first_ms", "total_ms"),
                                                      ("ondemand_events.csv", "visible_to_first_ms", "visible_to_mesh_ms") })
         {
-            var meshes = file == "edge_timings.csv" ? all - here : all;
+            var meshes = file == "edge_timings.csv" ? Expect == "device" ? 0 : all - here : all;
             var path = Path.Combine(output, file);
             var lines = File.Exists(path) ? File.ReadAllLines(path) : Array.Empty<string>();
             if (meshes == 0 && lines.Length == 0)

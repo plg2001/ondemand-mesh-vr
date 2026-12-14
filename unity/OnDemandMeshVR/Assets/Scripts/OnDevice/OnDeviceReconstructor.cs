@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using Unity.InferenceEngine;
+using Unity.Jobs.LowLevel.Unsafe;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -28,7 +29,10 @@ namespace OnDevice
         public string precision = "fp16";            // decoder weights in memory: fp16 | fp32
         public string encoder = "start";             // start (all objects at load, then freed) | demand | pc | edge (reserve: the server sends its output)
         public bool reserve;                         // MeshInPainting: the edge generates, the headset goes on without it when it is lost
-        public float frame_ms = 4;                   // main-thread time per frame to queue a decoder pass (0 = the whole pass at once)
+        public bool split;                           // with reserve: the edge only encodes, the headset generates every mesh
+        public float frame_ms = 4;                   // main-thread time per frame to queue the networks (0 = a whole pass at once)
+        public int encoder_workers;                  // worker threads while the encoder runs on the CPU (0 = all): 1 froze the Quest 2 (14 December)
+        public bool encode_again;                    // encoder start: encode also the sketches kept from an earlier run (to measure it)
         public bool speculator = true;               // MeshPad only
         public bool sync_readback;
         public int max_new_tokens = 4000;
@@ -64,7 +68,7 @@ namespace OnDevice
                 var s = JsonUtility.FromJson<OnDeviceSettings>(File.ReadAllText(path));
                 Debug.Log($"[OnDevice] {path}: {s.model}, {s.backend}, {s.precision}, encoder {s.encoder}, " +
                           $"speculator {s.speculator}, at most {s.max_new_tokens} tokens / {s.time_budget_s:F0} s, " +
-                          (s.reserve ? "only when the edge server is lost, " : "") +
+                          (s.split ? "the edge encodes and the headset generates, " : s.reserve ? "only when the edge server is lost, " : "") +
                           $"objects {(s.objects == null || s.objects.Length == 0 ? "all" : string.Join(", ", s.objects))}" +
                           (s.all_objects ? ", all of them one after the other, in view or not" : ""));
                 return s;
@@ -181,6 +185,7 @@ namespace OnDevice
             foreach (var o in objects)
                 if (s.Serves(o.Id) && HasInput(o, Points))
                     wanted.Add(o);
+            HeadsetPower.Start();
             try
             {
                 var dir = s.PackageDir;
@@ -209,6 +214,10 @@ namespace OnDevice
                             };
                     OnDeviceLog.AppendLoad(s, "conditions", t.Elapsed.TotalSeconds, f.DataBytes, "", $"{_conds.Count} objects");
                 }
+                else if (s.encoder == "start" && !Points && !s.encode_again && TakeKept(wanted) == wanted.Count)
+                {
+                    // every sketch was encoded in an earlier run: the encoder (1.2 GB) is not even loaded
+                }
                 else if (s.encoder != "edge")
                 {
                     Info = "loading the encoder";
@@ -219,10 +228,14 @@ namespace OnDevice
                     {
                         foreach (var o in wanted)
                         {
+                            if (_conds.ContainsKey(o.Id))
+                                continue;  // kept from an earlier run
                             Info = Points ? $"encoding the points of {o.Id}" : $"encoding the sketch of {o.Id}";
                             var e = Stopwatch.StartNew();
                             var (cond, prepare) = await EncodeAsync(o);
                             _conds[o.Id] = cond;
+                            if (!Points)
+                                ConditionStore.SaveOwn(_rt.PackageId, s.backend, o.Sketch, cond.Cond);
                             OnDeviceLog.AppendLoad(s, "encode", e.Elapsed.TotalSeconds, 0, o.Id,
                                                    prepare == null ? "" : PrepareDetail(prepare));
                             ct.ThrowIfCancellationRequested();
@@ -265,6 +278,29 @@ namespace OnDevice
                 Debug.LogError($"[OnDevice] loading failed: {e}");
                 OnDeviceLog.AppendLoad(s, "failed", _sinceStart.Elapsed.TotalSeconds, 0, "", e.Message.Split('\n')[0]);
             }
+            finally
+            {
+                HeadsetPower.Stop();
+            }
+        }
+
+        /// <summary>Takes the sketches this headset encoded in an earlier run; how many.</summary>
+        int TakeKept(List<ObjectInput> wanted)
+        {
+            var t = Stopwatch.StartNew();
+            var kept = 0;
+            foreach (var o in wanted)
+            {
+                var cond = ConditionStore.LoadOwn(_rt.PackageId, Settings.backend, o.Sketch);
+                if (cond == null)
+                    continue;
+                _conds[o.Id] = new Conditions { Cond = cond };
+                kept++;
+            }
+            if (kept > 0)
+                OnDeviceLog.AppendLoad(Settings, "kept", t.Elapsed.TotalSeconds, 0, "", $"{kept} of {wanted.Count} sketches encoded in an earlier run");
+            Debug.Log($"[OnDevice] {kept} of {wanted.Count} sketches already encoded in an earlier run");
+            return kept;
         }
 
         /// <summary>The decoding of the package (manifest "generation"): MeshPad's and FastMesh's sampling, MeshAnything
@@ -287,12 +323,27 @@ namespace OnDevice
         /// input prepared from its cloud: returned for the timings).</summary>
         async Task<(Conditions cond, PointInput.Prepared prepare)> EncodeAsync(ObjectInput o)
         {
+            var workers = JobsUtility.JobWorkerCount;
+            if (Settings.encoder_workers > 0 && Settings.Backend == BackendType.CPU)
+                JobsUtility.JobWorkerCount = Math.Min(Settings.encoder_workers, workers);
+            try
+            {
+                return await EncodeInputAsync(o);
+            }
+            finally
+            {
+                JobsUtility.JobWorkerCount = workers;
+            }
+        }
+
+        async Task<(Conditions cond, PointInput.Prepared prepare)> EncodeInputAsync(ObjectInput o)
+        {
             if (!Points)
-                return (new Conditions { Cond = await _rt.EncodeAsync(SketchImage.Strokes(o.Sketch), Settings.sync_readback) },
+                return (new Conditions { Cond = await _rt.EncodeAsync(SketchImage.Strokes(o.Sketch), Settings.sync_readback, Settings.frame_ms) },
                         null);
             var p = PointInput.Prepare(o.Points, (ulong)Settings.seed, frame: _rt.PointsFrame);
             var features = PointInput.Features(p.Pc, p.Rows);
-            return (await _rt.EncodePointsAsync(features, p.Rows, Settings.sync_readback), p);
+            return (await _rt.EncodePointsAsync(features, p.Rows, Settings.sync_readback, Settings.frame_ms), p);
         }
 
         /// <summary>FastMesh after its decoder: the vertices of the tokens, the refiner, the pair logits, the triangles of
@@ -341,6 +392,7 @@ namespace OnDevice
                 r.Error = $"the model on the headset is not ready ({Info})";
                 return r;
             }
+            HeadsetPower.Start();
             try
             {
                 if (!_conds.TryGetValue(objectId, out var cond))
@@ -429,6 +481,7 @@ namespace OnDevice
             finally
             {
                 Current = null;
+                HeadsetPower.Stop();
             }
             r.TotalMs = total.Elapsed.TotalMilliseconds;
             return r;

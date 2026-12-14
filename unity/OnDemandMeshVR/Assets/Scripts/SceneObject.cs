@@ -189,15 +189,42 @@ public class SceneObject : MonoBehaviour
     }
 
     /// <summary>Generates the mesh on the headset itself (OnDevice: MeshPad from the sketch, MeshAnything V2 from the
-    /// points) and shows it.</summary>
+    /// points) and shows it: from a sketch, piece by piece while it is generated.</summary>
     public async Task<OnDevice.DeviceResult> ReconstructOnDeviceAsync(OnDevice.OnDeviceReconstructor generator, bool keep)
     {
         state = State.Requesting;
-        var result = await generator.ReconstructAsync(DeviceInput, null);
+        var total = Stopwatch.StartNew();
+        var pieces = generator.Settings.InputKind == "sketch";
+        OnDevice.Generation attempt = null;
+        var seen = 0;
+        if (pieces)
+        {
+            _partial = false;
+            _sequence = new MeshSequence();
+            StartPieces();
+        }
+        void Take(OnDevice.Generation g)
+        {
+            if (attempt != g)  // MeshPad samples again when a sequence does not decode: another mesh, from the beginning
+            {
+                if (attempt != null)
+                {
+                    _sequence = new MeshSequence();
+                    StartPieces();
+                }
+                attempt = g;
+                seen = 0;
+            }
+            if (_sequence != null && g.Tokens.Count > seen)
+                seen = _sequence.Add(seen, g.Tokens.GetRange(seen, g.Tokens.Count - seen));
+        }
+        var result = await generator.ReconstructAsync(DeviceInput, pieces ? Take : (System.Action<OnDevice.Generation>)null);
         if (this == null)
             return null;
         if (!result.Ok)
         {
+            if (pieces)
+                ForgetPieces();
             // the seeds are fixed: the same sketch would fail the same way, so it is not asked again (unless the model
             // was not ready, which may pass)
             SetFailed(result.TimedOut ? Failure.TooSlow : generator.State == OnDevice.OnDeviceReconstructor.Status.Ready
@@ -215,6 +242,21 @@ public class SceneObject : MonoBehaviour
         FailedAttempts = 0;
         NotServedByChoice = false;
         var model = generator.Settings.Label + " on the headset";
+        if (pieces)
+        {
+            Take(result.Last);
+            var triangles = _sequence.Growing.Finished();
+            if (triangles.Length > 0)
+            {
+                ShowFinished(triangles, new MeshInfo
+                {
+                    Model = model, Triangles = triangles.Length / 9, Seconds = total.Elapsed.TotalSeconds,
+                    FScore = double.NaN, Precision = double.NaN, Recall = double.NaN, ChamferL2 = double.NaN
+                }, keep);
+                return result;
+            }
+            _sequence = null;
+        }
         ShowDeviceMesh(result.Triangles, result.ObjectFrame, model, result.TotalMs / 1000.0, false);
         if (keep)
         {
