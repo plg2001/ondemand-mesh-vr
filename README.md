@@ -859,7 +859,7 @@ made from nothing; from an object's turn to its first new tokens 0.9-2.2 s; 83-9
 (14 December, `quest/20261214_110459_wifi`, server killed after 10 s, a one-minute session): 3 meshes finished or made by the
 headset, **72 frames per second (median; 57-73) while it generates**, 111-112 ms per pass; from an object's turn to its first new
 tokens 1.8 s from nothing, 2.5 s after 42 tokens of the Edge's, 9.7 s after 775 (they are fed again). Not tried yet: a whole room,
-and a Wi-Fi that really drops (`docs/prova_fase3.md`).
+and a Wi-Fi that really drops.
 
 ### 9.3d The encoder on the Edge, the decoder on the headset (split)
 

@@ -401,7 +401,7 @@ ancora il modello. **In tutti e quattro i casi 12 mesh su 12 sono uguali a quell
 **Perché il visore scendeva a 19 fps.** Non era il calcolo: dopo ogni passaggio il codice scriveva la cache aspettando, sul
 thread che disegna, che il passaggio finisse (110 ms ogni volta). Ora aspetta senza fermarlo, e lancia il passaggio a fette
 di 4 ms per fotogramma; anche la cache cresce e si riempie uno strato alla volta. Nell'editor l'app resta a 72 fotogrammi al
-secondo mentre il modello genera, e il thread non è mai trattenuto per più di 15 ms (169 prima di spezzare la cache). Sul visore è da misurare (`docs/prova_fase3.md`): lì disegno e modello si dividono anche gli
+secondo mentre il modello genera, e il thread non è mai trattenuto per più di 15 ms (169 prima di spezzare la cache). Sul visore è da misurare: lì disegno e modello si dividono anche gli
 stessi core, e nell'editor la scena non veniva disegnata.
 
 **Due difetti trovati provando il ritorno dell'Edge**, entrambi corretti: un oggetto ricominciato dall'Edge e interrotto di
