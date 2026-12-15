@@ -1,0 +1,49 @@
+% Figure 3: the system. Drawn with TikZ at the text width (6.28 in = 15.95 cm); colours from the class.
+\begin{tikzpicture}[x=1cm,y=1cm,
+    every node/.style={font=\fontsize{7}{8.4}\selectfont,inner sep=2.5pt},
+    part/.style={draw=black!45,line width=0.5pt,fill=white,align=center,minimum height=0.86cm,rounded corners=1.2pt},
+    move/.style={font=\fontsize{8}{9}\bfseries\selectfont,text=csblue},
+    flow/.style={-{Latex[length=4.2pt,width=3.6pt]},line width=0.8pt,draw=black!70},
+    data/.style={font=\fontsize{6.6}{7.8}\selectfont,text=black!80,align=center,inner sep=1.2pt}]
+  % ---- the two machines
+  \fill[csorange!12] (0,0) rectangle (6.15,5.15);
+  \fill[csblue!9] (9.15,0) rectangle (15.95,5.15);
+  \node[anchor=north west,font=\fontsize{8}{9}\bfseries\selectfont] at (0.08,5.10) {Headset (Meta Quest 2)};
+  \node[anchor=north east,font=\fontsize{8}{9}\bfseries\selectfont] at (15.87,5.10) {Edge (desktop PC, 2-GB GPU)};
+  % ---- headset
+  \node[part,minimum width=5.5cm] (view) at (3.07,4.10) {Which objects in view have no mesh yet?};
+  \node[part,minimum width=5.5cm,minimum height=1.02cm] (grow) at (3.07,2.62)
+    {Tokens $\rightarrow$ triangles $\rightarrow$ growing mesh,\\redrawn at most every 100 ms};
+  \node[part,minimum width=3.15cm,minimum height=1.02cm] (reserve) at (4.245,0.74) {Decoder and speculator\\on the headset's CPU};
+  \node[part,minimum width=2.1cm,minimum height=1.02cm] (conds) at (1.37,0.74) {Encoder output\\of each sketch};
+  \node[move,anchor=south west] at (0.26,3.10) {SHOW};
+  \node[move,anchor=south east] at (5.90,1.22) {MOVE};
+  % ---- edge
+  \node[part,minimum width=1.75cm] (enc) at (10.36,4.10) {Image\\encoder};
+  \node[part,minimum width=2.45cm] (start) at (13.0,4.10) {Prepared starts:\\prompt, first step};
+  \draw[flow] (enc) -- (start);
+  % pass engine: eight places, a pass crosses them all
+  \node[move,anchor=south west] at (9.60,2.90) {FILL};
+  \draw[draw=black!45,line width=0.5pt,fill=white,rounded corners=1.2pt] (9.66,0.23) rectangle (15.62,2.92);
+  \foreach \i/\l/\n in {0/3.15/chair,1/2.35/table,2/2.75/bench,3/1.10/lamp,4/1.75/monitor,5/3.45/laptop,6/0.70/,7/0.70/} {
+    \pgfmathsetmacro\yy{2.67-0.262*\i}
+    \draw[black!22,line width=0.4pt,fill=black!3] (11.02,\yy-0.092) rectangle (15.05,\yy+0.092);
+    \ifnum\i<6
+      \fill[csblue!55] (11.02,\yy-0.092) rectangle (11.02+\l,\yy+0.092);
+      \fill[csorange] (11.02+\l,\yy-0.092) rectangle (11.02+\l+0.17,\yy+0.092);
+      \node[anchor=east,font=\fontsize{6.2}{7}\selectfont,inner sep=1pt] at (10.96,\yy) {\n};
+    \else
+      \node[anchor=east,font=\fontsize{6.2}{7}\selectfont,inner sep=1pt,text=black!45] at (10.96,\yy) {free};
+    \fi}
+  \node[data,anchor=north] at (12.64,0.67) {one pass: the next vertex \textcolor{csorange}{\rule{5pt}{5pt}} of every object};
+  \draw[flow] (start.south) -- ++(0,-0.75);
+  % ---- what travels
+  \draw[flow] (view.east) -- (enc.west) node[data,pos=0.5,above] {sketch, about 1 KB};
+  \draw[flow] (9.66,2.62) -- (grow.east) node[data,pos=0.5,above] {new tokens after every\\pass, about 20 bytes};
+  \draw[flow,draw=black!45] (enc.south) -- (10.36,3.36) -- (9.40,3.36) -- (9.40,1.62) -| (1.37,1.25);
+  \node[data,anchor=south] at (7.66,1.62) {306 KB per sketch,};
+  \node[data,anchor=north] at (7.66,1.62) {once, at loading};
+  \draw[flow] (conds) -- (reserve);
+  \draw[flow,dashed] (3.30,2.11) -- (3.30,1.25);
+  \node[data,anchor=west,align=left] at (3.34,1.86) {Edge lost: go on here};
+\end{tikzpicture}%

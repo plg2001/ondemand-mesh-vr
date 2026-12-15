@@ -1,0 +1,17 @@
+% Sidebar: a strip of triangles and the tokens that write it.
+\begin{tikzpicture}[x=1cm,y=1cm,every node/.style={font=\fontsize{6.6}{7.6}\selectfont,inner sep=1.2pt}]
+  \coordinate (a) at (0,0); \coordinate (b) at (0.55,0.95); \coordinate (c) at (1.25,0.05);
+  \coordinate (d) at (1.85,1.0); \coordinate (e) at (2.55,0.12);
+  \fill[csblue!45] (a)--(b)--(c)--cycle; \fill[csblue!30] (b)--(c)--(d)--cycle; \fill[csblue!15] (c)--(d)--(e)--cycle;
+  \draw[black!70,line width=0.5pt,line join=round] (a)--(b)--(c)--cycle (b)--(d)--(c) (d)--(e)--(c);
+  \foreach \p/\n/\w in {a/1/below,b/2/above,c/3/below,d/4/above,e/5/below} {\fill (\p) circle (1pt); \node[\w=1pt] at (\p) {\n};}
+  \begin{scope}[xshift=3.02cm,yshift=0.82cm]
+    \foreach \i/\n in {0/1,1/2,2/3} {
+      \fill[csblue!45] (0.93*\i,0) rectangle ++(0.87,0.27); \node at (0.93*\i+0.435,0.135) {$x_\n\,y_\n\,z_\n$};}
+    \node[anchor=west] at (2.82,0.135) {triangle 1};
+    \fill[csblue!30] (0,-0.40) rectangle ++(0.87,0.27); \node at (0.435,-0.265) {$x_4\,y_4\,z_4$};
+    \node[anchor=west] at (0.93,-0.265) {triangle 2};
+    \fill[csblue!15] (0,-0.80) rectangle ++(0.87,0.27); \node at (0.435,-0.665) {$x_5\,y_5\,z_5$};
+    \node[anchor=west] at (0.93,-0.665) {triangle 3};
+  \end{scope}
+\end{tikzpicture}%

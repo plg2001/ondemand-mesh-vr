@@ -1,0 +1,652 @@
+% Fill, Show, Move - article for IEEE Computer Graphics and Applications (feature article, at most 14 pages, abstract of
+% at most 150 words, at most 20 references; rules read on 14 December 2026 on the magazine's author information page).
+%
+% Build:  latexmk        (from paper/; pdflatex + bibtex, output in build/)
+% Class:  cgamag.cls, our own template, in this folder.
+% Numbers: every figure and measurement comes from paper/scripts/ and benchmarks/results/; generated/numbers.md lists
+%         them one by one with their source.
+\documentclass{cgamag}
+
+\usetikzlibrary{arrows.meta}
+\usepackage{multirow}
+\usepackage[colorlinks,urlcolor=blue,linkcolor=blue,citecolor=blue]{hyperref}
+\hypersetup{pdftitle={Fill, Show, Move: On-Demand Mesh Generation for Standalone Virtual Reality},
+  pdfauthor={Pierluca Grasso, Claudia Melis Tonti, Roberto Beraldi},
+  pdfkeywords={virtual reality, mesh generation, autoregressive models, edge computing, standalone headsets}}
+\urlstyle{same}
+\graphicspath{{figures/}}
+
+\jmonth{December}
+\pubyear{2026}
+\jname{Manuscript in preparation}
+\jtitle{Draft, not peer reviewed}
+\draftnote{Draft of December 14, 2026. Not yet submitted or peer reviewed.}
+
+% IEEEtran.cls's command to pass options to its BibTeX style (first entry of references.bib)
+\makeatletter
+\providecommand{\bstctlcite}[1]{\@bsphack\if@filesw\immediate\write\@auxout{\string\citation{#1}}\fi\@esphack}
+\makeatother
+
+\input{generated/edge}  % the numbers of the runs on the Edge, as \RoomOurs, \RoomBefore, \RoomTimes...
+\newcommand{\mip}{MeshInPainting}
+\newcommand{\fps}{frames/s}
+\newcommand{\meshtile}[2][0.078\textwidth]{\includegraphics[width=#1,trim=28 28 28 28,clip]{#2}}
+
+\begin{document}
+\bstctlcite{IEEE:control}
+
+\sptitle{Feature Article}
+
+\title{Fill, Show, Move: On-Demand Mesh Generation for Standalone Virtual Reality}
+
+% TO CONFIRM: names, order, affiliations
+\author{Pierluca Grasso, Claudia Melis Tonti, and Roberto Beraldi}
+\affil{Sapienza University of Rome, 00185 Rome, Italy}
+
+\markboth{Feature Article}{Feature Article}
+
+\begin{abstract}
+Autoregressive transformers turn a sketch into a compact triangle mesh, but they write it a few tokens at a time: around a
+standalone headset, one object takes seconds and a room takes minutes. We show that the cost is paid per decoder pass, almost
+regardless of what the pass carries, and that all a generation must remember between passes is its list of tokens, less than
+1~KB. Our system follows from these facts. An Edge computer fills every pass with the objects in view, the headset shows each
+mesh while it grows, and, if the Edge disappears, the headset moves the generation to its own processor. With the same model
+and 2-GB GPU, a room of 12 objects is ready in \RoomOurs~s instead of \RoomBefore. On a Quest~2, an object's first triangles appear after
+0.13~s, and the display holds 72~\fps{} even while the headset generates.
+\end{abstract}
+
+\maketitle
+
+\chapterinitial{A virtual} room does not have to store its furniture. It can store a sketch of every piece, about a
+kilobyte each, and have the geometry made when somebody looks at it. The sketch can come from a designer, from the user, or
+from another model, and the room can be a different one at every visit. Standalone headsets would gain the most from this
+\emph{on-demand} generation, because they store, load, and draw whole scenes with the memory and the processor of a phone.
+Autoregressive mesh models suit them well: like language models, they write a mesh as a sequence of tokens, and the result
+is not the dense isosurface of an implicit model but a few hundred triangles laid out as an artist would lay them
+\cite{meshgpt,meshanything2}, light enough for a mobile GPU.
+
+\begin{figure*}
+\centering
+\newcommand{\frameof}[2]{\begin{tikzpicture}[inner sep=0pt]
+  \node[anchor=south west] (picture) at (0,0) {\includegraphics[width=0.4965\textwidth]{app_#1}};
+  \node[anchor=south,text=white,font=\fontsize{8}{9}\bfseries\selectfont,yshift=4pt] at (picture.south) {#2};
+  \end{tikzpicture}}
+\frameof{0}{0 s}\hfill\frameof{1}{1 s}\\[1.5pt]
+\frameof{2}{5 s}\hfill\frameof{3}{all finished}
+\caption{On-demand generation as the user sees it. Every object starts as the sketch that the headset stores; as soon as
+the Edge has written the first tokens, the sketch gives way to the triangles they describe, and the meshes grow together.
+Frames of our application in the Unity editor, connected to the real Edge server; seconds since the first request. Editor
+and server shared one computer here, which delayed the first pieces to about 0.6~s: in the headset they appear after 0.13~s.}
+\label{fig:app}
+\end{figure*}
+
+They are also slow. The model we use, run by the small desktop GPU next to the headset (the \emph{Edge}, with a capital
+letter to keep it apart from the edges of a mesh), takes between \ObjectShort{} and \ObjectLong~s for each object of our test room,
+and \RoomBefore~s for all 12. Run by the headset itself, it used to bring the display down from 72 to 19~\fps. Two remedies are common. One makes
+the model faster, with shorter sequences \cite{meshanything2} or several tokens per step \cite{flashmesh}. The other splits the
+network between the two devices, at the layer that best balances computing and sending \cite{neurosurgeon,splitsurvey}. Both
+are settled once, before the user puts the headset on.
+
+We leave the model and its output untouched, down to the last token, and ask where the time goes. The measurements gave
+three answers, and the whole system is built on them:
+
+\begin{itemize}
+\item \emph{The cost is paid per decoder pass.} A pass that advances eight objects lasts 1.9 times as long as a pass that
+advances one.
+\item \emph{The beginning of the sequence is a piece of the mesh.} The model writes the triangles in spatial order, so the
+first can be on screen long before the last exist.
+\item \emph{The state of a generation is its list of tokens}, between 43 and 885 bytes for our objects. Whoever holds the
+tokens can go on.
+\end{itemize}
+
+Hence the three moves of the title. The Edge \emph{fills} every pass with the objects that the user has in view. The
+headset \emph{shows} each mesh while it grows (\autoref{fig:app}). If the Edge disappears, the generation \emph{moves}: the
+headset goes on from the tokens it has received. It already has them, because it needed them to draw. The contributions of
+this article are the following:
+
+\begin{itemize}
+\item We characterize sketch-to-mesh generation on an Edge GPU and on the CPU and GPU of a Meta Quest~2, and show that the
+unit of cost is the decoder pass, not the token, the object, or the network.
+\item We present a \emph{pass engine} that generates the objects in view together and gives each one exactly the tokens it
+would get alone. On the same GPU, the room is ready \RoomTimes{} times sooner.
+\item We stream the tokens to the headset, which turns them into triangles as they arrive. On a Quest~2, the first piece of
+an object appears a median of 0.13~s after the object enters the view.
+\item We use the tokens already drawn as a checkpoint. With the Edge killed, silenced, or restarted in the middle of the
+work, all 12 meshes are completed and identical to those of an Edge that never failed. A Quest~2 takes over with its display
+at 72~\fps.
+\end{itemize}
+
+\section{Related Work}
+
+\subsubsection{Autoregressive meshes.} MeshGPT \cite{meshgpt} showed that a decoder-only transformer can write a mesh
+triangle by triangle. MeshAnything~V2 \cite{meshanything2} halved the sequence by letting adjacent triangles share their
+vertices, and MeshPad \cite{meshpad} conditioned the same decoder on a sketch. Speed is the known weakness of the family.
+FlashMesh \cite{flashmesh} predicts several tokens per pass and then verifies them. Mesh RAG \cite{meshrag} cuts \emph{one}
+object into parts and generates the parts in one batch. VertexRegen \cite{vertexregen} reverses edge collapses, as progressive meshes do, so that the
+generation can be stopped at any time and still leave a valid, coarser mesh; models that write from one side to the other,
+such as ours, leave a mesh with missing faces. We turn this to our advantage: what is missing is still to come, and what is
+there is final. One of us has previously made implicit reconstruction light enough for a CPU \cite{melistonti}. Here the
+network stays as it is, and the system around it changes.
+
+\subsubsection{Generated content on headsets.} \emph{Say It, See It} \cite{sayit} turns speech into 3-D objects for a
+Quest~3, with the generators on an Edge server with three RTX~3090 GPUs: depending on the generator, the object appears
+between 18 and 74~s after the end of the sentence. AIvaluateXR \cite{aivaluatexr} runs 17 language models on three headsets and a phone, and reports speed,
+memory, and battery consumption. What happens to the display in the meantime, which turned out to be our hardest constraint,
+is not among its measurements.
+
+\subsubsection{Dividing the work.} Furion \cite{furion} splits rendering between a phone and a server. Neurosurgeon
+\cite{neurosurgeon} and the literature on split computing \cite{splitsurvey} cut a network where computation and
+transmission balance. In our case almost every cut is cheap to transmit, and the question becomes who executes the
+next pass. The closest tools come from the servers of language models. Orca \cite{orca} lets requests join and leave a
+batch between two passes; we apply the idea to the objects that one user has in view. ServerlessLLM \cite{serverlessllm}
+moves a running generation between servers by sending its tokens and recomputing the rest, in order to schedule the
+machines better. Our source cannot cooperate, because it has just vanished; but the tokens have already left it.
+
+\section{Where the Time Goes}
+
+\subsubsection{The model and the room.} \mip\footnote{\url{https://github.com/Allyjuke96/MeshInPainting}} is a
+sketch-to-mesh model derived from MeshPad. A frozen image encoder (RADIO, as in MeshPad) turns a drawing of $224\times224$
+pixels into 199 vectors;
+a decoder of the Llama family (30 layers, width 768, 151 million parameters) writes the mesh; and a small speculator
+\cite{speculators} completes every vertex, so that a pass yields a whole vertex, three tokens, instead of one coordinate. The
+two were trained together, and the speculator's tokens are taken without verification. Decoding is greedy: the same sketch
+always gives the same mesh. The sidebar explains how tokens become triangles. Our test
+room holds 12 objects around the user, a box, a cylinder, and ten pieces of low-poly furniture,\footnote{Kenney Furniture
+Pack, public domain (CC0), \url{https://kenney.nl}} each stored as a line drawing of 0.5 to 1.6~KB.
+
+\begin{figure}
+\begin{sidebar}{From Tokens to Triangles}
+A mesh becomes text in three steps. The space around the object is divided into 128 levels per axis, so every coordinate is
+one of 128 tokens. The triangles are chained into strips: three vertices make the first triangle, and every vertex after
+them makes one more with the last two. A separator token starts a new strip, and an end token closes the mesh. The chair of
+\autoref{fig:grow}, 184 triangles, becomes a text of 873 tokens of one byte each; the file that a graphics engine loads for the
+same chair is 19 times larger.
+
+\vspace{5pt}
+{\centering\input{figures/strip}\par}
+\vspace{4pt}
+
+The strips are written in order along one axis of the object. The order is there for the sake of training, but it has a
+consequence that this article uses twice: whatever prefix of the text we hold, it decodes to triangles that belong to the
+final mesh. A prefix can be drawn, and it can be continued by somebody else.
+\end{sidebar}
+\end{figure}
+
+\subsubsection{A pass costs almost the same whatever it carries.} We first ran the model the obvious way, one object at a
+time. On the Edge, decoding takes 57 to 85\% of the server's time for every object except the box, whose mesh is finished
+after 14 passes; the encoder takes 2.1 to 3.6~s per sketch (on the PC's processor, because the GPU has no room for it), and
+the network about 1\% or less. So we looked inside a decoder pass. It reads all the weights, launches about a thousand small
+operations, and ends with the choice of the next tokens. \autoref{fig:pass}(a) shows what happens when several objects share
+it. On the Edge GPU the duration of a pass with $n$ objects is close to
+\begin{equation}
+T(n) = 27.3 + 3.6\,n \quad\text{ms}, \label{eq:pass}
+\end{equation}
+that is, nearly 90\% of a pass with one object is a fixed cost. With eight objects a pass lasts 1.9 times as long and the
+time per object falls from 29.9 to 7.1~ms. The processor of the same PC behaves alike (1.4 times as long). So does
+MeshPad's decoder, with 350 million parameters: 61~ms for a pass with one object, 63~ms with six.
+
+The fixed part is not arithmetic. However many objects it carries, a pass reads all the weights once and pays once for
+launching its operations. The first cost sets a limit, in the spirit of the roofline model \cite{roofline}: no pass can be
+shorter than the time needed to read the weights at the full bandwidth of the memory. \autoref{fig:pass}(b) shows how far
+from it each processor is. The server we started from used a tenth of the GPU's bandwidth. On the headset, the GPU takes
+684~ms per pass and the CPU 110~ms. That the CPU is six times faster surprised us, but it fits the picture: the GPU pays for
+launching a thousand tiny operations and for waiting for their results, and similar reversals are reported for small language
+models on phones \cite{cpugpu}.
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth]{fig_pass}
+\caption{What a decoder pass costs. (a)~Duration of a pass as it carries more objects: the Edge GPU (NVIDIA GT~1030) and the
+CPU of the same PC (Intel i5-9400). (b)~A pass with one object on each processor; the tick marks the time needed to read the
+weights once at the peak bandwidth of the memory. \emph{Before} is the server we started from; \emph{replayed} is our engine.}
+\label{fig:pass}
+\end{figure}
+
+\subsubsection{The network hardly matters.} \autoref{tab:bytes} lists what can travel between the two devices. Except for the
+decoder's cache, everything crosses a home Wi-Fi network in well under a tenth of a second, against seconds of decoding: the
+heaviest item, the encoder's output, reaches the Quest~2 in 0.04~s. Where to
+cut the network is therefore an easy question: anywhere but through the cache. What matters is which processor executes the
+passes. The encoder belongs on the Edge, because on the headset it takes 8.5 to 10.3~s per sketch and 1.3~GB of memory. The
+decoder belongs there too, where a pass is 3.7 times shorter, for as long as there is an Edge.
+
+\begin{table}
+\caption{What can travel between Edge and headset, per object.}
+\label{tab:bytes}
+\centering\fontsize{8}{10.4}\selectfont
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lr@{}}
+\toprule
+Data & Size \\
+\midrule
+Sketch (PNG) & 0.5--1.6 KB \\
+Encoder output, 16 bits per value & 306 KB \\
+Decoder cache after the prompt, 16 bits & 4.7 MB \\
+\quad and for every further token & 23 KB \\
+Tokens of the whole mesh & 43--885 bytes \\
+Finished mesh (glTF) & 1.9--16.4 KB \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\section{Fill, Show, Move}
+
+\autoref{fig:system} outlines the system. When an object without a mesh enters the field of view, the headset sends its
+sketch to the Edge, the object closest to the center of the view first, and keeps as many requests open as the Edge has
+places. Objects out of view are not generated; meshes that leave the view are released and return from a cache.
+
+\begin{figure*}
+\centering
+\input{figures/system}
+\caption{The system. The Edge encodes every sketch once and generates the objects in view together, one vertex each per pass.
+The headset turns the tokens into triangles as they arrive. If the Edge disappears, a decoder on the headset's CPU goes on
+from the same tokens; the only other thing it needs, the encoder's output, was fetched when the scene was loaded.}
+\label{fig:system}
+\end{figure*}
+
+\subsection{Fill: a pass engine on the Edge}
+
+Equation~\eqref{eq:pass} says that a pass should never leave half empty. The engine keeps a fixed number of \emph{places},
+eight on our GPU: they give 140 vertices per second, half of the 275 that the equation allows however many the places. An object that is being generated owns a place, that is, a row of the decoder's key--value cache. Objects
+join and leave between two passes, as in continuous batching \cite{orca}: when one finishes, the last occupied row is copied
+into its place, so that the active rows are always contiguous. In a full pass each object advances at about half the speed it
+would have alone; what it gains is that it does not wait for the others.
+
+Every pass feeds each object three slots. They hold the $x$, $y$, and $z$ of its last vertex or, after a token that stands
+alone such as a separator, that token and two fillers, which are overwritten before anyone reads them. The next vertex,
+including the speculator's share, is chosen inside the pass, so the only thing the CPU waits for is three small integers per
+object. Since all shapes are fixed, the thousand operations of a pass can be recorded once as a graph and launched with a
+single call. Launched one by one, they take 56~ms (72 in the server we started from); replayed, 36~ms with the longest
+cache, and 30~ms with the cache length that most of our objects need. We record one graph for each of a few combinations of rows and cache lengths, and replay the smallest
+that fits.
+
+What depends only on the sketch does not have to wait for the user. When the scene is loaded, the Edge encodes its sketches
+and computes the beginning of every generation, the pass over the prompt and the first step after it, and keeps the result
+(9.5~MB per sketch). An object then joins the others in 5~ms instead of 250. Sketches that the Edge has never seen join one at
+a time, with a pass in between, so that their prompts do not hold up the meshes that are already growing.
+
+What limits the places is memory. A row takes 46~KB per position, 94~MB for the longest sequence that the model can write,
+which few objects need. On a 2-GB GPU shared with a desktop, eight such rows do not fit. The engine therefore uses shorter rows
+(59~MB), sets aside a sequence that outgrows its row, and finishes it in a long row, with the same tokens, when the others
+have left.
+
+\subsection{Show: meshes that grow}
+
+After every pass the server writes the new tokens of each object, as a line of text of about 20 bytes, to the response that
+the headset has left open, and it writes at least one line per second when there is nothing to send. On the headset a small state machine reads the tokens,
+closes a triangle with every new vertex, and skips the degenerate and repeated triangles that the server's cleanup would
+remove. The mesh on screen is rebuilt at most every 100~ms. The sketch stays until the first triangle exists. At the end, when the
+extent of the object is known, the same triangles are centered on it: 11 of our 12 meshes move by at most 2\% of their size,
+and the laptop, which the model writes at the bottom of its space, by 29\%.
+
+\begin{figure*}
+\centering
+\newcommand{\stage}[3]{\begin{minipage}[b]{0.118\textwidth}\centering\meshtile[\linewidth]{grow_#1_#2}\\[-1pt]
+  {\fontsize{7}{8.4}\selectfont #3}\end{minipage}}
+\stage{chair_01}{25}{25\%}\stage{chair_01}{50}{50\%}\stage{chair_01}{75}{75\%}\stage{chair_01}{100}{chair}\hfill
+\stage{table_01}{25}{25\%}\stage{table_01}{50}{50\%}\stage{table_01}{75}{75\%}\stage{table_01}{100}{table}\\[4pt]
+\stage{bench_01}{25}{25\%}\stage{bench_01}{50}{50\%}\stage{bench_01}{75}{75\%}\stage{bench_01}{100}{bench}\hfill
+\stage{monitor_01}{25}{25\%}\stage{monitor_01}{50}{50\%}\stage{monitor_01}{75}{75\%}\stage{monitor_01}{100}{monitor}
+\caption{Four meshes after a quarter, half, and three quarters of their tokens, and when finished. The model writes the
+triangles from one side of the object to the other; a triangle, once written, does not change.}
+\label{fig:grow}
+\end{figure*}
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth]{fig_fidelity}
+\caption{The fidelity of a mesh while it grows, as a share of its final F-score. Gray: the 12 objects. The round table passes
+its final value because the model writes the top first, which is right, and then walls that the table does not have.}
+\label{fig:fidelity}
+\end{figure}
+
+\autoref{fig:grow} shows what the user sees in the meantime. Streaming does not bring the finished mesh forward. What it
+brings forward is the moment when the object starts to exist and, as in these examples, the moment when it can be recognized,
+at about half of the sequence. The measurements agree with the eye (\autoref{fig:fidelity}): with half of its tokens, the
+median object already has 72\% of its final F-score, and with 60\% of them it has 91\%.
+
+\subsection{Move: the headset as a reserve}
+
+To go on with a generation, a device needs three things: the model, the encoder's output, and the tokens chosen so far. The
+headset has the third by construction, because it is drawing them. The second, 306~KB per object, it asks the Edge for when
+the scene is loaded. The first, the decoder and the speculator without the encoder, takes 343~MB of storage; it is loaded in
+the background in about 3~s and occupies 685~MB of memory. In our sessions at least 1.8 of the headset's 6~GB stayed free.
+No checkpoint is ever sent: the stream that feeds the display is
+the checkpoint.
+
+The Edge counts as lost when the connection drops or after 2~s without a line. The pieces received stay on screen, and the
+headset takes the interrupted objects one at a time, again from the center of the view. It feeds the decoder the prompt and
+then the tokens received, 64 at a time, and goes on choosing new ones. Going back to work after $k$ tokens takes about
+\begin{equation}
+t_\text{resume}(k) = 1.8\ \text{s} + k \cdot 10\ \text{ms}, \label{eq:resume}
+\end{equation}
+while generating the same $k$ tokens again would take about 40~ms each: moving always beats restarting. Objects that the
+Edge had not begun are generated from nothing. When the Edge answers again, the next objects go back to it.
+
+\subsubsection{Generating without dropping frames.} Low frame rates make people perform worse and feel sick \cite{framerate}, so a
+reserve that makes the image stutter would be worse than waiting. The decoder runs on the headset's CPU, its faster processor, under two rules. The main thread, which prepares the
+frames, never waits for a pass: it collects the result when it is ready and only then updates the cache, one layer at a time.
+And it launches a pass in slices, at most 4~ms per frame, because queueing a thousand operations is itself work. The second
+sidebar tells how we found the first rule.
+
+\begin{figure}
+\begin{sidebar}{The Limit That Was Not There}
+When the model first ran on the Quest~2, the display fell to 19~\fps{} on the CPU and 14 on the GPU. The explanation seemed
+obvious: a phone processor is too weak for a transformer and a virtual room at the same time. We believed it for more than a
+week and wrote it in our notes.
+
+Then the reserve needed the two to coexist, and we measured how long the main thread was held, instead of how busy the
+processor was. After launching each pass, the code updated the decoder's cache. On the GPU this is one more command in a
+queue. On the CPU the same line waits for the pass to end, 110~ms, with the display's thread standing still. It had been
+written for the GPU and had followed the model to the CPU.
+
+Waiting without blocking changed nothing in the model and little in the speed of a pass. The display went back to 72~\fps.
+The headset was not too slow; we were making it wait.
+
+Two habits would have saved us the week. The first is to time the thread that draws, not to read the load of the processor:
+ours was at 79\%, which looked like a limit and was not. The second is to look again, when code moves from a GPU to a CPU, at
+every line that touches data the model may still be writing.
+\end{sidebar}
+\end{figure}
+
+\subsubsection{The same tokens everywhere.} A mesh begun by one processor and finished by another has no visible seam only if
+both would have written the same sequence. Greedy decoding makes this possible; floating-point arithmetic makes it fragile,
+because the number of objects in a pass changes the order of the sums, and low precision lets a near-tie fall on the other
+side \cite{nondeterminism}. Both devices therefore store the weights with 16 bits and compute with 32. On our GPU this costs
+nothing (36~ms per pass against 42 with 16 bits). \autoref{tab:same} shows what happens otherwise: a single different token
+changes everything that follows, and some sequences never end.
+
+\begin{table}
+\caption{Objects, out of 12, that keep exactly the same tokens when something is computed or stored with fewer bits.}
+\label{tab:same}
+\centering\fontsize{8}{10.4}\selectfont
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lc@{}}
+\toprule
+Change & Same tokens \\
+\midrule
+None: Edge alone, Edge in a group, headset & 12 \\
+Decoder computed with 16 bits (Edge) & 11 \\
+Encoder output sent with 8 bits & 11 \\
+Decoder weights stored with 8 bits & 6 \\
+Decoder weights stored with 4 bits & 2 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\section{Implementation Details}
+
+The Edge is a desktop PC with an Intel Core i5-9400, 8~GB of RAM, and an NVIDIA GeForce GT~1030, an entry-level card of 2017
+with 2~GB of memory and a bandwidth of 48~GB/s, which also draws the desktop. It is about the weakest GPU that one could
+propose for the role: a severe test. The engine is written in PyTorch~2.7 and replays its passes as CUDA graphs; the server speaks HTTP. The headset is a
+Meta Quest~2 connected over Wi-Fi. Its application is built with Unity~6.3, and its decoder is our port of \mip{} to Unity's
+inference engine, Sentis~2.6.
+
+Sentis keeps the constants of a network in the CPU's memory as well as on the processor
+that runs it, so our weights are inputs of the network, loaded one tensor at a time; the cache is written in place and grows in
+blocks of 256 positions. A PyTorch twin of the C\# code let us compare the two at every step: on the test sketch the tokens
+agree, and the scores differ by less than $3\cdot10^{-5}$.
+
+We measure three durations, all from the moment an object enters the user's view: the \emph{first piece}, when its first triangle
+is on screen; the \emph{wait}, when its mesh is complete; and, for the \emph{room}, the time from the first object in view to
+the last complete mesh. The frame rate is the one the headset's system logs every second. The fidelity of a mesh is its
+F-score against the object its sketch was drawn from, with a threshold of 1\% of the diagonal.
+
+\section{Experiments}
+
+\subsection{Filling and showing}
+
+We first compare the servers on the PC, where the same requests can be repeated. A client sends the sketches as the headset
+would, in three patterns: all 12 objects at once, one every 2~s, and the \emph{tour}, the instants at which the objects
+entered the view of a person who looked around the room in one of the sessions described below. The engine finds the sketches
+already prepared. Preparing the 12 of them takes it about 26~s, once, when the scene is loaded, and this time is not in the
+results. The server we started from encodes each sketch on request, and spends on this 26 of its \RoomBefore~s.
+
+\begin{table*}
+\caption{The room of 12 objects on the same GPU, by arrival pattern: median (longest) time to the first piece, median
+(longest) wait for a complete mesh, and time until the whole room is ready, in seconds. Means of five runs in the last row, of
+two in the others; the best of each column is in bold.}
+\label{tab:edge}
+\centering\fontsize{8}{10.6}\selectfont
+\setlength{\tabcolsep}{3.5pt}
+\input{generated/table_edge}
+\end{table*}
+
+\autoref{tab:edge} and \autoref{fig:timeline} show the result. The recorded graph and the prepared starts make the
+room \GainPass{} times faster even with a single place. Filling the passes makes it another \GainFill{} times faster: with eight places the room is ready in \RoomOurs~s instead of \RoomBefore. Along the recorded tour
+the median wait for a complete mesh falls from \TourBefore{} to \TourOurs~s. The room times of repeated runs differ by less than
+\RoomSpread\%. Eleven of the 12 meshes are identical, byte by byte, to those of the server we started from; the bookcase is the
+exception of \autoref{tab:same}.
+
+How many places to use is a compromise. With four, an object shares its passes with fewer others: when the objects arrive one
+after the other, the median wait for a complete mesh is even a little shorter, \TourFour~s instead of \TourOurs{} along the
+tour. But some objects find no free place, and the longest wait for a first piece grows from \TourFirstOurs{} to \TourFirstFour~s. We keep
+eight, because the first piece is what tells the user that the object is coming.
+
+\begin{figure*}
+\centering
+\includegraphics[width=\linewidth]{fig_timeline}
+\caption{The 12 objects requested at the same instant, on the same GPU. Left: one object at a time, as before (gray), against
+the pass engine (blue), on the same time scale. Right: the engine's part, enlarged. Thin lines are waits; a dot marks the first
+piece on screen; bars are meshes being generated; the numbers are seconds.}
+\label{fig:timeline}
+\end{figure*}
+
+\subsection{On the headset}
+
+\autoref{tab:quest} compares three sessions on the Quest~2, with the same room, the same Edge, and the same network: before the
+engine, with the engine, and with the complete system, in which the headset also loads the decoder of the reserve. The person
+wearing the headset was free to look around, so the tours are not the same; the tour columns of \autoref{tab:edge} give the
+comparison at equal tours. With the engine, the first piece arrived after a median of 0.13 and 0.12~s, including a round trip of
+about 60~ms on the Wi-Fi. Up to seven objects grew at the same time, and the display stayed at 72~\fps{} except for a few isolated
+seconds at the beginning. The worst of them, at 34~\fps, falls while the headset loads the decoder.
+
+\begin{table}
+\caption{Three sessions on the Quest 2 over Wi-Fi, 12 objects, the person free to look around. Times in seconds, median
+(longest); display in \fps, median (lowest).}
+\label{tab:quest}
+\centering\fontsize{8}{10.4}\selectfont
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+ & One at & Pass & Complete \\
+ & a time & engine & system \\
+\midrule
+First piece & as the mesh & 0.13 (0.22) & 0.12 (0.26) \\
+Complete mesh & 31.8 (57.3) & 10.3 (19.1) & 9.4 (16.3) \\
+Whole room & 205.9 & 41.1 & 34.0 \\
+Most objects together & 1 & 6 & 7 \\
+Display & 72 (61) & 72 (52) & 72 (34) \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Losing the Edge}
+
+Failures have to be repeated exactly, so we first provoked them on a desk: the application runs in the Unity editor, where its
+reserve uses the PC's CPU, about as fast per pass as the Quest~2, and the real server is taken away while it generates. We
+killed its process after 5~s, killed it after 2~s, when the reserve was still loading its decoder, suspended it, so that the
+connection stays open and silent, and killed it and started it again 5~s later. \autoref{fig:lost} follows the 12 objects
+through the first case, and \autoref{tab:lost} reports the outcome of all four. Every time the 12 meshes were completed, and
+all of them are identical, triangle by triangle, to those of an Edge that never failed. The figure also shows the price: in 5~s
+the Edge had written as many tokens as the reserve writes in more than a minute.
+
+\begin{figure}
+\centering
+\includegraphics[width=\linewidth]{fig_lost}
+\caption{The server is killed 5~s after the 12 objects are requested. Blue: generated by the Edge; gray: waiting for a turn;
+light orange: the headset reads the tokens received; orange: it generates the rest. The numbers are the tokens of the Edge plus
+those of the headset.}
+\label{fig:lost}
+\end{figure}
+
+\begin{table}
+\caption{The Edge taken away while it generates 12 objects (Unity editor, real server). \emph{Finished}: meshes completed
+from the Edge's tokens; \emph{made}: from nothing; \emph{back}: median time from the turn of an interrupted object to its next new token.}
+\label{tab:lost}
+\centering\fontsize{8}{10.4}\selectfont
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{By the headset} & & Identical \\
+\cmidrule(lr){2-3}
+The Edge is & finished & made & Back & meshes \\
+\midrule
+killed after 5 s & 8 & 2 & 1.9 s & 12 of 12 \\
+killed after 2 s & 8 & 4 & 0.9 s & 12 of 12 \\
+silent after 5 s & 8 & 3 & 1.8 s & 12 of 12 \\
+killed, back after 5 s & 7 & 0 & 2.3 s & 12 of 12 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+Then we repeated the first failure on the Quest~2, killing the server 10~s after the first request. In the minute that the
+session lasted, the headset finished the chair, adding 98 tokens of its own to the 775 of the Edge, and the box, and made the
+round table from nothing; the three meshes are again the expected ones. Going back to work took 1.8~s with no tokens, 2.5~s
+with 42, and 9.7~s with 775, which is where Equation~\eqref{eq:resume} comes from. While generating,
+the headset kept a median of 72~\fps{} (lowest 57).
+
+\subsection{The headset alone}
+
+\begin{figure*}
+\centering
+\includegraphics[width=\linewidth]{fig_frames}
+\caption{The Quest~2 generating by itself, on its CPU. (a)~Frame rate while the headset generates, once per second, before and
+after the two rules that protect the display (6 and 12 objects). (b)~Each dot is an object: the longer passes of the first
+smooth version follow the CPU level that the system chooses, and asking for a high level brings them back.}
+\label{fig:frames}
+\end{figure*}
+
+The same code can do without an Edge altogether, if the headset also encodes the sketches. It is the hardest test for the
+display, and \autoref{fig:frames}(a) shows the effect of the two rules: the median frame rate while generating goes from 19 to
+72~\fps{} and stays there for the 336~s that the 12 objects take. Smoothness has a price. A pass now ends between
+two frames, so it lasts a whole number of them, usually nine: 125~ms instead of 110.
+
+It also has a side effect that we did not expect. The headset's system adapts the level of the CPU to what the application seems
+to need. An application that stutters is given the highest level; one that runs smoothly is not, even if a transformer is
+running underneath. In our first smooth version the level dropped from 5 to 3 and then to 2, and the passes stretched to
+166~ms (\autoref{fig:frames}(b)). Asking for a high level while the model works keeps the level at 5 and the passes
+at 125~ms, in a second session too.
+
+Why have an Edge, then? Before its first pass the headset spends 130~s loading the models and encoding the 12 sketches, with
+the display at 24~\fps, and the last mesh is ready after 466~s. Keeping the encoder's output avoids this wait only for
+sketches already seen. A fixed split, with the encoder on the Edge and the decoder on the headset, avoids it for the others
+too, and we measured it: with the sketches encoded in advance, the headset was ready after 6~s, its display stayed at
+72~\fps, and the meshes were again those of the Edge. But the decoding had not become any shorter: 11 objects took 301~s, one after the other, against
+306 when the headset encoded them too. \autoref{tab:strategies} puts the alternatives side by side. Dividing the network
+removes the first wait; only moving the passes to where they are short and can be shared removes the second. This is why the
+headset is our reserve and not our plan. Its GPU would be no better: it takes between 3.5 and 5.6 times as
+long per object as the CPU.
+
+\begin{table}
+\caption{Four ways to serve the same room with the same model, all 12 objects requested at once. The display is in \fps.}
+\label{tab:strategies}
+\centering\fontsize{8}{10.4}\selectfont
+\setlength{\tabcolsep}{3pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrl@{}}
+\toprule
+ & First & Room & & If the Edge \\
+ & piece & ready & Display & is lost \\
+\midrule
+Headset alone & 299 s & 466 s & 24--72 & no change \\
+Fixed split\textsuperscript{a} & $\sim$175 s & $\sim$335 s & 72 & no new sketch \\
+Edge, one at a time & \WaitBefore{} s & \RoomBefore{} s & 72 & all stops \\
+Fill, show, move & \FirstOurs{} s & \RoomOurs{} s & 72 & it goes on \\
+\bottomrule
+\end{tabular*}\\[2pt]
+{\fontsize{7}{8.6}\selectfont\raggedright\textsuperscript{a} Composed from the time of each object in the session with the fixed split, where
+the person looked around; the bench, never in view, has its time with the headset alone. First piece: median over the objects.\par}
+\end{table}
+
+\subsection{Fidelity}
+
+\begin{figure*}
+\centering
+\newcommand{\pair}[3]{\begin{minipage}[b]{0.245\textwidth}\centering
+  \includegraphics[width=0.46\linewidth]{sketch_#1}\hspace{0.02\linewidth}\meshtile[0.50\linewidth]{mesh_#1}\\[-1pt]
+  {\fontsize{7.4}{9}\selectfont #2, #3}\end{minipage}}
+\pair{box_01}{box, 43 tokens}{0.35}\hfill\pair{lamp_01}{lamp, 223 tokens}{0.39}\hfill\pair{table_01}{table, 350 tokens}{0.39}\hfill\pair{chair_01}{chair, 873 tokens}{0.32}\\[6pt]
+\pair{monitor_01}{monitor, 863 tokens}{0.31}\hfill\pair{microwave_01}{microwave, 480 tokens}{0.24}\hfill\pair{bench_01}{bench, 591 tokens}{0.12}\hfill
+\pair{trashcan_01}{trash can, 842 tokens}{0.18}\\[6pt]
+\pair{bookcase_01}{bookcase, 856 tokens}{0.06}\hfill\pair{cylinder_01}{cylinder, 360 tokens}{0.04}\hfill\pair{laptop_01}{laptop, 885 tokens}{0.03}\hfill
+\pair{roundtable_01}{round table, 333 tokens}{0.01}
+\caption{All 12 objects of the room: the sketch that the model receives, the mesh it writes, its length, and its F-score at 1\% of
+the diagonal. The first seven can be recognized; the last five cannot, or are another object. The three moves do not touch the
+quality of the meshes, which is the model's: the Edge and the headset give exactly these.}
+\label{fig:gallery}
+\end{figure*}
+
+\autoref{fig:gallery} shows all the meshes, good and bad. The F-score is strict, because the model sees an object from one side
+and a small error in its proportions moves every surface beyond the threshold, but the failures are real. The weights are an
+early checkpoint, trained on about 1,000 objects with fewer than 300 faces. They served us for another reason: the decoder
+is small enough for the headset. The system does not depend on them. MeshPad, trained on many more objects, reaches a mean
+F-score of 0.56 on the six objects of the inner circle, where \mip{} stops at 0.27. An earlier engine of ours, without
+the recorded graph, decodes its six meshes in 40~s instead of 102.
+
+\section{Discussion}
+
+\subsubsection{What the user gets.} Interface design distinguishes three limits: a reaction within 0.1~s feels immediate, one
+within 1~s does not interrupt the flow of thought, and beyond 10~s attention is lost \cite{responsetimes}. Before, all the
+objects but the box were beyond the third limit. Now the first piece of an object arrives around the first limit and the last
+one around the third, with something to look at in between.
+
+\subsubsection{When to generate.} A finished mesh of ours takes at most 16~KB, so a room that never changes should simply
+store its meshes. Generation on demand is for the rooms that cannot, because their objects do not exist yet: the user draws
+them, another model proposes them, or they are more than a visitor will ever look at. That is when the first seconds count,
+because nobody could prepare the result in advance.
+
+\subsubsection{What the cost model gives.} We wrote the cost model before the engine. Knowing only the cost of a pass, the time
+to start an object, and the number of passes of each mesh, it predicted a room ready in 24.9~s and a median wait of 9.6~s when a
+new object enters the view every 2~s. Our first engine, which computed every start on request, gave 27.8 and 13.4~s; the one
+described here, which prepares the starts in advance, gives \RoomOurs{} and \WaitTwo~s. The prediction is a little optimistic,
+since it ignores everything around the passes, but it is close enough to size a system of this kind by measuring a single pass.
+
+\subsubsection{Limitations.} All the Edge measurements come from one small GPU. On a larger one, arithmetic weighs less and launching
+the operations weighs more, so we expect recording and filling the passes to help at least as much, but we have not measured
+it, nor have we measured the energy that the headset saves or spends. The number of places is the remaining bottleneck: with 12 objects requested at once, the last four wait up to \FirstLast~s for their
+first piece. The prepared starts need to know the sketches in advance; a drawing made on the spot would add the time of the encoder,
+2 to 4~s on our Edge. The equality of the tokens has to be verified again for every new processor or library; if it failed, the
+mesh would still be completed, but it would be another mesh from there on. The sessions on the headset involve one person, one room, one home network, and no user
+study, and the Edge was lost by stopping its server, not by walking out of the Wi-Fi's range. Finally, the model produces
+geometry only, without colors.
+
+\section{Conclusion}
+
+Generating a mesh on demand for a standalone headset looked like a matter of faster models or stronger processors. Measuring
+where the time goes pointed elsewhere. A decoder pass costs almost the same whatever it carries, so it should be full; the
+beginning of a mesh is already a piece of it, so it should be shown; and the tokens are all there is to remember, so the work
+can move to whoever is left. With these three moves, the same model on the same GPU serves a room \RoomTimes{} times sooner, the user
+sees the first triangles at once, and losing the Edge slows the work down instead of ending it.
+
+None of this is specific to our model. Any autoregressive generator has room for more objects in its passes, and any of them
+whose output can be used before it is complete can be shown and moved in the same way. Two directions follow. A pass does not
+ask whom its objects belong to, so one Edge could serve several headsets at once, and the question is how many. And if the
+headset's CPU behaves like the desktop's, which carries eight objects in 1.4 times the time of one, the reserve itself could
+learn to fill its passes.
+
+\section{Acknowledgments}
+
+This work is part of the first author's Master's thesis in Computer Science at Sapienza University of Rome. The furniture
+models are by Kenney (CC0).
+% IEEE requires this disclosure (AI system, sections, extent). TO CONFIRM by the authors, who must review the text first.
+The authors used the AI system Claude (Anthropic) to write parts of the software, to analyze the measurements, to draw the
+figures, and to draft the text of all sections; they reviewed and edited the result and take full responsibility for it.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+% TO CONFIRM: biographies and contacts
+\begin{IEEEbiography}{Pierluca Grasso} is a Master's student in Computer Science at Sapienza University of Rome, 00185 Rome,
+Italy. Research interests include on-demand 3-D generation for virtual reality and edge computing. Contact at
+grasso.1950186@studenti.uniroma1.it.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}{Claudia Melis Tonti} is with the Department of Computer, Control, and Management Engineering A. Ruberti,
+Sapienza University of Rome, 00185 Rome, Italy. Her main research interests are computer vision and deep learning for computer
+graphics. She received the M.S. degree in Artificial Intelligence and Robotics from Sapienza University of Rome. Contact at
+melistonti@diag.uniroma1.it.
+\end{IEEEbiography}
+
+\begin{IEEEbiography}{Roberto Beraldi} is an associate professor with the Department of Computer, Control, and Management
+Engineering A. Ruberti, Sapienza University of Rome, 00185 Rome, Italy. Research interests include fog and edge computing,
+distributed systems, and mobile networks. He received the Ph.D. degree in computer science in 1996. Contact at
+roberto.beraldi@uniroma1.it.
+\end{IEEEbiography}
+
+\end{document}

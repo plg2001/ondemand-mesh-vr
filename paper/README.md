@@ -1,0 +1,48 @@
+# Paper: Fill, Show, Move
+
+Feature article for **IEEE Computer Graphics and Applications** (the magazine of `CG_A_Claudia_Melis_Tonti.pdf`, the model
+for its layout). PDF: `build/main.pdf`.
+
+## The magazine's rules (author information page, read on 14 December 2026)
+
+- At most **14 pages** with everything in them; abstract up to **150 words**; at most **20 references** (those cited only in
+  a sidebar do not count). At submission the magazine asks for its own template; ours is `cgamag.cls`, by choice.
+- Text, figures, or code made with AI must be disclosed in the acknowledgments: the system, the sections, the extent.
+- Biographies of the authors; sidebars of 200-500 words are welcome, and so is a 2-3 minute video.
+
+## Build
+
+```powershell
+latexmk
+```
+
+from `paper/` (Git Bash, or VS Code with LaTeX Workshop, as for `thesis/`). The template is ours: `cgamag.cls`, written from
+scratch to look like the magazine.
+
+## Where things come from
+
+| File | What |
+|---|---|
+| `scripts/edge_runs.py` | the repeated measurements on the Edge -> `benchmarks/results/paper_edge_20261214/` |
+| `scripts/fig_plots.py` | the charts and the table of the Edge, from the raw measurements (`py -3`, matplotlib) |
+| `scripts/fig_meshes.py`, `render.py` | the mesh images (ray casting on the CPU, project `.venv`) |
+| `scripts/app_frames.py`, `PaperFrames.cs` | runs the real app (Unity editor) with the real server and takes its pictures -> `benchmarks/results/paper_app_20261214/` (about 4 min, Unity closed) |
+| `scripts/fig_app.py` | cuts Figure 1 out of those pictures |
+| `scripts/check_numbers.py` | recomputes every number of the text -> `generated/numbers.md` |
+| `scripts/check_meshes.py` | are the headset's meshes the Edge's, triangle by triangle (`py -3`, numpy); `check_numbers.py` runs it too |
+| `figures/system.tex`, `figures/strip.tex` | the two drawings (TikZ) |
+| `references.bib` | 20 references, each with the page it was checked on |
+
+After a change to the measurements: `py -3 scripts/fig_plots.py`, `py -3 scripts/check_numbers.py`, `latexmk`.
+
+## To confirm before submitting
+
+1. Authors, their order, affiliations, biographies, and contacts (`% TO CONFIRM` in `main.tex`).
+2. The AI disclosure in the acknowledgments, after the authors have reviewed the text.
+3. Funding to acknowledge, if any.
+4. Whether the code and the measurements are public, and where: one sentence in the article, if they are.
+
+## Still worth adding
+
+- The Quest 3 (session of 16 December): a column in the table of the headset's sessions. The article has 11 pages of 14.
+- Pictures or a video recorded in the headset. Figure 1 comes from the Unity editor; the magazine also takes a 2-3 minute video.
