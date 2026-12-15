@@ -699,3 +699,41 @@ def test_the_server_of_a_session_has_no_input(monkeypatch, tmp_path):
     monkeypatch.setattr(quest.subprocess, "Popen", starts)
     with pytest.raises(Reached):
         quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb"]))
+
+
+def _session_end_child(tmp_path, early: bytes, late: bytes | None):
+    """A child process that waits for the end like a session, its stdin a pipe as EdgeControl gives it: `early` is
+    written before it starts waiting, `late` after (None: the pipe is closed)."""
+    import subprocess
+    import sys as _sys
+    import time as _time
+    from pathlib import Path as _Path
+    ready = tmp_path / f"ready_{_time.time_ns()}"
+    code = ("import sys, time, pathlib; sys.path.insert(0, sys.argv[1]); import quest; time.sleep(1.5); "
+            "n = quest.drop_early_input(); pathlib.Path(sys.argv[2]).write_text('x'); "
+            "print(n, quest.wait_for_end(), flush=True)")
+    tools = str(_Path(__file__).resolve().parents[1] / "tools" / "quest")
+    p = subprocess.Popen([_sys.executable, "-c", code, tools, str(ready)], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, text=True)
+    p.stdin.write(early.decode())
+    p.stdin.flush()
+    deadline = _time.time() + 60
+    while not ready.exists() and _time.time() < deadline:
+        _time.sleep(0.05)
+    if late is None:
+        p.stdin.close()
+    else:
+        p.stdin.write(late.decode())
+        p.stdin.flush()
+    out, _ = p.communicate(timeout=60)
+    return out.split()
+
+
+def test_an_enter_sent_while_the_session_starts_does_not_end_it(tmp_path):
+    import os as _os
+    import pytest as _pytest
+    if _os.name != "nt":
+        _pytest.skip("the early input is looked for on Windows pipes only")
+    assert _session_end_child(tmp_path, b"\n", b"\n") == ["1", "enter"]   # the early Enter dropped, the later one ends it
+    assert _session_end_child(tmp_path, b"", b"\n") == ["0", "enter"]
+    assert _session_end_child(tmp_path, b"", None) == ["0", "eof"]

@@ -1156,6 +1156,45 @@ def pull_ondevice_meshes(adb: Adb, package: str, dest: Path, since_headset: floa
     return pulled
 
 
+def waiting_input_bytes() -> int:
+    """Bytes already waiting on stdin when it is a pipe (EdgeControl), 0 otherwise (a terminal, or not Windows)."""
+    if os.name != "nt":
+        return 0
+    try:
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+        available = wintypes.DWORD()
+        if not ctypes.windll.kernel32.PeekNamedPipe(wintypes.HANDLE(handle), None, 0, None, ctypes.byref(available), None):
+            return 0
+        return available.value
+    except (AttributeError, OSError, ValueError):
+        return 0
+
+
+def drop_early_input() -> int:
+    """Throws away the lines that reached stdin before the session waited for its Enter, and says how many: an Enter
+    sent while the session was starting (15 Dec, twice) would otherwise end it the moment it begins."""
+    dropped = 0
+    while waiting_input_bytes() > 0:
+        if not sys.stdin.readline():
+            break
+        dropped += 1
+    return dropped
+
+
+def wait_for_end() -> str:
+    """Waits for the Enter that ends the session: "enter", or "eof" / "interrupt" when the input closes or Ctrl+C."""
+    try:
+        input()
+        return "enter"
+    except EOFError:
+        return "eof"
+    except KeyboardInterrupt:
+        return "interrupt"
+
+
 def cmd_session(adb: Adb, args) -> int:
     serial = require_device(adb)
     if not serial:
@@ -1332,11 +1371,13 @@ def cmd_session(adb: Adb, args) -> int:
                          if time.time() - started > 30 else ""), flush=True)
 
     threading.Thread(target=report_fps, daemon=True).start()
-    try:
-        input()
-    except (EOFError, KeyboardInterrupt):
-        pass
+    early = drop_early_input()
+    if early:
+        print(f"[session] {early} Enter sent while the session was starting: ignored. "
+              "Press Enter again to end the session.", flush=True)
+    ended_by = wait_for_end()
     ended = time.time()
+    print(f"[session] ended by {ended_by} after {ended - started:.1f} s", flush=True)
     stop.set()
     fps.stop()
     progress.stop()
@@ -1371,7 +1412,8 @@ def cmd_session(adb: Adb, args) -> int:
                "clock_offset_s": {"start": offset_start, "end": offset_end},
                "headset_utc_offset_s": utc_offset,
                "server_args": "(server on another PC)" if remote else "(no server)" if ondevice else args.server_args,
-               "app_restarted": not args.no_restart, "fps_rows": fps.rows}
+               "app_restarted": not args.no_restart, "fps_rows": fps.rows,
+               "ended_by": ended_by, "early_enters_ignored": early}
     if ondevice:
         session["ondevice"] = ondevice
     if reserve:
