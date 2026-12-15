@@ -96,7 +96,7 @@ sealed class SessionSettings
         HeadsetModel = s.Get("od_model", "meshpad");
         Backend = s.Get("od_backend", "gpu");
         Precision = s.Get("od_precision", "fp16");
-        Encoder = s.Get("od_encoder", "start");
+        Encoder = s.Get("od_encoder", "start") == "demand" ? "demand" : "start";  // «sul PC» was removed on 15 Dec
         Speculator = s.GetBool("od_speculator", true);
         AllObjects = s.GetBool("od_all_objects", true);
         HeadsetBudget = s.GetDecimal("od_budget", 300);
@@ -269,7 +269,7 @@ sealed class SessionSettings
         HeadsetModel = Str("model", HeadsetModel);
         Backend = Str("backend", Backend);
         Precision = Str("precision", Precision);
-        Encoder = Str("encoder", Encoder);
+        Encoder = Str("encoder", Encoder) == "demand" ? "demand" : "start";
         Speculator = Bool("speculator", Speculator);
         AllObjects = Bool("all_objects", false);
         if (Json.Num(j, "time_budget_s") is double budget) HeadsetBudget = (decimal)budget;

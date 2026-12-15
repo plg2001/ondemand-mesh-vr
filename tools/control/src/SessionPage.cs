@@ -39,7 +39,7 @@ sealed class SessionPage : Page
     static readonly Choice[] Links = { new Choice("wifi", "Wi-Fi"), new Choice("usb", "Cavo USB"), new Choice("sim", "Simulatore") };
     static readonly Choice[] Backends = { new Choice("cpu", "CPU"), new Choice("gpu", "GPU") };
     static readonly Choice[] Precisions = { new Choice("fp32", "fp32"), new Choice("fp16", "fp16") };
-    static readonly Choice[] Encoders = { new Choice("start", "all'avvio"), new Choice("demand", "a ogni richiesta"), new Choice("pc", "sul PC") };
+    static readonly Choice[] Encoders = { new Choice("start", "all'avvio"), new Choice("demand", "a ogni richiesta") };
 
     /// <summary>A model's name as people read it.</summary>
     public static string ModelName(string model) => model switch
