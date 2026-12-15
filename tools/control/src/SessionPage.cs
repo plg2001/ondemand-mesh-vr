@@ -234,7 +234,7 @@ sealed class SessionPage : Page
         // options and forecast on the right
         side = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet, Padding = Theme.P(22, 12, 22, 6) };
         before = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
-        tbLabel = Make.Text(240, "", "per esempio: Claudia, Quest 3");
+        tbLabel = Make.Text(240);
         tbLabel.TextChanged += (s, e) => { if (loading) return; choices.Label = tbLabel.Text; Save(); };
         tips.SetToolTip(tbLabel, "Il nome di questa misura: finisce nella sessione, nel suo riassunto e in misure.csv.");
         var options = Make.Stack(Make.Label("Opzioni", Theme.Name, Theme.Ink), Make.Row(Make.Inline("Etichetta"), tbLabel),
@@ -663,7 +663,11 @@ sealed class SessionPage : Page
         ShowChoices(false);
     }
 
-    void UpdateEnd() => btnCancel.Enabled = btnEnd.Enabled = App.Runner.CanEnd || replaying;
+    void UpdateEnd()
+    {
+        btnCancel.Enabled = App.Runner.CanEnd || replaying;
+        btnEnd.Enabled = App.Runner.CanSave || replaying;
+    }
 
     void UpdateActions()
     {

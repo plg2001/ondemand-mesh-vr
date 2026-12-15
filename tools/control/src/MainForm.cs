@@ -776,6 +776,12 @@ sealed class MainForm : Form
                 if (answer == DialogResult.Yes)
                 {
                     e.Cancel = true;
+                    if (!Runner.CanSave)
+                    {
+                        MessageBox.Show(this, "La sessione sta ancora partendo: riprova tra qualche secondo.", "EdgeControl",
+                                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        return;
+                    }
                     closeAfterSession = true;
                     Runner.End();
                     return;

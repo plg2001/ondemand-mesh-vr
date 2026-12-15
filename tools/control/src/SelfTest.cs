@@ -450,6 +450,10 @@ static class SelfTest
             Expect(Can(SessionRunner.Phase.Ending, 25), "a stuck saving leaves the button off for ever");
             Expect(!Can(SessionRunner.Phase.Ending, 25, true), "a session being discarded can be ended");
             Expect(!Can(SessionRunner.Phase.Idle, 1e6), "the button is on without a session");
+            Expect(!SessionRunner.CanSaveAfter(SessionRunner.Phase.Running, false, TimeSpan.Zero, false),
+                   "«Termina e salva» is on before quest.py waits for the Enter (a double click on «Avvia» ends the session)");
+            Expect(SessionRunner.CanSaveAfter(SessionRunner.Phase.Running, false, TimeSpan.Zero, true),
+                   "«Termina e salva» stays off once quest.py waits for the Enter");
         });
         Add("setup_steps_parse", _ =>
         {

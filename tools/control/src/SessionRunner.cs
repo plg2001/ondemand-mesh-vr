@@ -18,7 +18,7 @@ sealed class SessionRunner
     public enum Phase { Idle, ServerOnly, Running, Ending }
 
     readonly MainForm app;
-    bool ending, discarding;
+    bool ending, discarding, listening;
     DateTime endAsked;
 
     public SessionRunner(MainForm app)
@@ -44,6 +44,17 @@ sealed class SessionRunner
 
     internal static bool CanEndAfter(Phase state, bool discarding, TimeSpan asked) =>
         state == Phase.Running || (state == Phase.Ending && !discarding && asked.TotalSeconds > SlowSavingSeconds);
+
+    /// <summary>«Termina e salva» can be pressed: as <see cref="CanEnd"/>, but only once quest.py waits for its Enter. Before,
+    /// an Enter waits in the pipe and ends the session the moment it starts: on 15 Dec a second click on «Avvia sessione»
+    /// (the same place as «Termina e salva») ended one 0.7 s after the app had been started.</summary>
+    public bool CanSave => CanSaveAfter(State, discarding, DateTime.Now - endAsked, listening);
+
+    internal static bool CanSaveAfter(Phase state, bool discarding, TimeSpan asked, bool listening) =>
+        listening && CanEndAfter(state, discarding, asked);
+
+    /// <summary>The line quest.py prints when it starts waiting for the Enter that ends the session.</summary>
+    internal const string WaitsForEnter = "Press Enter here to end the session";
 
     /// <summary>The folder of the running session (quest.py prints it at the start), null before.</summary>
     public string SessionDir { get; private set; }
@@ -248,7 +259,7 @@ sealed class SessionRunner
         Current = s.Clone();
         Started = DateTime.Now;
         Fps = "";
-        ending = discarding = false;
+        ending = discarding = listening = false;
         LastSessionDir = SessionDir = null;
         app.RunPython(ConsoleKind.Session, s.OnHeadset ? "Sessione sul visore" : "Sessione di misura", s.SessionCommand(), SessionFinished);
         OnChanged();
@@ -257,7 +268,7 @@ sealed class SessionRunner
     /// <summary>The Enter that ends the session: quest.py copies the results and writes the summary.</summary>
     public void End()
     {
-        if (!CanEnd) return;
+        if (!CanSave) return;
         ending = true;
         endAsked = DateTime.Now;
         app.ConsoleOf(ConsoleKind.Session).Write("[EdgeControl] Invio: fine della sessione\n");
@@ -323,6 +334,11 @@ sealed class SessionRunner
         var fps = Regex.Match(line, @"app fps (\S+)");
         if (fps.Success) Fps = fps.Groups[1].Value;
         if (line.StartsWith("saved in ")) LastSessionDir = line.Substring("saved in ".Length).Trim();
+        if (!listening && line.StartsWith(WaitsForEnter))
+        {
+            listening = true;
+            OnChanged();
+        }
     }
 
     void SessionFinished(RunningTask task)
