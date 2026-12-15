@@ -22,6 +22,7 @@
 \RequirePackage[letterpaper,left=1.10in,right=1.12in,top=1.36in,bottom=0.86in,columnsep=18pt,
                 headheight=14pt,headsep=0.36in,footskip=0.36in]{geometry}
 \RequirePackage{tikz}
+\usetikzlibrary{backgrounds}
 \RequirePackage{caption}
 \RequirePackage{enumitem}
 \RequirePackage{booktabs}
@@ -66,21 +67,27 @@
 \def\endabstract{}
 
 % ------------------------------------------------------------------ first page
+\newbox\cs@titlebox\newdimen\cs@extra
 \renewcommand{\maketitle}{%
   \thispagestyle{csfirst}%
+  % a title longer than two lines makes the blue band taller by what it needs
+  \setbox\cs@titlebox\vbox{\hsize=6.28in\fontsize{21.5}{25.5}\bfseries\selectfont\raggedright\@title\par}%
+  \cs@extra=\dimexpr\ht\cs@titlebox+\dp\cs@titlebox-26pt\relax\ifdim\cs@extra<0pt\cs@extra=0pt\fi
   \twocolumn[{%
     \vspace*{-0.78in}%
     \begin{tikzpicture}[remember picture,overlay]
-      \fill[csblue] (current page.north west) rectangle ([yshift=-2.22in]current page.north east);
+      \node[anchor=north west,inner sep=0,text=white,align=left,text width=6.28in,
+            font=\fontsize{21.5}{25.5}\bfseries\selectfont] (cstitle)
+        at ([xshift=1.10in,yshift=-1.06in]current page.north west) {\raggedright\@title\par};
+      \node[anchor=north west,inner sep=0,text=white,align=left,text width=6.28in,font=\fontsize{9.4}{12}\selectfont] (csauthors)
+        at ([yshift=-0.22in]cstitle.south west) {\cs@authors};
+      \begin{scope}[on background layer]
+        \fill[csblue] (current page.north west) rectangle ([yshift=-0.16in]csauthors.south -| current page.east);
+      \end{scope}
       \node[anchor=base west,inner sep=0,text=csorange,font=\fontsize{14}{16}\selectfont]
         at ([xshift=1.10in,yshift=-0.64in]current page.north west) {\MakeUppercase{\cs@sptitle}};
-      \node[anchor=north west,inner sep=0,text=white,align=left,text width=6.28in,
-            font=\fontsize{21.5}{25.5}\bfseries\selectfont]
-        at ([xshift=1.10in,yshift=-1.06in]current page.north west) {\raggedright\@title\par};
-      \node[anchor=south west,inner sep=0,text=white,align=left,text width=6.28in,font=\fontsize{9.4}{12}\selectfont]
-        at ([xshift=1.10in,yshift=-2.06in]current page.north west) {\cs@authors};
     \end{tikzpicture}%
-    \vspace*{1.96in}\par
+    \vspace*{\dimexpr1.96in+\cs@extra}\par
     \hspace*{0.24in}\begin{minipage}{5.15in}\raggedright\fontsize{10.2}{13.9}\itshape\selectfont
       Abstract---\ignorespaces\cs@abstract\end{minipage}\par
     \vspace{0.42in}}]%

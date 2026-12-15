@@ -1,4 +1,4 @@
-# Paper: Fill, Show, Move
+# Paper: Edge-Assisted Autoregressive Mesh Generation for Standalone VR: Batched Decoding, Token Streaming, and On-Device Fallback
 
 Feature article for **IEEE Computer Graphics and Applications** (the magazine of `CG_A_Claudia_Melis_Tonti.pdf`, the model
 for its layout). PDF: `build/main.pdf`.

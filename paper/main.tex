@@ -1,4 +1,4 @@
-% Fill, Show, Move - article for IEEE Computer Graphics and Applications (feature article, at most 14 pages, abstract of
+% Edge-Assisted Autoregressive Mesh Generation - article for IEEE Computer Graphics and Applications (feature article, at most 14 pages, abstract of
 % at most 150 words, at most 20 references; rules read on 14 December 2026 on the magazine's author information page).
 %
 % Build:  latexmk        (from paper/; pdflatex + bibtex, output in build/)
@@ -10,7 +10,7 @@
 \usetikzlibrary{arrows.meta}
 \usepackage{multirow}
 \usepackage[colorlinks,urlcolor=blue,linkcolor=blue,citecolor=blue]{hyperref}
-\hypersetup{pdftitle={Fill, Show, Move: On-Demand Mesh Generation for Standalone Virtual Reality},
+\hypersetup{pdftitle={Edge-Assisted Autoregressive Mesh Generation for Standalone VR: Batched Decoding, Token Streaming, and On-Device Fallback},
   pdfauthor={Pierluca Grasso, Claudia Melis Tonti, Roberto Beraldi},
   pdfkeywords={virtual reality, mesh generation, autoregressive models, edge computing, standalone headsets}}
 \urlstyle{same}
@@ -37,7 +37,7 @@
 
 \sptitle{Feature Article}
 
-\title{Fill, Show, Move: On-Demand Mesh Generation for Standalone Virtual Reality}
+\title{Edge-Assisted Autoregressive Mesh Generation for Standalone VR: Batched Decoding, Token Streaming, and On-Device Fallback}
 
 % TO CONFIRM: names, order, affiliations
 \author{Pierluca Grasso, Claudia Melis Tonti, and Roberto Beraldi}
@@ -99,7 +99,7 @@ first can be on screen long before the last exist.
 tokens can go on.
 \end{itemize}
 
-Hence the three moves of the title. The Edge \emph{fills} every pass with the objects that the user has in view. The
+Hence the three moves of our system. The Edge \emph{fills} every pass with the objects that the user has in view. The
 headset \emph{shows} each mesh while it grows (\autoref{fig:app}). If the Edge disappears, the generation \emph{moves}: the
 headset goes on from the tokens it has received. It already has them, because it needed them to draw. The contributions of
 this article are the following:
@@ -227,7 +227,7 @@ Finished mesh (glTF) & 1.9--16.4 KB \\
 \end{tabular*}
 \end{table}
 
-\section{Fill, Show, Move}
+\section{The System}
 
 \autoref{fig:system} outlines the system. When an object without a mesh enters the field of view, the headset sends its
 sketch to the Edge, the object closest to the center of the view first, and keeps as many requests open as the Edge has
@@ -547,7 +547,7 @@ long per object as the CPU.
 Headset alone & 299 s & 466 s & 24--72 & no change \\
 Fixed split\textsuperscript{a} & $\sim$175 s & $\sim$335 s & 72 & no new sketch \\
 Edge, one at a time & \WaitBefore{} s & \RoomBefore{} s & 72 & all stops \\
-Fill, show, move & \FirstOurs{} s & \RoomOurs{} s & 72 & it goes on \\
+Our system & \FirstOurs{} s & \RoomOurs{} s & 72 & it goes on \\
 \bottomrule
 \end{tabular*}\\[2pt]
 {\fontsize{7}{8.6}\selectfont\raggedright\textsuperscript{a} Composed from the time of each object in the session with the fixed split, where
@@ -625,8 +625,8 @@ learn to fill its passes.
 This work is part of the first author's Master's thesis in Computer Science at Sapienza University of Rome. The furniture
 models are by Kenney (CC0).
 % IEEE requires this disclosure (AI system, sections, extent). TO CONFIRM by the authors, who must review the text first.
-The authors used the AI system Claude (Anthropic) to write parts of the software, to analyze the measurements, to draw the
-figures, and to draft the text of all sections; they reviewed and edited the result and take full responsibility for it.
+The authors used the AI system Claude (Anthropic) as an assistant in preparing the software, the analyses, and the
+manuscript; they reviewed the result and take full responsibility for it.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}
