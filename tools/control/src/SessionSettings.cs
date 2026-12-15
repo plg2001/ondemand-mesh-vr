@@ -15,7 +15,7 @@ sealed class SessionSettings
 
     // the model on the headset (quest.py ondevice push / session device)
     public string HeadsetModel = "meshpad", Backend = "gpu", Precision = "fp16", Encoder = "start";
-    public bool Speculator = true, SyncReadback, AllObjects = true;
+    public bool Speculator = true, AllObjects = true;
     public decimal HeadsetBudget = 300, HeadsetTokens = 4000;
     public List<string> HeadsetObjects = new List<string>();   // empty = all
 
@@ -98,7 +98,6 @@ sealed class SessionSettings
         Precision = s.Get("od_precision", "fp16");
         Encoder = s.Get("od_encoder", "start");
         Speculator = s.GetBool("od_speculator", true);
-        SyncReadback = s.GetBool("od_sync", false);
         AllObjects = s.GetBool("od_all_objects", true);
         HeadsetBudget = s.GetDecimal("od_budget", 300);
         HeadsetTokens = s.GetDecimal("od_tokens", 4000);
@@ -139,7 +138,6 @@ sealed class SessionSettings
         s.Set("od_precision", Precision);
         s.Set("od_encoder", Encoder);
         s.Set("od_speculator", Speculator);
-        s.Set("od_sync", SyncReadback);
         s.Set("od_all_objects", AllObjects);
         s.Set("od_budget", HeadsetBudget);
         s.Set("od_tokens", HeadsetTokens);
@@ -235,7 +233,6 @@ sealed class SessionSettings
         var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", SessionLink, ServerArgsOption(server), "--split",
                                    "--backend", Backend, "--precision", Precision, "--max-new-tokens", Cmd.Num(HeadsetTokens),
                                    "--time-budget-s", Cmd.Num(HeadsetBudget) };
-        if (SyncReadback) a.Add("--sync-readback");
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;
     }
@@ -249,7 +246,6 @@ sealed class SessionSettings
         a.AddRange(new[] { "--model", HeadsetModel, "--backend", Backend, "--precision", Precision, "--encoder", Encoder,
                            "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget), "--export" });
         if (HeadsetModel == "meshpad" && !Speculator) a.Add("--no-speculator");
-        if (SyncReadback) a.Add("--sync-readback");
         if (AllObjects) a.Add("--all-objects");
         if (HeadsetObjects.Count > 0) a.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
         // only a session is a measure; «ondevice push» has no label
@@ -275,7 +271,6 @@ sealed class SessionSettings
         Precision = Str("precision", Precision);
         Encoder = Str("encoder", Encoder);
         Speculator = Bool("speculator", Speculator);
-        SyncReadback = Bool("sync_readback", SyncReadback);
         AllObjects = Bool("all_objects", false);
         if (Json.Num(j, "time_budget_s") is double budget) HeadsetBudget = (decimal)budget;
         if (Json.Num(j, "max_new_tokens") is double tokens) HeadsetTokens = (decimal)tokens;
@@ -286,6 +281,6 @@ sealed class SessionSettings
     /// <summary>What a session of the page starts (quest.py and its options).</summary>
     public List<string> SessionCommand() => UsesServer ? EdgeSessionCommand() : DeviceCommand("session", "device");
 
-    string Snapshot() => string.Join("|", HeadsetModel, Backend, Precision, Encoder, Speculator, SyncReadback, AllObjects,
+    string Snapshot() => string.Join("|", HeadsetModel, Backend, Precision, Encoder, Speculator, AllObjects,
                                      HeadsetBudget, HeadsetTokens, string.Join(",", HeadsetObjects));
 }

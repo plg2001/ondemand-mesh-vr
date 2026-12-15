@@ -91,7 +91,7 @@ sealed class SessionPage : Page
     NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
     KeySwitch keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink;
     Label lblEncoder, lblPackage, lblServer;
-    CheckBox chkSpeculator, chkSync, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
+    CheckBox chkSpeculator, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
     TextBox tbExtra, tbLabel;
     Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowEncoding, rowSplitLink, rowEncoder;
@@ -306,7 +306,6 @@ sealed class SessionPage : Page
         nOdTokens = Make.Number(100, 10083, 4000, 66);
         keyEncoder = new KeySwitch(Encoders) { Compact = true };
         chkSpeculator = Make.Check("speculatore", true);
-        chkSync = Make.Check("lettura sincrona");
         chkUnseen = Make.Check("anche senza guardarli", true);
         lblPackage = Make.Label("", Theme.Ui, Theme.Muted, 400);
         lblPackage.Margin = new Padding(0, Theme.S(4), 0, 0);
@@ -323,13 +322,11 @@ sealed class SessionPage : Page
             rowEncoding, rowSplitLink,
             OptionRow("Limiti", nOdBudget, Unit("s"), nOdTokens, Unit("token")),
             rowEncoder,
-            OptionRow("", chkSpeculator, chkSync, chkUnseen),
+            OptionRow("", chkSpeculator, chkUnseen),
             OptionRow("Pacchetto", lblPackage));
         tips.SetToolTip(nOdBudget, "Rinuncia a una mesh dopo questi secondi.");
         tips.SetToolTip(nOdTokens, "Token al massimo per una mesh (la cache cresce di 0,19 MB a token).");
         tips.SetToolTip(chkSpeculator, "Lo speculatore di MeshPad indovina y e z di ogni vertice insieme alla x: circa 2,7 token per passo invece di 1.");
-        tips.SetToolTip(chkSync, "Attende la GPU nel thread principale invece che al frame successivo: generazione più veloce, " +
-                                 "ma l'app trattiene i frame fino a circa 50 ms (fps più bassi).");
         tips.SetToolTip(chkUnseen, "--all-objects: l'app li genera tutti uno dopo l'altro, ovunque guardi il visore; " +
                                    "spento: solo quelli inquadrati, come nella tesi.");
         nOdBudget.ValueChanged += (s, e) => Choose(() => choices.HeadsetBudget = nOdBudget.Value);
@@ -338,7 +335,6 @@ sealed class SessionPage : Page
         keySplitLink.Changed += v => Choose(() => { choices.Link = v; keyLink.Value = v; });
         keyEncoder.Changed += v => Choose(() => choices.Encoder = v);
         chkSpeculator.CheckedChanged += (s, e) => Choose(() => choices.Speculator = chkSpeculator.Checked);
-        chkSync.CheckedChanged += (s, e) => Choose(() => choices.SyncReadback = chkSync.Checked);
         chkUnseen.CheckedChanged += (s, e) => Choose(() => choices.AllObjects = chkUnseen.Checked);
         return optHeadset;
     }
@@ -527,7 +523,6 @@ sealed class SessionPage : Page
             nOdTokens.Value = Clamp(nOdTokens, choices.HeadsetTokens);
             keyEncoder.Value = choices.Encoder;
             chkSpeculator.Checked = choices.Speculator;
-            chkSync.Checked = choices.SyncReadback;
             chkUnseen.Checked = choices.AllObjects;
             keyOther.Value = lastOther;
             keyMethod.Value = choices.Method;
