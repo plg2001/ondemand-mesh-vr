@@ -18,9 +18,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
-# the six scene shapes the thesis table uses (docs: benchmarks.run_benchmarks)
-POINT_SHAPES = ["box", "bunny", "fastmesh_001", "sphere", "tmg_cat", "mav2_wand"]
+# demo_room's twelve objects (data/scenes/demo_room.yaml: the inner six, then the outer ring): every model is run on
+# these same objects, so the tables compare like with like
+SCENE_OBJECTS = ["box", "kenney_chairRounded", "kenney_table", "kenney_bookcaseOpen", "kenney_lampSquareFloor",
+                 "kenney_bench", "cylinder", "kenney_kitchenMicrowave", "kenney_trashcan", "kenney_computerScreen",
+                 "kenney_laptop", "kenney_tableRound"]
 CRITICAL = {"gpu"}  # a step whose failure stops the run
+OPTIONAL = {"points"}  # only with --only: it repeats the point-cloud models with true and estimated normals (long)
 
 
 def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
@@ -39,17 +43,19 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
                   "--time-budget-s", budget, "--out", str(out / name)]
            for name, model in (("mav2", "meshanything"), ("fastmesh", "fastmesh"), ("tmg", "treemeshgpt"))},
         # (the folders are named after the step: benchmarks/ubuntu_tables.py reads mav2, fastmesh, tmg, mip_pc, meshpad, mip)
-        # MeshAnything V2, FastMesh, TreeMeshGPT: point clouds, true and estimated normals (the thesis table's command)
+        # optional (--only points): MeshAnything V2, FastMesh, TreeMeshGPT with true and estimated normals, with the
+        # stage breakdown of benchmarks.run_benchmarks (the thesis table's command), on the same twelve objects
         "points": [PY, "-m", "benchmarks.run_benchmarks", "--modes", "real", "--device", "cuda",
                    "--points", "2048", "--quality", "--normals", "file", "estimate",
-                   "--shapes", *POINT_SHAPES, "--out", str(out / "points")],
-        # sketches: MeshPad (sampled, the demo's settings) and MeshInPainting (spec_long only: with its speculator)
-        "meshpad": [PY, "models/test_meshpad.py", "--model", "meshpad", "--scene", "--seeds", *seeds,
+                   "--shapes", *SCENE_OBJECTS, "--out", str(out / "points")],
+        # sketches of the same twelve objects: MeshPad (sampled, the demo's settings, one run per seed) and
+        # MeshInPainting (spec_long only: with its speculator)
+        "meshpad": [PY, "models/test_meshpad.py", "--model", "meshpad", "--shapes", *SCENE_OBJECTS, "--seeds", *seeds,
                     "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
-                    "--out", str(out / "meshpad")],  # (sampled: three seeds)
-        "mip": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "spec_long", "--scene",
-                "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
-                "--out", str(out / "mip")],
+                    "--out", str(out / "meshpad")],
+        "mip": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "spec_long",
+                "--shapes", *SCENE_OBJECTS, "--device", "cuda", "--encoder-device", "cuda",
+                "--time-budget-s", budget, "--out", str(out / "mip")],
         # MeshInPainting from point clouds: through the Edge server, as the app would use it
         "mip_pc": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--device", "cuda",
                    "--time-budget-s", budget, "--out", str(out / "mip_pc")],
@@ -74,7 +80,7 @@ def main() -> int:
     unknown = [s for s in (args.only or []) + args.skip if s not in plan]
     if unknown:
         ap.error(f"unknown step(s) {unknown}; available: {' '.join(plan)}")
-    chosen = [s for s in plan if (args.only is None or s in args.only) and s not in args.skip]
+    chosen = [s for s in plan if (s in args.only if args.only is not None else s not in OPTIONAL) and s not in args.skip]
 
     for name in chosen:
         print(f"[{name}] {' '.join(plan[name])}")

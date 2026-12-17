@@ -24,9 +24,10 @@ once at the start when the user is not in the `docker` group. In tmux it survive
 
 `gpu` (the GPU is visible to PyTorch) · `setup` (pinned repos + weights, ~20 GB) · `data` · `scene` · `tests` ·
 `mav2`, `fastmesh`, `tmg` (each point-cloud model on `demo_room`'s twelve objects through the Edge server,
-`benchmarks/points_scene.py`) · `points` (the same three on six shapes, `benchmarks.run_benchmarks`, true and estimated
-normals) · `meshpad`, `mip` (sketches on the six inner objects; MeshInPainting = `spec_long`, with its speculator) ·
-`mip_pc` (MeshInPainting from point clouds) · `tables`.
+`benchmarks/points_scene.py`) · `meshpad`, `mip` (sketches of the same twelve objects; MeshInPainting = `spec_long`, with
+its speculator) · `mip_pc` (MeshInPainting from point clouds) · `tables`. Every model runs on the same twelve objects.
+`points` (the three point-cloud models again with `benchmarks.run_benchmarks`, true and estimated normals) is optional:
+only with `--only points`.
 
 ## Results
 

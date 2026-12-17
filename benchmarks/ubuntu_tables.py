@@ -31,7 +31,7 @@ LABELS = {"box": "scatola", "chair": "sedia", "table": "tavolo", "bookcase": "li
           "bench": "panca", "cylinder": "cilindro", "microwave": "microonde", "trashcan": "cestino",
           "monitor": "monitor", "laptop": "portatile", "roundtable": "tavolo tondo"}
 ORDER = list(LABELS)
-COMMON = ORDER[:6]  # the six objects both kinds of model are run on
+COMMON = ORDER  # every model is run on the same twelve objects of demo_room
 
 # folder, kind, display name
 MODELS = [("mav2", "points", "MeshAnything V2"), ("fastmesh", "points", "FastMesh"),
@@ -181,7 +181,7 @@ def compare(models: dict, field: str, title: str, fmt: str, note: str) -> Table:
     for key in ORDER:
         if any(key in by[n] for n in names):
             t.add(LABELS[key], *[by[n][key][field] if key in by[n] else None for n in names])
-    t.add("mediana sui sei oggetti comuni",
+    t.add("mediana",
           *[_stat([by[n][k][field] for k in COMMON if k in by[n]]) for n in names])
     return t
 
@@ -192,8 +192,8 @@ def summary(models: dict) -> Table:
                                          "Triangoli mediana", "F-score medio", "VRAM picco [GB]"],
               ["", "", "", ".1f", ".1f", ".1f", ".0f", ".1f", ".0f", ".0f", ".2f", ".2f"],
               ["Oggetti ok = oggetti con una mesh sul totale di quelli provati; le altre colonne sono calcolate solo su quelli. "
-               "Gli oggetti sono dodici per i modelli a punti e sei per gli schizzi: per un confronto alla pari vedi "
-               "'Punti contro schizzi' e le tabelle per oggetto (mediana sui sei oggetti comuni)."])
+               "Tutti i modelli sono provati sugli stessi dodici oggetti: per il confronto tra punti e schizzi vedi "
+               "'Punti contro schizzi' e le tabelle per oggetto."])
     for n, d in models.items():
         rows = [r for r in d["rows"] if r["tri"]]  # statistics over the objects that ended in a mesh
         tot = [r["total"] for r in rows]
@@ -205,10 +205,10 @@ def summary(models: dict) -> Table:
 
 
 def by_input(models: dict) -> Table:
-    t = Table("Punti contro schizzi (sei oggetti comuni)",
+    t = Table("Punti contro schizzi (stessi dodici oggetti)",
               ["Ingresso", "Modelli", "Totale mediana [s]", "Token/s mediana", "Triangoli mediana", "F-score medio"],
               ["", "", ".1f", ".1f", ".0f", ".2f"],
-              ["Statistiche su tutte le coppie modello-oggetto dei sei oggetti comuni (scatola, sedia, tavolo, libreria, lampada, panca)."])
+              ["Statistiche su tutte le coppie modello-oggetto: i dodici oggetti della scena sono gli stessi per tutti i modelli."])
     for kind in ("points", "sketch"):
         sel = {n: d for n, d in models.items() if d["kind"] == kind}
         if not sel:
