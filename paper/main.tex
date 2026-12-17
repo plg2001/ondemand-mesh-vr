@@ -61,8 +61,8 @@ and 2-GB GPU, a room of 12 objects is ready in \RoomOurs~s instead of \RoomBefor
 kilobyte each, and have the geometry made when somebody looks at it. The sketch can come from a designer, from the user, or
 from another model, and the room can be a different one at every visit. Standalone headsets would gain the most from this
 \emph{on-demand} generation, because they store, load, and draw whole scenes with the memory and the processor of a phone.
-Autoregressive mesh models suit them well: like language models, they write a mesh as a sequence of tokens, and the result
-is not the dense isosurface of an implicit model but a few hundred triangles laid out as an artist would lay them
+Autoregressive mesh models suit them well: like language models \cite{transformer}, they write a mesh as a sequence of tokens, and the result
+is not the dense isosurface of an implicit model \cite{occnet} but a few hundred triangles laid out as an artist would lay them
 \cite{meshgpt,meshanything2}, light enough for a mobile GPU.
 
 \begin{figure*}
@@ -80,7 +80,7 @@ and server shared one computer here, which delayed the first pieces to about 0.6
 \label{fig:app}
 \end{figure*}
 
-They are also slow. The model we use, run by the small desktop GPU next to the headset (the \emph{Edge}, with a capital
+They are also slow. The model we use, run by the small desktop GPU next to the headset (the \emph{Edge} \cite{edgecomputing}, with a capital
 letter to keep it apart from the edges of a mesh), takes between \ObjectShort{} and \ObjectLong~s for each object of our test room,
 and \RoomBefore~s for all 12. Run by the headset itself, it used to bring the display down from 72 to 19~\fps. Two remedies are common. One makes
 the model faster, with shorter sequences \cite{meshanything2} or several tokens per step \cite{flashmesh}. The other splits the
@@ -118,11 +118,13 @@ at 72~\fps.
 
 \section{Related Work}
 
-\subsubsection{Autoregressive meshes.} MeshGPT \cite{meshgpt} showed that a decoder-only transformer can write a mesh
-triangle by triangle. MeshAnything~V2 \cite{meshanything2} halved the sequence by letting adjacent triangles share their
+\subsubsection{Autoregressive meshes.} PolyGen \cite{polygen} generated meshes with transformers, first the vertices and then
+the faces. MeshGPT \cite{meshgpt} showed that a single decoder-only transformer can write a mesh triangle by triangle, and
+MeshXL \cite{meshxl} trained such models on large collections of objects. MeshAnything~V2 \cite{meshanything2} halved the sequence by letting adjacent triangles share their
 vertices, and MeshPad \cite{meshpad} conditioned the same decoder on a sketch. Speed is the known weakness of the family.
-FlashMesh \cite{flashmesh} predicts several tokens per pass and then verifies them. Mesh RAG \cite{meshrag} cuts \emph{one}
-object into parts and generates the parts in one batch. VertexRegen \cite{vertexregen} reverses edge collapses, as progressive meshes do, so that the
+FlashMesh \cite{flashmesh} predicts several tokens per pass and then verifies them, as speculative decoding does for
+text \cite{speculative}. Mesh RAG \cite{meshrag} cuts \emph{one}
+object into parts and generates the parts in one batch. VertexRegen \cite{vertexregen} reverses edge collapses, as progressive meshes do \cite{progressive}, so that the
 generation can be stopped at any time and still leave a valid, coarser mesh; models that write from one side to the other,
 such as ours, leave a mesh with missing faces. We turn this to our advantage: what is missing is still to come, and what is
 there is final. One of us has previously made implicit reconstruction light enough for a CPU \cite{melistonti}. Here the
@@ -134,11 +136,13 @@ between 18 and 74~s after the end of the sentence. AIvaluateXR \cite{aivaluatexr
 memory, and battery consumption. What happens to the display in the meantime, which turned out to be our hardest constraint,
 is not among its measurements.
 
-\subsubsection{Dividing the work.} Furion \cite{furion} splits rendering between a phone and a server. Neurosurgeon
+\subsubsection{Dividing the work.} Furion \cite{furion} splits rendering between a phone and a server, and FlashBack
+\cite{flashback} replaces rendering with frames computed in advance. Liu et al. \cite{edgear} send camera frames to an Edge
+server for object detection and track the objects on the device while the answer travels. Neurosurgeon
 \cite{neurosurgeon} and the literature on split computing \cite{splitsurvey} cut a network where computation and
 transmission balance. In our case almost every cut is cheap to transmit, and the question becomes who executes the
 next pass. The closest tools come from the servers of language models. Orca \cite{orca} lets requests join and leave a
-batch between two passes; we apply the idea to the objects that one user has in view. ServerlessLLM \cite{serverlessllm}
+batch between two passes, and vLLM \cite{vllm} stores their key--value caches in pages so that more of them fit in memory; we apply the idea to the objects that one user has in view. ServerlessLLM \cite{serverlessllm}
 moves a running generation between servers by sending its tokens and recomputing the rest, in order to schedule the
 machines better. Our source cannot cooperate, because it has just vanished; but the tokens have already left it.
 
@@ -629,7 +633,7 @@ The authors used the AI system Claude (Anthropic) as an assistant in preparing t
 manuscript; they reviewed the result and take full responsibility for it.
 
 \bibliographystyle{IEEEtran}
-\bibliography{references}
+\bibliography{references,references_extra}
 
 % TO CONFIRM: biographies and contacts
 \begin{IEEEbiography}{Pierluca Grasso} is a Master's student in Computer Science at Sapienza University of Rome, 00185 Rome,

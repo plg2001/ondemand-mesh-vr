@@ -32,8 +32,18 @@ scratch to look like the magazine.
 | `scripts/check_meshes.py` | are the headset's meshes the Edge's, triangle by triangle (`py -3`, numpy); `check_numbers.py` runs it too |
 | `figures/system.tex`, `figures/strip.tex` | the two drawings (TikZ) |
 | `references.bib` | 20 references, each with the page it was checked on |
+| `references_extra.bib` | 10 more (17 Dec, see "Extra references"), each with the page it was checked on |
 
 After a change to the measurements: `py -3 scripts/fig_plots.py`, `py -3 scripts/check_numbers.py`, `latexmk`.
+
+## Extra references (17 Dec 2026)
+
+Claudia asked for at least 30 references, so 10 were added in `references_extra.bib` (30 in all). CG&A's author information
+page (re-read on 17 Dec) allows **20** in a non-survey article and 40 in a survey, and says a first submission above that
+"will not proceed". Waiting for Claudia's answer. To go back to 20: in `main.tex` set `\bibliography{references}` and
+remove the citations `transformer`, `occnet` (introduction), `edgecomputing` (the Edge), `polygen`, `meshxl`, `speculative`,
+`progressive`, `flashback`, `edgear`, `vllm` (Related Work), with the sentences that introduce PolyGen, MeshXL, FlashBack,
+Liu et al. and vLLM. Citations in a sidebar do not count toward the limit.
 
 ## To confirm before submitting
 
