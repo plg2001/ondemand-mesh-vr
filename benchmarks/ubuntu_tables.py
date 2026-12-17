@@ -69,7 +69,7 @@ def points_rows(folder: Path) -> tuple[list[dict], dict]:
                      "f": _num(r.get("fscore")), "prec": _num(r.get("precision")), "rec": _num(r.get("recall")),
                      "chamfer": _num(r.get("chamfer_l2")), "vram": None})
     h = d["meta"].get("health", {})
-    return rows, {"device": h.get("device_name"), "precision": h.get("precision")}
+    return rows, {"device": h.get("device_name"), "precision": h.get("precision"), "input": d["meta"].get("input")}
 
 
 def sketch_rows(folder: Path) -> tuple[list[dict], dict]:
@@ -168,7 +168,13 @@ def per_model(name: str, kind: str, d: dict) -> Table:
     t.add("mediana", "", *[_stat([r[k] for r in rows]) for k in
                            ("enc", "pre", "dec", "tokens", "steps", "step_ms", "toks", "total", "tri", "f", "prec",
                             "rec", "chamfer", "vram")])
-    t.notes = [f"Ingresso: {'nuvola di punti (8192 punti campionati come li manda il visore, normali stimate dal server)' if kind == 'points' else 'schizzo (vista a 45° / 30°)'}. "
+    if kind == "points":
+        true_pts = "true" in (d.get("input") or "")
+        what = ("nuvola di 8192 punti sulla superficie con le normali vere" if true_pts else
+                "nuvola rada della scena come la manda il visore, normali stimate dal server")
+    else:
+        what = "schizzo (vista a 45° / 30°)"
+    t.notes = [f"Ingresso: {what}. "
                f"GPU {d.get('device')}, precisione {d.get('precision')}.",
                "Totale = " + ("tempo del server (encoder + prefill + decoding + controllo di qualità)." if kind == "points"
                               else "tempo dell'intera generazione (mediana sui semi che hanno finito)."),

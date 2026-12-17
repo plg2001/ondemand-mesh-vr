@@ -24,7 +24,10 @@ SCENE_OBJECTS = ["box", "kenney_chairRounded", "kenney_table", "kenney_bookcaseO
                  "kenney_bench", "cylinder", "kenney_kitchenMicrowave", "kenney_trashcan", "kenney_computerScreen",
                  "kenney_laptop", "kenney_tableRound"]
 CRITICAL = {"gpu"}  # a step whose failure stops the run
-OPTIONAL = {"points"}  # only with --only: it repeats the point-cloud models with true and estimated normals (long)
+# only with --only: "points" repeats the point-cloud models with true and estimated normals (long); "mav2_true" and
+# "mip_pc_true" run those two models on 8192 surface points with the true normals (instead of the sparse cloud with
+# normals estimated by the server), to see whether their runaway generations (10083 tokens) come from the input
+OPTIONAL = {"points", "mav2_true", "mip_pc_true"}
 
 
 def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
@@ -59,6 +62,11 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
         # MeshInPainting from point clouds: through the Edge server, as the app would use it
         "mip_pc": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--device", "cuda",
                    "--time-budget-s", budget, "--out", str(out / "mip_pc")],
+        # (same folders as the normal steps, so run them with --only in their own run: the tables then read these)
+        "mav2_true": [PY, "benchmarks/points_scene.py", "--model", "meshanything", "--true-points", "--device", "cuda",
+                      "--time-budget-s", budget, "--out", str(out / "mav2")],
+        "mip_pc_true": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--true-points",
+                        "--device", "cuda", "--time-budget-s", budget, "--out", str(out / "mip_pc")],
         # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
         "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }

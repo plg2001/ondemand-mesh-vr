@@ -31,7 +31,7 @@ git pull --ff-only || echo "git pull skipped (local changes or no network): usin
 
 $DOCKER build -f docker/Dockerfile -t omvr .
 
-OUT="benchmarks/results/ubuntu3090_$(date +%Y%m%d_%H%M%S)"
+OUT="benchmarks/results/${OMVR_LABEL:-ubuntu3090}_$(date +%Y%m%d_%H%M%S)"
 echo "Results will be in $OUT"
 set +e
 $DOCKER run --rm --gpus all --user "$(id -u):$(id -g)" -v "$PWD":/work omvr \
