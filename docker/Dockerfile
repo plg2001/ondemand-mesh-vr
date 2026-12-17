@@ -6,7 +6,7 @@
 #   docker run --rm --gpus all -v "$PWD":/work omvr python docker/run_all_models.py
 FROM ubuntu:22.04
 
-ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+ENV DEBIAN_FRONTEND=noninteractive PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 UV_NO_CACHE=1
 
 # git: setup_models clones the pinned upstream repos; libgl1/libgomp1/libx11: Open3D and OpenCV
 RUN apt-get update && apt-get install -y --no-install-recommends \
