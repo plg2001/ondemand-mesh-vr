@@ -1,0 +1,97 @@
+"""Run every model of the project one after the other on this machine's GPU and keep the logs.
+
+Meant for the lab's Ubuntu PC (RTX 3090) inside the image of docker/Dockerfile, but it is plain Python: from the
+repository root, `python docker/run_all_models.py [--only STEP ...] [--skip STEP ...] [--dry-run]`.
+
+A step that fails does not stop the others; the exit code is 1 when any step failed. Results go to
+benchmarks/results/<--label>_<timestamp>/ (one folder per step, one log per step, steps.json at the end).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = sys.executable
+# the six scene shapes the thesis table uses (docs: benchmarks.run_benchmarks)
+POINT_SHAPES = ["box", "bunny", "fastmesh_001", "sphere", "tmg_cat", "mav2_wand"]
+
+
+def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
+    """Step name -> command (argv); order = run order."""
+    return {
+        "setup": [PY, "models/setup_models.py"],  # repos at the pinned commits + weights (skips what is there)
+        "data": [PY, "data/inputs/generate_pointclouds.py"],
+        "scene": [PY, "data/scenes/build_scene.py"],
+        "tests": [PY, "-m", "pytest", "-q", "tests"],
+        # MeshAnything V2, FastMesh, TreeMeshGPT: point clouds, true and estimated normals (the thesis table's command)
+        "points": [PY, "-m", "benchmarks.run_benchmarks", "--modes", "real", "--device", "cuda",
+                   "--points", "2048", "--quality", "--normals", "file", "estimate",
+                   "--shapes", *POINT_SHAPES, "--out", str(out / "points")],
+        # sketches: MeshPad (sampled, the demo's settings) and MeshInPainting's two variants (greedy)
+        "meshpad": [PY, "models/test_meshpad.py", "--model", "meshpad", "--scene", "--seeds", *seeds,
+                    "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
+                    "--out", str(out / "meshpad")],
+        "mip": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "spec_long", "--scene",
+                "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
+                "--out", str(out / "meshinpainting_spec_long")],
+        "mip_ss_ctrl": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "ss_ctrl", "--scene",
+                        "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
+                        "--out", str(out / "meshinpainting_ss_ctrl")],
+        # MeshInPainting from point clouds: through the Edge server, as the app would use it
+        "mip_pc": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--device", "cuda",
+                   "--time-budget-s", budget, "--out", str(out / "meshinpainting_pc")],
+    }
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--only", nargs="+", default=None, help="run just these steps")
+    ap.add_argument("--skip", nargs="+", default=[], help="leave these steps out")
+    ap.add_argument("--seeds", nargs="+", default=["0", "1", "2"], help="MeshPad's sampling seeds")
+    ap.add_argument("--time-budget-s", default="180", help="cap on one generation, seconds")
+    ap.add_argument("--label", default="ubuntu3090", help="results folder prefix")
+    ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--dry-run", action="store_true", help="print the commands and stop")
+    args = ap.parse_args()
+
+    out = args.out or ROOT / "benchmarks" / "results" / f"{args.label}_{datetime.now():%Y%m%d_%H%M%S}"
+    plan = steps(out, args.seeds, args.time_budget_s)
+    unknown = [s for s in (args.only or []) + args.skip if s not in plan]
+    if unknown:
+        ap.error(f"unknown step(s) {unknown}; available: {' '.join(plan)}")
+    chosen = [s for s in plan if (args.only is None or s in args.only) and s not in args.skip]
+
+    for name in chosen:
+        print(f"[{name}] {' '.join(plan[name])}")
+    if args.dry_run:
+        print(f"\nresults would go to {out}")
+        return 0
+
+    out.mkdir(parents=True, exist_ok=True)
+    report = []
+    for name in chosen:
+        log = out / f"{name}.log"
+        print(f"\n=== {name}  (log: {log})", flush=True)
+        t0 = time.time()
+        with open(log, "w", encoding="utf-8") as f:
+            f.write(" ".join(plan[name]) + "\n\n")
+            f.flush()
+            code = subprocess.run(plan[name], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+        seconds = round(time.time() - t0, 1)
+        print(f"    {'ok' if code == 0 else 'FAILED (exit %d)' % code} in {seconds} s", flush=True)
+        report.append({"step": name, "exit_code": code, "seconds": seconds, "log": log.name})
+        (out / "steps.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    failed = [r["step"] for r in report if r["exit_code"]]
+    print("\n" + ("all steps ok" if not failed else f"failed: {', '.join(failed)}") + f"\nresults in {out}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
