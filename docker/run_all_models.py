@@ -29,20 +29,22 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
         "data": [PY, "data/inputs/generate_pointclouds.py"],
         "scene": [PY, "data/scenes/build_scene.py"],
         "tests": [PY, "-m", "pytest", "-q", "tests"],
+        # point-cloud models on demo_room's objects through the Edge server, as the headset sends them: one table per model
+        # (rows = objects; encoder / prefill / decode / tokens / accuracy) comparable with the sketch models below
+        **{name: [PY, "benchmarks/points_scene.py", "--model", model, "--device", "cuda",
+                  "--time-budget-s", budget, "--out", str(out / name)]
+           for name, model in (("mav2", "meshanything"), ("fastmesh", "fastmesh"), ("tmg", "treemeshgpt"))},
         # MeshAnything V2, FastMesh, TreeMeshGPT: point clouds, true and estimated normals (the thesis table's command)
         "points": [PY, "-m", "benchmarks.run_benchmarks", "--modes", "real", "--device", "cuda",
                    "--points", "2048", "--quality", "--normals", "file", "estimate",
                    "--shapes", *POINT_SHAPES, "--out", str(out / "points")],
-        # sketches: MeshPad (sampled, the demo's settings) and MeshInPainting's two variants (greedy)
+        # sketches: MeshPad (sampled, the demo's settings) and MeshInPainting (spec_long only: with its speculator)
         "meshpad": [PY, "models/test_meshpad.py", "--model", "meshpad", "--scene", "--seeds", *seeds,
                     "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
                     "--out", str(out / "meshpad")],
         "mip": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "spec_long", "--scene",
                 "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
                 "--out", str(out / "meshinpainting_spec_long")],
-        "mip_ss_ctrl": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "ss_ctrl", "--scene",
-                        "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
-                        "--out", str(out / "meshinpainting_ss_ctrl")],
         # MeshInPainting from point clouds: through the Edge server, as the app would use it
         "mip_pc": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--device", "cuda",
                    "--time-budget-s", budget, "--out", str(out / "meshinpainting_pc")],
