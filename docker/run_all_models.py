@@ -28,7 +28,8 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
     return {
         "gpu": [PY, "-c", "import sys, torch; ok = torch.cuda.is_available(); "
                           "print(torch.__version__, torch.cuda.get_device_name(0) if ok else 'NO GPU'); sys.exit(not ok)"],
-        "setup": [PY, "models/setup_models.py"],  # repos at the pinned commits + weights (skips what is there)
+        # repos at the pinned commits + weights (skips what is there); MeshInPainting's ss_ctrl (3.2 GB) is not used here
+        "setup": [PY, "models/setup_models.py", "--meshinpainting-variants", "spec_long"],
         "data": [PY, "data/inputs/generate_pointclouds.py"],
         "scene": [PY, "data/scenes/build_scene.py"],
         "tests": [PY, "-m", "pytest", "-q", "tests"],

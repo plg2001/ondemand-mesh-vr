@@ -17,8 +17,10 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 free_gb=$(df -BG --output=avail . | tail -1 | tr -dc '0-9')
-if [ "$free_gb" -lt 40 ]; then
-    echo "Only ${free_gb} GB free in $(pwd): the weights and results need about 40 GB. Free some space first." >&2
+need_gb=35   # image ~9 GB + weights ~21 GB + repos, results and some room
+if [ "$free_gb" -lt "$need_gb" ] && [ -z "${OMVR_SKIP_SPACE_CHECK:-}" ]; then
+    echo "Only ${free_gb} GB free in $(pwd): the image, weights and results need about ${need_gb} GB." >&2
+    echo "Free some space, or clone the repository on a bigger disk (see: df -h). OMVR_SKIP_SPACE_CHECK=1 skips this check." >&2
     exit 1
 fi
 if [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ]; then

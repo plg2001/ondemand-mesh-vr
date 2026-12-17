@@ -6,7 +6,7 @@
 log per step; `benchmarks/ubuntu_tables.py` turns the results into tables.
 
 Needs on the host: Docker, the NVIDIA driver and `nvidia-container-toolkit`
-(`docker run --rm --gpus all ubuntu nvidia-smi` must show the GPU), about 40 GB free, `git`.
+(`docker run --rm --gpus all ubuntu nvidia-smi` must show the GPU), about 35 GB free, `git`.
 
 ## One command
 
