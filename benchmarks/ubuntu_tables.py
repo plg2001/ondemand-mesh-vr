@@ -38,6 +38,8 @@ MODELS = [("mav2", "points", "MeshAnything V2"), ("fastmesh", "points", "FastMes
           ("tmg", "points", "TreeMeshGPT"), ("mip_pc", "points", "MeshInPainting (punti)"),
           ("meshpad", "sketch", "MeshPad"), ("mip", "sketch", "MeshInPainting (schizzo)")]
 KIND_NAME = {"points": "punti", "sketch": "schizzo"}
+# the models stop at 10083 tokens (MeshAnything V2's context): a sequence that long was cut, not finished
+TOKEN_CAP = 10000
 
 
 # ----------------------------------------------------------------------------- loading
@@ -57,11 +59,13 @@ def points_rows(folder: Path) -> tuple[list[dict], dict]:
         if key is None:
             continue
         steps = _num(r.get("decode_steps")) or _num(r.get("tokens"))
+        tokens = _num(r.get("tokens")) or steps
         dec = _div(_num(r.get("decode_ms")), 1000)
         rows.append({"key": key, "status": r["status"], "enc": _div(_num(r.get("encoder_ms")), 1000),
-                     "pre": _div(_num(r.get("prefill_ms")), 1000), "dec": dec,
-                     "tokens": _num(r.get("tokens")) or steps, "step_ms": _div(_num(r.get("decode_ms")), steps),
-                     "toks": _div(steps, dec), "total": _num(r.get("server_s")), "tri": _num(r.get("triangles")),
+                     "pre": _div(_num(r.get("prefill_ms")), 1000), "dec": dec, "tokens": tokens, "steps": steps,
+                     "trunc": bool(r.get("truncated")) or (tokens or 0) >= TOKEN_CAP,
+                     "step_ms": _div(_num(r.get("decode_ms")), steps),
+                     "toks": _div(tokens, dec), "total": _num(r.get("server_s")), "tri": _num(r.get("triangles")),
                      "f": _num(r.get("fscore")), "prec": _num(r.get("precision")), "rec": _num(r.get("recall")),
                      "chamfer": _num(r.get("chamfer_l2")), "vram": None})
     h = d["meta"].get("health", {})
@@ -86,13 +90,14 @@ def sketch_rows(folder: Path) -> tuple[list[dict], dict]:
         ok = [r for r in runs if r["status"] == "ok"] or runs
         q = [r.get("quality_best_yaw") or {} for r in ok]  # the model picks an object's front itself: best rotation
         steps = med([_num(r.get("decode_steps")) for r in ok])
+        tokens = med([_num(r.get("tokens")) for r in ok])
         dec = med([_num(r.get("decode_s")) for r in ok])
         rows.append({"key": key, "status": ok[0]["status"] if len(ok) == len(runs) else
                      f"{len([r for r in runs if r['status'] == 'ok'])}/{len(runs)} ok",
                      "enc": med([_num(r.get("encoder_s")) for r in ok]),
-                     "pre": med([_num(r.get("prefill_s")) for r in ok]), "dec": dec,
-                     "tokens": med([_num(r.get("tokens")) for r in ok]),
-                     "step_ms": med([_num(r.get("ms_per_token_p50")) for r in ok]), "toks": _div(steps, dec),
+                     "pre": med([_num(r.get("prefill_s")) for r in ok]), "dec": dec, "tokens": tokens, "steps": steps,
+                     "trunc": any(r.get("truncated") for r in ok) or (tokens or 0) >= TOKEN_CAP,
+                     "step_ms": med([_num(r.get("ms_per_token_p50")) for r in ok]), "toks": _div(tokens, dec),
                      "total": med([_num(r.get("total_s")) for r in ok]),
                      "tri": med([_num(r.get("triangles")) for r in ok]),
                      "f": med([_num(x.get("fscore@0.01")) for x in q]), "prec": med([_num(x.get("precision")) for x in q]),
@@ -148,25 +153,28 @@ def _stat(values, fn=statistics.median):
     return fn(values) if values else None
 
 
-COLS = ["Oggetto", "Esito", "Encoding [s]", "Prefill [s]", "Decoding [s]", "Token", "Passo [ms]", "Token/s",
+COLS = ["Oggetto", "Esito", "Encoding [s]", "Prefill [s]", "Decoding [s]", "Token", "Passi", "Passo [ms]", "Token/s",
         "Totale [s]", "Triangoli", "F-score", "Precisione", "Richiamo", "Chamfer-L2", "VRAM picco [GB]"]
-FMTS = ["", "", ".2f", ".2f", ".1f", ".0f", ".0f", ".1f", ".1f", ".0f", ".2f", ".2f", ".2f", ".5f", ".2f"]
+FMTS = ["", "", ".2f", ".2f", ".1f", ".0f", ".0f", ".1f", ".1f", ".1f", ".0f", ".2f", ".2f", ".2f", ".5f", ".2f"]
 
 
 def per_model(name: str, kind: str, d: dict) -> Table:
     t = Table(f"{name}: oggetti sulle righe", COLS, FMTS)
     for r in d["rows"]:
-        t.add(LABELS[r["key"]], r["status"], r["enc"], r["pre"], r["dec"], r["tokens"], r["step_ms"], r["toks"],
-              r["total"], r["tri"], r["f"], r["prec"], r["rec"], r["chamfer"], r["vram"])
+        t.add(LABELS[r["key"]], r["status"] + (" (limite token)" if r["trunc"] else ""), r["enc"], r["pre"], r["dec"],
+              r["tokens"], r["steps"], r["step_ms"], r["toks"], r["total"], r["tri"], r["f"], r["prec"], r["rec"],
+              r["chamfer"], r["vram"])
     rows = d["rows"]
     t.add("mediana", "", *[_stat([r[k] for r in rows]) for k in
-                           ("enc", "pre", "dec", "tokens", "step_ms", "toks", "total", "tri", "f", "prec", "rec",
-                            "chamfer", "vram")])
+                           ("enc", "pre", "dec", "tokens", "steps", "step_ms", "toks", "total", "tri", "f", "prec",
+                            "rec", "chamfer", "vram")])
     t.notes = [f"Ingresso: {'nuvola di punti (8192 punti campionati come li manda il visore, normali stimate dal server)' if kind == 'points' else 'schizzo (vista a 45° / 30°)'}. "
                f"GPU {d.get('device')}, precisione {d.get('precision')}.",
                "Totale = " + ("tempo del server (encoder + prefill + decoding + controllo di qualità)." if kind == "points"
                               else "tempo dell'intera generazione (mediana sui semi che hanno finito)."),
-               "Passo = ms per passo del decoder (decoding / passi); Token/s = passi / decoding. "
+               "Passi = passaggi del decoder; Passo = decoding / passi; Token/s = token / decoding (con lo speculatore "
+               "un passo produce più token, quindi i token sono più dei passi). Limite token = sequenza fermata a 10083 token: "
+               "mesh incompleta. "
                "F-score all'1% della diagonale" + ("." if kind == "points" else ", con la rotazione migliore attorno all'asse verticale (il modello sceglie da solo il davanti).")]
     return t
 
@@ -189,8 +197,8 @@ def compare(models: dict, field: str, title: str, fmt: str, note: str) -> Table:
 def summary(models: dict) -> Table:
     t = Table("Riassunto per modello", ["Modello", "Ingresso", "Oggetti ok", "Totale mediana [s]", "Totale min [s]",
                                          "Totale max [s]", "Token mediana", "Token/s mediana", "Passo mediana [ms]",
-                                         "Triangoli mediana", "F-score medio", "VRAM picco [GB]"],
-              ["", "", "", ".1f", ".1f", ".1f", ".0f", ".1f", ".0f", ".0f", ".2f", ".2f"],
+                                         "Triangoli mediana", "F-score medio", "Al limite di token", "VRAM picco [GB]"],
+              ["", "", "", ".1f", ".1f", ".1f", ".0f", ".1f", ".0f", ".0f", ".2f", ".0f", ".2f"],
               ["Oggetti ok = oggetti con una mesh sul totale di quelli provati; le altre colonne sono calcolate solo su quelli. "
                "Tutti i modelli sono provati sugli stessi dodici oggetti: per il confronto tra punti e schizzi vedi "
                "'Punti contro schizzi' e le tabelle per oggetto."])
@@ -200,7 +208,7 @@ def summary(models: dict) -> Table:
         t.add(n, KIND_NAME[d["kind"]], f"{len(rows)}/{len(d['rows'])}", _stat(tot), _stat(tot, min), _stat(tot, max),
               _stat([r["tokens"] for r in rows]), _stat([r["toks"] for r in rows]), _stat([r["step_ms"] for r in rows]),
               _stat([r["tri"] for r in rows]), _stat([r["f"] for r in rows], statistics.fmean),
-              _stat([r["vram"] for r in rows], max))
+              sum(r["trunc"] for r in rows), _stat([r["vram"] for r in rows], max))
     return t
 
 
