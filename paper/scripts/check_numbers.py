@@ -258,6 +258,65 @@ CHECKS.append(("discussion", "before: objects complete within 10 s of entering t
 trips = [st.median(float(r["round_trip_ms"]) - float(r["server_ms"]) for r in events(s)) for s in ("20261213_153943_wifi", "20261214_162646_wifi")]
 check("on the headset", "a round trip on the Wi-Fi, ms (about 60)", "60", round(st.mean(trips), -1), "the two sessions' ondemand_events.csv", "about 60~ms")
 
+# ---------------------------------------------------------------- another Edge (GTX 1080 Ti, fp32) and another headset (16 Dec)
+TI, SPLIT3S, SPLIT2 = "20261216_101344_wifi", "20261216_102209_wifi", "20261216_104128_usb"
+GTX1080TI_GBS = 484.0  # 11 Gbps GDDR5X on a 352-bit bus: NVIDIA's launch page, TechSpot's specifications
+for s, model in ((TI, "Quest 3S"), (SPLIT3S, "Quest 3S"), (SPLIT2, "Quest 2")):
+    info = json.loads((quest(s) / "session.json").read_text("utf-8"))
+    CHECKS.append(("another Edge", f"{s}: headset and Edge", model, f"{info['headset']}, {info['server']['device_name']}",
+                   f"quest/{s}/session.json", info["headset"] == model and "1080 Ti" in info["server"]["device_name"],
+                   "GTX~1080~Ti" in TEX and model.replace(" ", "~") in TEX))
+ti = rows(quest(TI) / "edge_requests.csv")
+src = f"quest/{TI}/edge_requests.csv"
+check("another Edge", "a pass with up to six objects, ms (median over the objects)", "15",
+      st.median(float(r["decode_ms"]) / int(r["decode_steps"]) for r in ti), src)
+check("another Edge", "objects together, at most", "6", max(int(r["batch_max"]) for r in ti), src, "up to six")
+check("another Edge", "bandwidth against the GT 1030 (ten times)", "10", GTX1080TI_GBS / f.BANDWIDTH["gt1030"], "spec sheets", "ten times the bandwidth")
+check("another Edge", "pass against the replayed GT 1030 (twice the speed)", "2", gpu[1] / st.median(float(r["decode_ms"]) / int(r["decode_steps"]) for r in ti),
+      src, "twice the speed")
+check("another Edge", "reading the weights at full bandwidth, ms", "1.4", 1000 * f.WEIGHTS_GB / GTX1080TI_GBS, "ondevice_load.csv, spec sheet")
+e = events(TI)
+waits, firsts = [float(r["visible_to_mesh_ms"]) / 1e3 for r in e], [float(r["visible_to_first_ms"]) / 1e3 for r in e]
+src = f"quest/{TI}/ondemand_events.csv"
+check("another Edge", "Quest 3S: complete mesh, median, s", "3.4", st.median(waits), src)
+check("another Edge", "Quest 3S: complete mesh, longest, s", "6.0", max(waits), src, "longest 6.0")
+check("another Edge", "Quest 3S: first piece, median, s", "0.23", st.median(firsts), src)
+check("another Edge", "Quest 3S: first piece, longest, s", "0.31", max(firsts), src, "longest 0.31")
+
+
+def app_frames(session: str) -> list[int]:
+    """The app's frame-rate samples, leaving out the first: the second in which it starts."""
+    return [int(r["fps"]) for r in rows(quest(session) / "fps.csv") if "VRTemplate" in r["process"] and r["fps"]][1:]
+
+
+check("another Edge", "Quest 3S with the Edge: median frames/s", "72", st.median(app_frames(TI)), f"quest/{TI}/fps.csv")
+check("another Edge", "Quest 3S with the Edge: lowest frames/s, one second", "28", min(app_frames(TI)), f"quest/{TI}/fps.csv", "one second at 28")
+CHECKS.append(("another Edge", "Quest 3S with the Edge: seconds at the lowest", "1", str(app_frames(TI).count(min(app_frames(TI)))),
+               f"quest/{TI}/fps.csv", app_frames(TI).count(min(app_frames(TI))) == 1, "one second at 28" in TEX))
+
+
+def split_passes(session: str) -> list[float]:
+    """Median pass of each object generated in the session (the CSV also holds older sessions of the same headset)."""
+    info = json.loads((quest(session) / "session.json").read_text("utf-8"))
+    zone, off = dt.timezone(dt.timedelta(seconds=info["headset_utc_offset_s"])), st.mean(info["clock_offset_s"].values())
+    return [float(r["step_ms_p50"]) for r in rows(quest(session) / "ondevice_timings.csv")
+            if info["started_pc"] <= dt.datetime.fromisoformat(r["timestamp"]).replace(tzinfo=zone).timestamp() - off <= info["ended_pc"] + 30]
+
+
+frame = 1000 / 72
+for s, written, frames in ((SPLIT3S, "111", 8), (SPLIT2, "125", 9)):
+    p, src = split_passes(s), f"quest/{s}/ondevice_timings.csv"
+    check("another Edge", f"{s}: a pass on the headset's CPU, median, ms", written, st.median(p), src)
+    check("another Edge", f"{s}: the same in frames at 72 Hz", str(frames), st.median(p) / frame, src, {8: "eight frames", 9: "nine"}[frames])
+    check("another Edge", f"{s}: objects", "12", len(p), src, "12 objects")
+check("another Edge", "Quest 3S, split: median frames/s", "72", st.median(app_frames(SPLIT3S)), f"quest/{SPLIT3S}/fps.csv")
+free3s = [int(r["free_mb"]) for r in rows(quest(SPLIT3S) / "fps.csv") if "VRTemplate" in r["process"] and r["free_mb"]]
+check("another Edge", "Quest 3S: free memory, at least, GB", "3.0", min(free3s) * 2**20 / 1e9, f"quest/{SPLIT3S}/fps.csv", "at least 3.0")
+same36 = 0
+for s in (TI, SPLIT3S, SPLIT2):
+    same36 += check_meshes.compare(s)[0]
+check("another Edge", "meshes equal to the reference, triangle by triangle", "36", same36, "the three sessions' meshes/", "All 36 meshes")
+
 # ---------------------------------------------------------------- the headset alone
 G = lambda s: f"quest/{s} (fps.csv, ondevice_timings.csv)"  # noqa: E731
 old, _ = f.generating(f.BEFORE)

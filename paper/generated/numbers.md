@@ -110,6 +110,30 @@ Made by `py -3 paper/scripts/check_numbers.py`; sources are under `benchmarks/re
 | table 4 | 20261214_162646_wifi: objects together | 7 | 7 | `quest/20261214_162646_wifi/edge_requests.csv` | ok |
 | discussion | before: objects complete within 10 s of entering the view (all but the box were beyond) | box_01 | box_01 5.9 s, roundtable_01 15.0 s, chair_01 25.9 s | `quest/20261203_162048_wifi/ondemand_events.csv` | ok |
 | on the headset | a round trip on the Wi-Fi, ms (about 60) | 60 | 60 | `the two sessions' ondemand_events.csv` | ok |
+| another Edge | 20261216_101344_wifi: headset and Edge | Quest 3S | Quest 3S, NVIDIA GeForce GTX 1080 Ti | `quest/20261216_101344_wifi/session.json` | ok |
+| another Edge | 20261216_102209_wifi: headset and Edge | Quest 3S | Quest 3S, NVIDIA GeForce GTX 1080 Ti | `quest/20261216_102209_wifi/session.json` | ok |
+| another Edge | 20261216_104128_usb: headset and Edge | Quest 2 | Quest 2, NVIDIA GeForce GTX 1080 Ti | `quest/20261216_104128_usb/session.json` | ok |
+| another Edge | a pass with up to six objects, ms (median over the objects) | 15 | 15.16 | `quest/20261216_101344_wifi/edge_requests.csv` | ok |
+| another Edge | objects together, at most | 6 | 6 | `quest/20261216_101344_wifi/edge_requests.csv` | ok |
+| another Edge | bandwidth against the GT 1030 (ten times) | 10 | 10.08 | `spec sheets` | ok |
+| another Edge | pass against the replayed GT 1030 (twice the speed) | 2 | 1.97 | `quest/20261216_101344_wifi/edge_requests.csv` | ok |
+| another Edge | reading the weights at full bandwidth, ms | 1.4 | 1.416 | `ondevice_load.csv, spec sheet` | ok |
+| another Edge | Quest 3S: complete mesh, median, s | 3.4 | 3.354 | `quest/20261216_101344_wifi/ondemand_events.csv` | ok |
+| another Edge | Quest 3S: complete mesh, longest, s | 6.0 | 6.018 | `quest/20261216_101344_wifi/ondemand_events.csv` | ok |
+| another Edge | Quest 3S: first piece, median, s | 0.23 | 0.2285 | `quest/20261216_101344_wifi/ondemand_events.csv` | ok |
+| another Edge | Quest 3S: first piece, longest, s | 0.31 | 0.3063 | `quest/20261216_101344_wifi/ondemand_events.csv` | ok |
+| another Edge | Quest 3S with the Edge: median frames/s | 72 | 72 | `quest/20261216_101344_wifi/fps.csv` | ok |
+| another Edge | Quest 3S with the Edge: lowest frames/s, one second | 28 | 28 | `quest/20261216_101344_wifi/fps.csv` | ok |
+| another Edge | Quest 3S with the Edge: seconds at the lowest | 1 | 1 | `quest/20261216_101344_wifi/fps.csv` | ok |
+| another Edge | 20261216_102209_wifi: a pass on the headset's CPU, median, ms | 111 | 111.15 | `quest/20261216_102209_wifi/ondevice_timings.csv` | ok |
+| another Edge | 20261216_102209_wifi: the same in frames at 72 Hz | 8 | 8 | `quest/20261216_102209_wifi/ondevice_timings.csv` | ok |
+| another Edge | 20261216_102209_wifi: objects | 12 | 12 | `quest/20261216_102209_wifi/ondevice_timings.csv` | ok |
+| another Edge | 20261216_104128_usb: a pass on the headset's CPU, median, ms | 125 | 125.2 | `quest/20261216_104128_usb/ondevice_timings.csv` | ok |
+| another Edge | 20261216_104128_usb: the same in frames at 72 Hz | 9 | 9.01 | `quest/20261216_104128_usb/ondevice_timings.csv` | ok |
+| another Edge | 20261216_104128_usb: objects | 12 | 12 | `quest/20261216_104128_usb/ondevice_timings.csv` | ok |
+| another Edge | Quest 3S, split: median frames/s | 72 | 72 | `quest/20261216_102209_wifi/fps.csv` | ok |
+| another Edge | Quest 3S: free memory, at least, GB | 3.0 | 3.019 | `quest/20261216_102209_wifi/fps.csv` | ok |
+| another Edge | meshes equal to the reference, triangle by triangle | 36 | 36 | `the three sessions' meshes/` | ok |
 | introduction | frames/s on the headset's CPU, before | 19 | 19 | `quest/20261204_152416_device (fps.csv, ondevice_timings.csv)` | ok |
 | headset alone | frames/s, after | 72 | 72 | `quest/20261214_124446_device (fps.csv, ondevice_timings.csv)` | ok |
 | headset alone | seconds of generation, 12 objects | 336 | 335.57 | `quest/20261214_124446_device (fps.csv, ondevice_timings.csv)` | ok |

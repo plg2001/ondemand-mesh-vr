@@ -52,7 +52,14 @@ Liu et al. and vLLM. Citations in a sidebar do not count toward the limit.
 3. Funding to acknowledge, if any.
 4. Whether the code and the measurements are public, and where: one sentence in the article, if they are.
 
+## The sessions of 16 December
+
+Labelled «quest 3», they ran with another Edge, a PC with a GTX 1080 Ti (engine in fp32): `quest/20261216_101344_wifi` (Quest 3S, all from
+the Edge), `20261216_102209_wifi` (Quest 3S, encoder on the Edge, decoder on the headset), `20261216_104128_usb` (the same
+with a Quest 2: `getprop ro.product.model` says so, despite the label). The headset is a Quest 3S, not a Quest 3. In the
+paper: «Another Edge, another headset» (On the headset) and the limitations; the session of 102209 also had a clock jump
+and a 143 s chair, so its room time is not used.
+
 ## Still worth adding
 
-- The Quest 3 (session of 16 December): a column in the table of the headset's sessions. The article has 11 pages of 14.
 - Pictures or a video recorded in the headset. Figure 1 comes from the Unity editor; the magazine also takes a 2-3 minute video.

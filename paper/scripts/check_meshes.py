@@ -19,7 +19,9 @@ import numpy as np
 QUEST = Path(__file__).resolve().parents[2] / "benchmarks" / "results" / "quest"
 REFERENCE = "20261214_162646_wifi"
 SESSIONS = {"20261213_153943_wifi": "the Edge, the day before", "20261214_110459_wifi": "Edge killed, finished by the headset",
-            "20261214_124446_device": "headset alone", "20261214_161942_wifi": "encoder on the Edge, decoder on the headset"}
+            "20261214_124446_device": "headset alone", "20261214_161942_wifi": "encoder on the Edge, decoder on the headset",
+            "20261216_101344_wifi": "another Edge (GTX 1080 Ti), Quest 3S", "20261216_102209_wifi": "that Edge encoding, Quest 3S decoding",
+            "20261216_104128_usb": "that Edge encoding, a Quest 2 decoding"}
 
 
 def glb(path: Path) -> np.ndarray:

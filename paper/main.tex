@@ -462,6 +462,16 @@ Display & 72 (61) & 72 (52) & 72 (34) \\
 \end{tabular*}
 \end{table}
 
+\subsubsection{Another Edge, another headset.} We later repeated three sessions with a second Edge, a PC with a GeForce
+GTX~1080~Ti (2017, 11~GB, 484~GB/s) that ran the engine in 32 bits, and a second headset, a Quest~3S. A pass with up to six
+objects took 15~ms instead of 30--36: ten times the bandwidth gave twice the speed, because reading the weights now takes only
+1.4~ms and launching the operations takes most of the rest. With the Quest~3S over Wi-Fi, the meshes were complete after a median
+of 3.4~s (longest 6.0) instead of 10.3, the first piece came after 0.23~s (longest 0.31), and the display kept a median of
+72~\fps, with one second at 28 after the first meshes. With the encoder on that Edge and the decoder on the headset's CPU, a pass
+lasted eight frames, 111~ms, against nine, 125~ms, on a Quest~2 in the same conditions; the display again kept a median of
+72~\fps, and at least 3.0 of the Quest~3S's 8~GB stayed free. All 36 meshes of these sessions are, triangle by triangle, those
+of our reference.
+
 \subsection{Losing the Edge}
 
 Failures have to be repeated exactly, so we first provoked them on a desk: the application runs in the Unity editor, where its
@@ -601,11 +611,10 @@ new object enters the view every 2~s. Our first engine, which computed every sta
 described here, which prepares the starts in advance, gives \RoomOurs{} and \WaitTwo~s. The prediction is a little optimistic,
 since it ignores everything around the passes, but it is close enough to size a system of this kind by measuring a single pass.
 
-\subsubsection{Limitations.} All the Edge measurements come from one small GPU. On a larger one, arithmetic weighs less and launching
-the operations weighs more, so we expect recording and filling the passes to help at least as much, but we have not measured
-it, nor have we measured the energy that the headset saves or spends. The number of places is the remaining bottleneck: with 12 objects requested at once, the last four wait up to \FirstLast~s for their
+\subsubsection{Limitations.} The experiments on the PC used one small GPU. The sessions with a larger one confirm that launching the
+operations then weighs more than arithmetic, but we did not repeat the comparisons of \autoref{tab:edge} there, nor have we measured the energy that the headset saves or spends. The number of places is the remaining bottleneck: with 12 objects requested at once, the last four wait up to \FirstLast~s for their
 first piece. The prepared starts need to know the sketches in advance; a drawing made on the spot would add the time of the encoder,
-2 to 4~s on our Edge. The equality of the tokens has to be verified again for every new processor or library; if it failed, the
+2 to 4~s on our Edge. The equality of the tokens, verified so far on two GPUs and two headsets, has to be verified again for every new processor or library; if it failed, the
 mesh would still be completed, but it would be another mesh from there on. The sessions on the headset involve one person, one room, one home network, and no user
 study, and the Edge was lost by stopping its server, not by walking out of the Wi-Fi's range. Finally, the model produces
 geometry only, without colors.

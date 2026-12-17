@@ -1,0 +1,31 @@
+timestamp,model,backend,precision,encoder,part,seconds,mb,object,detail
+2026-12-16T10:15:14.120,meshinpainting,cpu,fp32,edge,condition,0.12,0.3,box_01,encoded by the edge in 5426 ms
+2026-12-16T10:15:14.430,meshinpainting,cpu,fp32,edge,condition,0.08,0.3,chair_01,encoded by the edge in 5327 ms
+2026-12-16T10:15:14.480,meshinpainting,cpu,fp32,edge,condition,0.05,0.3,table_01,encoded by the edge in 5578 ms
+2026-12-16T10:15:14.525,meshinpainting,cpu,fp32,edge,condition,0.05,0.3,bookcase_01,encoded by the edge in 5457 ms
+2026-12-16T10:15:14.568,meshinpainting,cpu,fp32,edge,condition,0.04,0.3,lamp_01,encoded by the edge in 5088 ms
+2026-12-16T10:15:14.613,meshinpainting,cpu,fp32,edge,condition,0.04,0.3,bench_01,encoded by the edge in 5586 ms
+2026-12-16T10:15:14.641,meshinpainting,cpu,fp32,edge,condition,0.03,0.3,cylinder_01,encoded by the edge in 5416 ms
+2026-12-16T10:15:14.671,meshinpainting,cpu,fp32,edge,condition,0.03,0.3,microwave_01,encoded by the edge in 5263 ms
+2026-12-16T10:15:14.704,meshinpainting,cpu,fp32,edge,condition,0.03,0.3,trashcan_01,encoded by the edge in 5618 ms
+2026-12-16T10:15:14.750,meshinpainting,cpu,fp32,edge,condition,0.05,0.3,monitor_01,encoded by the edge in 5401 ms
+2026-12-16T10:15:14.780,meshinpainting,cpu,fp32,edge,condition,0.03,0.3,laptop_01,encoded by the edge in 5327 ms
+2026-12-16T10:15:14.808,meshinpainting,cpu,fp32,edge,condition,0.03,0.3,roundtable_01,encoded by the edge in 5394 ms
+2026-12-16T10:15:15.821,meshinpainting,cpu,fp32,edge,decoder,2.14,653.6,,
+2026-12-16T10:15:17.601,meshinpainting,cpu,fp32,edge,warm-up,1.78,0.0,,main thread held 12 ms at most
+2026-12-16T10:15:17.602,meshinpainting,cpu,fp32,edge,ready,4.49,653.6,,rss 1455 MB
+2026-12-16T10:23:40.797,meshinpainting,cpu,fp32,edge,condition,0.10,0.3,box_01,encoded by the edge in 5748 ms
+2026-12-16T10:23:41.088,meshinpainting,cpu,fp32,edge,condition,0.06,0.3,chair_01,encoded by the edge in 5722 ms
+2026-12-16T10:23:41.129,meshinpainting,cpu,fp32,edge,condition,0.04,0.3,table_01,encoded by the edge in 5632 ms
+2026-12-16T10:23:41.173,meshinpainting,cpu,fp32,edge,condition,0.04,0.3,bookcase_01,encoded by the edge in 5432 ms
+2026-12-16T10:23:41.298,meshinpainting,cpu,fp32,edge,condition,0.13,0.3,lamp_01,encoded by the edge in 6011 ms
+2026-12-16T10:23:41.353,meshinpainting,cpu,fp32,edge,condition,0.05,0.3,bench_01,encoded by the edge in 5508 ms
+2026-12-16T10:23:41.423,meshinpainting,cpu,fp32,edge,condition,0.07,0.3,cylinder_01,encoded by the edge in 5552 ms
+2026-12-16T10:23:41.614,meshinpainting,cpu,fp32,edge,condition,0.19,0.3,microwave_01,encoded by the edge in 5860 ms
+2026-12-16T10:23:41.712,meshinpainting,cpu,fp32,edge,condition,0.10,0.3,trashcan_01,encoded by the edge in 5635 ms
+2026-12-16T10:23:41.753,meshinpainting,cpu,fp32,edge,condition,0.04,0.3,monitor_01,encoded by the edge in 5828 ms
+2026-12-16T10:23:41.934,meshinpainting,cpu,fp32,edge,condition,0.18,0.3,laptop_01,encoded by the edge in 5937 ms
+2026-12-16T10:23:42.004,meshinpainting,cpu,fp32,edge,condition,0.07,0.3,roundtable_01,encoded by the edge in 5587 ms
+2026-12-16T10:23:42.974,meshinpainting,cpu,fp32,edge,decoder,2.58,653.6,,
+2026-12-16T10:23:44.721,meshinpainting,cpu,fp32,edge,warm-up,1.75,0.0,,main thread held 13 ms at most
+2026-12-16T10:23:44.722,meshinpainting,cpu,fp32,edge,ready,4.69,653.6,,rss 1434 MB

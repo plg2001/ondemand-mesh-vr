@@ -1,0 +1,13 @@
+timestamp,label,source,backend,model,points_sent,bytes_up,bytes_down,triangles,prepare_ms,round_trip_ms,server_ms,queue_ms,inference_ms,network_ms,load_ms,total_ms,first_ms
+2026-12-16T10:15:14.509,box_01,on-demand,model,meshinpainting,0,1038,740,12,0.0,450.9,308.1,18.3,212.1,142.8,0.1,451.8,300.9
+2026-12-16T10:15:15.488,lamp_01,on-demand,model,meshinpainting,0,495,2003,44,0.0,1431.3,1279.4,0.7,1156.4,151.8,0.1,1432.9,304.1
+2026-12-16T10:15:17.703,bench_01,on-demand,model,meshinpainting,0,1624,4685,113,0.0,3645.8,3472.0,16.7,3285.2,173.8,0.1,3646.6,302.4
+2026-12-16T10:15:19.225,roundtable_01,on-demand,model,meshinpainting,0,1005,2896,76,0.0,2323.2,2272.3,11.5,1927.4,51.0,0.1,2324.1,99.7
+2026-12-16T10:15:19.322,bookcase_01,on-demand,model,meshinpainting,0,1454,6456,38,0.0,5264.1,5115.5,18.0,4939.1,148.6,0.1,5265.0,301.7
+2026-12-16T10:15:19.434,monitor_01,on-demand,model,meshinpainting,0,1075,6588,78,0.0,5376.5,5231.2,17.2,5074.8,145.2,0.1,5377.5,303.3
+2026-12-16T10:15:20.071,laptop_01,on-demand,model,meshinpainting,0,1172,6795,20,0.0,6013.5,5759.1,18.5,5312.7,254.3,0.1,6014.5,303.2
+2026-12-16T10:15:22.113,table_01,on-demand,model,meshinpainting,0,1342,2960,70,0.0,1999.6,1951.8,0.2,1675.8,47.9,0.1,2000.7,68.7
+2026-12-16T10:15:25.225,trashcan_01,on-demand,model,meshinpainting,0,804,6341,63,0.0,5000.6,4950.2,6.2,4556.9,50.4,0.1,5001.6,56.4
+2026-12-16T10:15:27.531,chair_01,on-demand,model,meshinpainting,0,1398,6647,184,0.0,5194.3,5135.9,13.8,4955.7,58.5,0.1,5195.4,69.2
+2026-12-16T10:15:28.266,microwave_01,on-demand,model,meshinpainting,0,1244,3842,110,0.0,3054.6,2794.2,12.1,2658.1,260.4,0.1,3055.7,151.7
+2026-12-16T10:15:31.141,cylinder_01,on-demand,model,meshinpainting,0,1030,2940,92,0.0,1929.0,1766.3,0.3,1468.4,162.7,0.1,1930.1,68.1
