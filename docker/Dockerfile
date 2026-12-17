@@ -23,6 +23,8 @@ ENV PATH=/opt/venv/bin:$PATH VIRTUAL_ENV=/opt/venv
 # "other NVIDIA" choice; Ampere sm_86 is covered; the driver on the host only has to be recent enough)
 COPY requirements.txt /tmp/requirements.txt
 RUN uv pip install -r /tmp/requirements.txt --index-strategy unsafe-best-match
+# openpyxl: benchmarks/ubuntu_tables.py writes the tables as Excel too
+RUN uv pip install openpyxl
 
 # the container runs as the host user (docker run --user): give it a writable home and let git trust the mount
 ENV HOME=/tmp/home

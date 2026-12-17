@@ -1,3 +1,6 @@
 # EdgeControl.exe and its icon (tools/control) are built files: never converted, never diffed as text.
 *.exe binary
 *.ico binary
+# run on Linux (Docker): LF whatever the checkout's platform
+*.sh text eol=lf
+docker/Dockerfile text eol=lf

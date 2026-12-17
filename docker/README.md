@@ -1,31 +1,39 @@
 # Running every model on the lab's Ubuntu GPU (Docker)
 
-`Dockerfile` builds Ubuntu 22.04 + Python 3.11 + torch 2.7.1 (cu118) + `requirements.txt`. The repository, `third_party/`
-and `checkpoints/` are **mounted**, not copied: weights and results stay on the host.
-`run_all_models.py` runs the steps one after the other and keeps a log per step.
+`Dockerfile` builds Ubuntu 22.04 + Python 3.11 + torch 2.7.1 (cu118) + `requirements.txt` + openpyxl. The repository,
+`third_party/` and `checkpoints/` are **mounted**, not copied: weights and results stay on the host.
+`run_all_models.py` runs the steps one after the other (a failed step does not stop the others, except `gpu`) and keeps a
+log per step; `benchmarks/ubuntu_tables.py` turns the results into tables.
 
 Needs on the host: Docker, the NVIDIA driver and `nvidia-container-toolkit`
-(`docker run --rm --gpus all ubuntu nvidia-smi` must show the GPU).
+(`docker run --rm --gpus all ubuntu nvidia-smi` must show the GPU), about 40 GB free, `git`.
+
+## One command
 
 ```bash
-# from the repository root on the Ubuntu PC
-docker build -f docker/Dockerfile -t omvr .
-
-# the steps, without running them
-docker run --rm -v "$PWD":/work omvr
-
-# everything: pinned repos + weights, data, scene, tests, then every model (hours)
-docker run --rm --gpus all --user "$(id -u):$(id -g)" -v "$PWD":/work omvr python docker/run_all_models.py
-
-# one step (setup data scene tests mav2 fastmesh tmg points meshpad mip mip_pc)
-docker run --rm --gpus all --user "$(id -u):$(id -g)" -v "$PWD":/work omvr python docker/run_all_models.py --only points
+git clone https://github.com/plg2001/ondemand-mesh-vr.git && cd ondemand-mesh-vr
+tmux new -s modelli 'bash docker/run.sh; bash'
 ```
 
-Add `sudo` before `docker` when the user is not in the `docker` group.
+`run.sh` pulls the repository, builds the image, runs every step and writes the tables. It asks for the `sudo` password
+once at the start when the user is not in the `docker` group. In tmux it survives a lost SSH connection
+(`Ctrl+b d` leaves it running, `tmux attach -t modelli` comes back). Options go to `run_all_models.py`:
+`bash docker/run.sh --only tests`, `--skip tmg`, `--time-budget-s 300`.
 
-Steps: `mav2`, `fastmesh`, `tmg` = each point-cloud model on `demo_room`'s objects through the Edge server
-(`benchmarks/points_scene.py`: one table per model, rows = objects); `points` = the same three on six shapes with
-`benchmarks.run_benchmarks` (true and estimated normals); `meshpad`, `mip` (MeshInPainting spec_long, the variant with the speculator) = sketches on `demo_room`'s shapes;
-`mip_pc` = MeshInPainting from point clouds through the Edge server. Results: `benchmarks/results/ubuntu3090_<timestamp>/` (`steps.json` + one log per
-step). Weights that Google Drive refuses (download quota) can be copied from another PC into `checkpoints/` with the
-same layout; `python models/setup_models.py --skip-weights` then only clones the repositories.
+## Steps
+
+`gpu` (the GPU is visible to PyTorch) · `setup` (pinned repos + weights, ~20 GB) · `data` · `scene` · `tests` ·
+`mav2`, `fastmesh`, `tmg` (each point-cloud model on `demo_room`'s twelve objects through the Edge server,
+`benchmarks/points_scene.py`) · `points` (the same three on six shapes, `benchmarks.run_benchmarks`, true and estimated
+normals) · `meshpad`, `mip` (sketches on the six inner objects; MeshInPainting = `spec_long`, with its speculator) ·
+`mip_pc` (MeshInPainting from point clouds) · `tables`.
+
+## Results
+
+`benchmarks/results/ubuntu3090_<timestamp>/`: `tabelle.md` and `tabelle.xlsx` (summary per model, points vs sketches,
+per-object time / F-score / tokens per second / triangles, MeshInPainting against the GT 1030 run of 3 December, then
+one table per model with the objects on the rows), `steps.json`, one `<step>.log` and one folder per step. Rebuild the
+tables alone with `python -m benchmarks.ubuntu_tables <folder>` (on the host or in the container).
+
+Weights that Google Drive refuses (download quota) can be copied from another PC into `checkpoints/` with the same
+layout; `setup` then only fetches what is missing.

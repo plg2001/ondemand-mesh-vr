@@ -20,11 +20,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PY = sys.executable
 # the six scene shapes the thesis table uses (docs: benchmarks.run_benchmarks)
 POINT_SHAPES = ["box", "bunny", "fastmesh_001", "sphere", "tmg_cat", "mav2_wand"]
+CRITICAL = {"gpu"}  # a step whose failure stops the run
 
 
 def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
     """Step name -> command (argv); order = run order."""
     return {
+        "gpu": [PY, "-c", "import sys, torch; ok = torch.cuda.is_available(); "
+                          "print(torch.__version__, torch.cuda.get_device_name(0) if ok else 'NO GPU'); sys.exit(not ok)"],
         "setup": [PY, "models/setup_models.py"],  # repos at the pinned commits + weights (skips what is there)
         "data": [PY, "data/inputs/generate_pointclouds.py"],
         "scene": [PY, "data/scenes/build_scene.py"],
@@ -34,6 +37,7 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
         **{name: [PY, "benchmarks/points_scene.py", "--model", model, "--device", "cuda",
                   "--time-budget-s", budget, "--out", str(out / name)]
            for name, model in (("mav2", "meshanything"), ("fastmesh", "fastmesh"), ("tmg", "treemeshgpt"))},
+        # (the folders are named after the step: benchmarks/ubuntu_tables.py reads mav2, fastmesh, tmg, mip_pc, meshpad, mip)
         # MeshAnything V2, FastMesh, TreeMeshGPT: point clouds, true and estimated normals (the thesis table's command)
         "points": [PY, "-m", "benchmarks.run_benchmarks", "--modes", "real", "--device", "cuda",
                    "--points", "2048", "--quality", "--normals", "file", "estimate",
@@ -41,13 +45,15 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
         # sketches: MeshPad (sampled, the demo's settings) and MeshInPainting (spec_long only: with its speculator)
         "meshpad": [PY, "models/test_meshpad.py", "--model", "meshpad", "--scene", "--seeds", *seeds,
                     "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
-                    "--out", str(out / "meshpad")],
+                    "--out", str(out / "meshpad")],  # (sampled: three seeds)
         "mip": [PY, "models/test_meshpad.py", "--model", "meshinpainting", "--variant", "spec_long", "--scene",
                 "--device", "cuda", "--encoder-device", "cuda", "--time-budget-s", budget,
-                "--out", str(out / "meshinpainting_spec_long")],
+                "--out", str(out / "mip")],
         # MeshInPainting from point clouds: through the Edge server, as the app would use it
         "mip_pc": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--device", "cuda",
-                   "--time-budget-s", budget, "--out", str(out / "meshinpainting_pc")],
+                   "--time-budget-s", budget, "--out", str(out / "mip_pc")],
+        # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
+        "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }
 
 
@@ -62,7 +68,7 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="print the commands and stop")
     args = ap.parse_args()
 
-    out = args.out or ROOT / "benchmarks" / "results" / f"{args.label}_{datetime.now():%Y%m%d_%H%M%S}"
+    out = (args.out or ROOT / "benchmarks" / "results" / f"{args.label}_{datetime.now():%Y%m%d_%H%M%S}").resolve()
     plan = steps(out, args.seeds, args.time_budget_s)
     unknown = [s for s in (args.only or []) + args.skip if s not in plan]
     if unknown:
@@ -89,6 +95,9 @@ def main() -> int:
         print(f"    {'ok' if code == 0 else 'FAILED (exit %d)' % code} in {seconds} s", flush=True)
         report.append({"step": name, "exit_code": code, "seconds": seconds, "log": log.name})
         (out / "steps.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        if code and name in CRITICAL:
+            print(f"    {name} is needed by every other step: stopping (see {log})")
+            break
 
     failed = [r["step"] for r in report if r["exit_code"]]
     print("\n" + ("all steps ok" if not failed else f"failed: {', '.join(failed)}") + f"\nresults in {out}")
