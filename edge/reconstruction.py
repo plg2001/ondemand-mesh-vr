@@ -381,10 +381,12 @@ class BatchedSketchBackend:
     wait for a free place. The on-device package's weights (models/export_ondevice.py, exported here the first time),
     the image encoder one sketch at a time (on the GPU when it has room, loading.radio_device, else on the CPU while the
     GPU goes on with the others), the decoder on the GPU in fp16. Each object gets the tokens it would get alone with the
-    same seed: the meshes are the same, only ready sooner when several objects are in view."""
+    same seed: the meshes are the same, only ready sooner when several objects are in view. A client may follow the tokens
+    while they are generated (on_tokens), as with PassesBackend."""
 
     input_kind = "sketch"
     batching = True
+    streams = True  # reconstruct_sketch(on_tokens=...): the mesh can be shown while it is generated
     flat_shading = True
     SKETCH_ATTEMPTS = ModelBackend.SKETCH_ATTEMPTS
 
@@ -426,6 +428,7 @@ class BatchedSketchBackend:
             # .cpu(): waits for the GPU, so encoder_ms is the encoding and not its submission
             encode = lambda strokes: reference.encode(sketch_tensor(strokes)[0]).cpu()  # noqa: E731
         self._encode = encode
+        self._first_try: dict = {}  # (sketch, seed) -> the attempts already known to fail, skipped
         self._encoder_lock = threading.Lock()  # one sketch at a time: on the CPU the encoder uses every core
         self.decoder = BatchedMeshPad(folder, device, self.precision)
         self.worker = BatchWorker(self.decoder, self.max_batch)
@@ -455,47 +458,78 @@ class BatchedSketchBackend:
     def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0) -> Reconstruction:
         raise ReconstructionError("MeshPad generates from a sketch image: send format=sketch", 400)
 
-    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0) -> Reconstruction:
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None) -> Reconstruction:
         """Same answer as ModelBackend.reconstruct_sketch (attempts with the next seed, canonical frame, 504 past the
-        time budget); timings: inference = encoder + this object's generation, the waits are in info["queue_ms"]."""
+        time budget); timings: inference = encoder + this object's generation, the waits are in info["queue_ms"].
+
+        on_tokens(ids) gets the new tokens after every pass, without the bos MeshPad generates first (a client takes it
+        as implicit, as with MeshInPainting); returning False drops the object (499). info then places the tokens'
+        triangles as PassesBackend's. A sequence that does not decode (about 1 in 70) cannot be taken back from who is
+        showing it: the request ends with a 503, the client forgets the pieces and asks again later, and that sketch
+        starts from the next attempt."""
         from mesh_wrappers.mesh_io import canonical
-        from mesh_wrappers.meshpad_batch import BudgetExceeded, complete
+        from mesh_wrappers.meshpad_batch import BudgetExceeded, Cancelled, complete
+        from mesh_wrappers.ondevice import BOS, StripDecoder
 
         torch = self._torch
         t0 = time.perf_counter()
         gen = fin = None
         attempts, waited_s, used_s, passes = 0, 0.0, 0.0, 0
+        sketch = (PassesBackend.sketch_key(strokes), seed)
+        decoder, seen, first = StripDecoder(), [0], []
+
+        def listen(ids):
+            if not seen[0] and ids[0] == BOS:
+                ids = ids[1:]
+            seen[0] += 1
+            if not first and any([decoder.add(t) for t in ids]):
+                first.append(time.perf_counter() - t0)
+            return on_tokens(ids) if ids else None
+
         try:
             with self._encoder_lock:
                 t_enc = time.perf_counter()
                 cond = self._encode(strokes)
             encoder_s = time.perf_counter() - t_enc
-            for attempts in range(1, self.SKETCH_ATTEMPTS + 1):
+            for attempts in range(1 + self._first_try.get(sketch, 0), self.SKETCH_ATTEMPTS + 1):
                 left = self.time_budget_s - used_s if self.time_budget_s else None
                 if left is not None and left <= 0:
                     raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded", 504)
-                fin = self.worker.submit(cond, seed + attempts - 1, left, self.max_new_tokens).result()
+                fin = self.worker.submit(cond, seed + attempts - 1, left, self.max_new_tokens,
+                                         listen if on_tokens is not None else None).result()
                 waited_s += fin.key.t_join - fin.key.t_submit
                 used_s += fin.out.seconds
                 passes += fin.passes
                 gen = complete(fin)
                 if gen.triangles is not None and not gen.detokenize_error:
                     break
+                if attempts < self.SKETCH_ATTEMPTS:
+                    if len(self._first_try) > 1000:
+                        self._first_try.clear()
+                    self._first_try[sketch] = attempts
+                    if on_tokens is not None:
+                        raise ReconstructionError("this sequence did not decode: asked again, the sketch gets another", 503)
         except BudgetExceeded as e:
             raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded ({e})", 504) from e
+        except Cancelled as e:
+            raise ReconstructionError(str(e), 499) from e
         except (torch.OutOfMemoryError, MemoryError) as e:
             raise ReconstructionError(f"out of memory on {self.device}: {str(e).splitlines()[0][:200]}", 503) from e
         t2 = time.perf_counter()
         if gen is None or gen.triangles is None:
             raise ReconstructionError(f"MeshPad produced no mesh from this sketch ({attempts} attempts)")
-        mesh = canonical(triangles_to_mesh(gen.triangles))
+        mesh = triangles_to_mesh(gen.triangles)
         if len(mesh.faces) == 0:
             raise ReconstructionError("the model produced an empty mesh")
+        lo, hi = mesh.bounds  # canonical's transform, so that a client can apply it to the tokens' triangles
+        mesh = canonical(mesh)
         t3 = time.perf_counter()
         queue_s = (t_enc - t0) + waited_s
         info = {"attempts": attempts, "truncated": bool(gen.truncated), "tokens": len(gen.tokens),
                 "detokenize_error": bool(gen.detokenize_error), "decode_steps": passes, "encoder_s": encoder_s,
-                "queue_ms": queue_s * 1e3, "batch_mean": fin.rows_mean, "batch_max": fin.rows_max}
+                "queue_ms": queue_s * 1e3, "batch_mean": fin.rows_mean, "batch_max": fin.rows_max,
+                "raw_triangles": len(gen.triangles), "centre": [float(c) for c in (lo + hi) / 2],
+                "scale": 1.0 / max(float((hi - lo).max()), 1e-9), "first_triangle_s": first[0] if first else None}
         return Reconstruction(mesh, {"preprocess": 0.0, "inference": (t2 - t0 - queue_s) * 1e3,
                                      "postprocess": (t3 - t2) * 1e3}, info)
 

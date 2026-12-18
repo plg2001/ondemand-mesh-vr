@@ -759,6 +759,10 @@ way (the bookcase at token 11): from there on it is another sample of the same m
   `batch_mean` / `batch_max` log columns say how many objects each one was generated with (itself included). Without
   `--batch` the server stays as before (one object at a time). With the mock, `--batch N` accepts N requests at once
   (to try the app without a model).
+- **The mesh grows in the headset** here too (18 December): with `--batch` the tokens are sent after every pass, with the
+  same lines as MeshInPainting's server (section 9.3b) and the same app. MeshPad samples, and about 1 sequence in 70 does not
+  decode: pieces already shown cannot be taken back, so that request ends with a 503, the app goes back to the sketch and
+  asks again after 10 s, and the server starts that sketch from its next attempt. No reserve on the headset.
 - **App**: it still asks only for the objects in view, but keeps up to `max_batch` requests open at once (just one with
   a server without `--batch` or with the model on the headset). Panel: «Reconstructing N together» with one line per
   object; label above the object: «with K others». In the session summary, the «Insieme» (together) and «Attesa»

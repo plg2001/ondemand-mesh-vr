@@ -22,7 +22,7 @@ Protocol
          &object_id=<label>&seed=<int>    -> 200 model/gltf-binary, or JSON {"detail": ...} with 4xx/5xx
     POST /reconstruct?format=sketch       body = a sketch image (PNG, black strokes on white; MeshPad, MeshInPainting,
                                           or the mock's unit box). /health "input" says what the backend takes: points | sketch | both
-         &stream=1                        (when /health "stream" is true: MeshInPainting with --batch) -> 200
+         &stream=1                        (when /health "stream" is true: MeshPad, MeshInPainting with --batch) -> 200
                                           application/x-ndjson, the mesh while it is generated (see below)
     GET  /shapes                          point clouds stored on the edge (data/inputs/manifest.json)
     GET  /shapes/{name}/points?points=N   float32 xyz of a stored cloud (scenario: the edge holds the scene)
@@ -390,7 +390,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         format=sketch an image file (PNG) of the object's sketch. stream=1 (sketches, when /health says "stream"):
         NDJSON lines with the tokens while the mesh is generated instead of the .glb at the end."""
         if stream and (fmt != "sketch" or not streams):
-            raise HTTPException(400, "this server does not stream meshes (it does with MeshInPainting and --batch)")
+            raise HTTPException(400, "this server does not stream meshes (it does with MeshPad or MeshInPainting and --batch)")
         if objects is not None and object_id not in objects:
             raise HTTPException(409, f"object {object_id!r} is not served by this server "
                                      f"(--objects {','.join(sorted(objects))})")

@@ -26,7 +26,7 @@ from collections import deque
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -368,8 +368,28 @@ class _Job:
     max_new_tokens: Optional[int]
     future: Future
     t_submit: float
+    on_tokens: Optional[Callable] = None
+    sent: int = 0  # tokens already given to on_tokens
     t_join: float = 0.0
     deadline: Optional[float] = None
+
+    def deliver(self, tokens: list) -> bool:
+        """The tokens generated since the last delivery, to the listener; False when it has left."""
+        if self.on_tokens is None or len(tokens) == self.sent:
+            return True
+        new, self.sent = list(tokens[self.sent:]), len(tokens)
+        try:
+            return self.on_tokens(new) is not False
+        except Exception:  # a listener that can no longer receive (its event loop closed) has left
+            return False
+
+
+class Cancelled(RuntimeError):
+    """A sequence was taken out of the batch because its listener (on_tokens) left."""
+
+    def __init__(self, finished: Finished):
+        super().__init__(f"the client left after {len(finished.out.tokens)} tokens")
+        self.finished = finished
 
 
 class BatchWorker:
@@ -387,8 +407,10 @@ class BatchWorker:
         self._thread.start()
 
     def submit(self, cond, seed: Optional[int], budget_s: Optional[float] = None,
-               max_new_tokens: Optional[int] = None) -> Future:
-        job = _Job(cond, seed, budget_s, max_new_tokens, Future(), time.perf_counter())
+               max_new_tokens: Optional[int] = None, on_tokens: Optional[Callable] = None) -> Future:
+        """on_tokens(ids), called by the batch's thread after every pass with the new tokens of this sequence, the bos it
+        starts with included (it must return at once); returning False = nobody listens any more: it is dropped."""
+        job = _Job(cond, seed, budget_s, max_new_tokens, Future(), time.perf_counter(), on_tokens)
         with self._cv:
             if self._closed:
                 raise RuntimeError("the batch worker is closed")
@@ -443,5 +465,8 @@ class BatchWorker:
                     raise
                 continue
             for f in finished:
+                f.key.deliver(f.out.tokens)
                 f.key.future.set_result(f)
+            for job in [r.key for r in batch.rows if not r.key.deliver(r.out.tokens)]:
+                job.future.set_exception(Cancelled(batch.drop(job)))
             self.running = len(batch)

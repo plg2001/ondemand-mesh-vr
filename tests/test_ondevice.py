@@ -466,6 +466,94 @@ def test_server_generates_sketch_requests_together(tmp_path, monkeypatch):
         backend.close()
 
 
+def _streaming_backend(tmp_path, monkeypatch, broken=()):
+    """BatchedSketchBackend on the tiny package. detokenize is replaced (random weights draw no mesh): two triangles, and
+    an error for the calls listed in ``broken``."""
+    import torch
+
+    from edge.reconstruction import BatchedSketchBackend
+    from mesh_wrappers import meshpad_batch
+
+    cfg, model, spec = _tiny_shapeopt()
+    _tiny_package(tmp_path, cfg, model, spec, 60)
+    tri = np.array([[[0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 0, 0], [0, 1, 0], [0, 0, 4]]], dtype=np.float32)
+    calls = []
+
+    def detokenize(tokens):
+        calls.append(list(tokens))
+        return tri, len(calls) in broken
+
+    monkeypatch.setattr(meshpad_batch, "detokenize", detokenize)
+    cond = torch.randn(cfg.cond_length, cfg.hidden_size, generator=torch.Generator().manual_seed(1))
+    return BatchedSketchBackend(3, device="cpu", folder=tmp_path, encode=lambda strokes: cond, warm_up=False), cond
+
+
+def test_meshpad_tokens_are_streamed_while_generated(tmp_path, monkeypatch):
+    """stream=1 with MeshPad: the tokens of each pass as they come, without the bos it starts with (the app's decoder
+    would stop there), and at the end how to place their triangles in the mesh's frame."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from edge.server import create_app
+
+    backend, cond = _streaming_backend(tmp_path, monkeypatch)
+    try:
+        whole = backend.decoder.generate([cond], [0])[0].tokens
+        want = whole[1:] if whole[0] == ondevice.BOS else whole
+        with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
+            assert client.get("/health").json()["stream"] is True
+            r = client.post("/reconstruct?format=sketch&stream=1&object_id=o&seed=0", content=_sketch_png(60))
+            lines = [json.loads(line) for line in r.text.splitlines()]
+            pieces = [line["t"] for line in lines if "t" in line]
+            assert len(pieces) > 1 and sum(pieces, []) == want
+            done = lines[-1]["done"]
+            assert done["raw_triangles"] == 2 and done["centre"] == [0.5, 0.5, 2.0] and done["scale"] == 0.25
+            assert done["tokens"] == len(whole)
+    finally:
+        backend.close()
+
+
+def test_meshpad_sequence_that_fails_after_its_pieces_were_shown(tmp_path, monkeypatch):
+    """Pieces already shown cannot be taken back: the request ends with a 503 (the app forgets them and asks again) and
+    the same sketch then starts from the next attempt. Without streaming the attempts follow each other as before."""
+    from edge.reconstruction import ReconstructionError
+
+    strokes = np.zeros((224, 224), bool)
+    strokes[50:60] = True
+    (tmp_path / "a").mkdir(), (tmp_path / "b").mkdir()
+    backend, cond = _streaming_backend(tmp_path / "a", monkeypatch, broken=(1,))
+    try:
+        with pytest.raises(ReconstructionError) as e:
+            backend.reconstruct_sketch(strokes, 0, on_tokens=lambda ids: True)
+        assert e.value.status_code == 503
+        got = []
+        rec = backend.reconstruct_sketch(strokes, 0, on_tokens=lambda ids: got.extend(ids))
+        second = backend.decoder.generate([cond], [1])[0].tokens
+        assert rec.info["attempts"] == 2 and got == (second[1:] if second[0] == ondevice.BOS else second)
+    finally:
+        backend.close()
+    backend, _ = _streaming_backend(tmp_path / "b", monkeypatch, broken=(1,))
+    try:
+        assert backend.reconstruct_sketch(strokes, 0).info["attempts"] == 2
+    finally:
+        backend.close()
+
+
+def test_meshpad_drops_the_object_of_a_client_that_left(tmp_path, monkeypatch):
+    from edge.reconstruction import ReconstructionError
+
+    backend, _ = _streaming_backend(tmp_path, monkeypatch)
+    try:
+        with pytest.raises(ReconstructionError) as e:
+            backend.reconstruct_sketch(np.ones((224, 224), bool), 0, on_tokens=lambda ids: False)
+        assert e.value.status_code == 499
+        assert backend.reconstruct_sketch(np.ones((224, 224), bool), 0).info["tokens"] > 0  # the others go on
+        assert backend.state() == {"generating": 0, "waiting": 0}
+    finally:
+        backend.close()
+
+
 def test_sketches_are_encoded_on_the_gpu_only_when_it_has_room(monkeypatch):
     """The GT 1030 (2 GB) keeps RADIO on the CPU, the lab's RTX 3090 runs it on the GPU; a chosen device is kept."""
     import types
