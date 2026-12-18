@@ -61,6 +61,17 @@ with a Quest 2: `getprop ro.product.model` says so, despite the label). The head
 paper: «Another Edge, another headset» (On the headset) and the limitations; the session of 102209 also had a clock jump
 and a 143 s chair, so its room time is not used.
 
+## The RTX 3090 (lab PC, 18 Dec)
+
+Measured by the other chat with the same scripts (`edge_runs.py --out`, `step_timing.py`, `check_passes.py`,
+`test_meshpad_batch.py`, `points_scene.py`); every folder has a `system.json`. In the paper: the lower half of Table 3
+(`fig_plots.py` reads `paper_edge_rtx3090` as `BIG`), the RTX 3090 in Figure 2 (`analisi_passaggi_rtx3090`), «A larger GPU»
+in Experiments, the comparison with Say It, See It in the Discussion, the limitations, and the sidebar «Other Models on the
+Same GPU» (`rtx3090_paper_20261218_104917/{mip,meshpad,mav2,fastmesh,mip_pc}`, `meshpad_batch_rtx3090`,
+`ubuntu3090_veri_20261217_234739/mav2`). The old 16-bit server on the RTX 3090 writes the trash can with 8,348 tokens
+(841 on the GT 1030): its room time is quoted with that said, and the other 11 objects apart. The engine's meshes are
+byte-identical on the two GPUs. FastMesh (arXiv) is cited only in the sidebar, so it does not count toward the 30.
+
 ## Still worth adding
 
 - Pictures or a video recorded in the headset. Figure 1 comes from the Unity editor; the magazine also takes a 2-3 minute video.

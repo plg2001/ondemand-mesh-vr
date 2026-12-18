@@ -1,0 +1,33 @@
+[edge] loading meshinpainting_pc on cuda (this takes a while)...
+/work/third_party/MeshAnythingV2/MeshAnything/miche/michelangelo/models/modules/checkpoint.py:40: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+  @torch.cuda.amp.custom_fwd
+/work/third_party/MeshAnythingV2/MeshAnything/miche/michelangelo/models/modules/checkpoint.py:51: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+  @torch.cuda.amp.custom_bwd
+[edge] backend: backend=model, model=meshinpainting_pc, model_display=MeshInPainting (points), variant=spec_point_cloud_cong, device=cuda, device_name=NVIDIA GeForce RTX 3090, precision=fp16-full, attn=sdpa-shim, load_s=0.9, time_budget_s=180.0, input=points
+[edge] request log: /work/benchmarks/results/rtx3090_paper_20261218_104917/mip_pc/server.csv
+[edge] API docs: http://127.0.0.1:8011/docs
+[edge] accuracy measured for the objects of 'demo_room': bench_01, bookcase_01, box_01, chair_01, cylinder_01, lamp_01, laptop_01, microwave_01, monitor_01, roundtable_01, table_01, trashcan_01
+[edge] meshes saved in /work/benchmarks/results/rtx3090_paper_20261218_104917/mip_pc/meshes
+INFO:     Started server process [1761]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8011 (Press CTRL+C to quit)
+/opt/venv/lib/python3.11/site-packages/transformers/generation/configuration_utils.py:633: UserWarning: `do_sample` is set to `False`. However, `top_p` is set to `0.95` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `top_p`.
+  warnings.warn(
+[edge] bdca7286 box_01: 2048 points -> 17 triangles (2.3 KB) | queue 0 ms, inference 848 ms, total 1607 ms, F-score 0.44
+[edge] 1b54a200 chair_01: 2048 points -> 50 triangles (5.0 KB) | queue 0 ms, inference 5099 ms, total 5215 ms, F-score 0.14
+[edge] 8bd79df2 table_01: 2048 points -> 39 triangles (4.1 KB) | queue 0 ms, inference 2752 ms, total 2859 ms, F-score 0.32
+[edge] 22156870 bookcase_01: 2048 points -> 13 triangles (1.9 KB) | queue 0 ms, inference 5317 ms, total 5590 ms, F-score 0.02
+[edge] 5299dea3 lamp_01: 2048 points -> 20 triangles (2.5 KB) | queue 0 ms, inference 971 ms, total 1061 ms, F-score 0.43
+This is a friendly reminder - the current text generation call will exceed the model's predefined maximum length (2048). Depending on the model, you may observe exceptions, performance degradation, or nothing at all.
+[edge] c192ee3e bench_01: 2048 points -> 97 triangles (8.8 KB) | queue 0 ms, inference 70312 ms, total 70475 ms, F-score 0.08
+[edge] a5f7d05b cylinder_01: 2048 points -> 15 triangles (2.1 KB) | queue 0 ms, inference 1289 ms, total 1457 ms, F-score 0.08
+[edge] f6919812 microwave_01: 2048 points -> 18 triangles (2.4 KB) | queue 0 ms, inference 988 ms, total 1147 ms, F-score 0.01
+[edge] e9dbc967 trashcan_01: 2048 points -> 55 triangles (5.4 KB) | queue 0 ms, inference 70063 ms, total 70294 ms, F-score 0.05
+[edge] 6956749b monitor_01: 2048 points -> 50 triangles (5.0 KB) | queue 0 ms, inference 69756 ms, total 70213 ms, F-score 0.01
+[edge] bde6a11d laptop_01: 2048 points -> 26 triangles (3.0 KB) | queue 0 ms, inference 590 ms, total 699 ms, F-score 0.09
+[edge] 096e1a7b roundtable_01: 2048 points -> 22 triangles (2.8 KB) | queue 0 ms, inference 1524 ms, total 1716 ms, F-score 0.01
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1761]

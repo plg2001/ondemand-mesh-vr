@@ -1,0 +1,15 @@
+/opt/venv/bin/python benchmarks/points_scene.py --model meshinpainting_pc --device cuda --time-budget-s 180 --out /work/benchmarks/results/rtx3090_paper_20261218_104917/mip_pc
+
+box_01         ok             1.6 s  17 tri  F 0.4397
+chair_01       ok             5.2 s  50 tri  F 0.1409
+table_01       ok             2.9 s  39 tri  F 0.317
+bookcase_01    ok             5.6 s  13 tri  F 0.0203
+lamp_01        ok             1.1 s  20 tri  F 0.4254
+bench_01       ok            70.5 s  97 tri  F 0.0769
+cylinder_01    ok             1.5 s  15 tri  F 0.0801
+microwave_01   ok             1.1 s  18 tri  F 0.0058
+trashcan_01    ok            70.3 s  55 tri  F 0.0504
+monitor_01     ok            70.2 s  50 tri  F 0.0118
+laptop_01      ok             0.7 s  26 tri  F 0.0913
+roundtable_01  ok             1.7 s  22 tri  F 0.0081
+-> /work/benchmarks/results/rtx3090_paper_20261218_104917/mip_pc

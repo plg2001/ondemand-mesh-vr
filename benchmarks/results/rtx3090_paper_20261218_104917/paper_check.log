@@ -1,0 +1,43 @@
+/opt/venv/bin/python models/check_passes.py --rows 8
+
+engine: {'rows': 8, 'capacity': 2048, 'longest': 2048, 'device': 'cuda', 'precision': 'fp32', 'graphs': 16, 'starts': 0}, limit 1839 tokens
+  reference bench_01: 591 tokens (8 s, CPU)
+  reference bookcase_01: 856 tokens (11 s, CPU)
+  reference box_01: 43 tokens (1 s, CPU)
+  reference chair_01: 873 tokens (11 s, CPU)
+  reference cylinder_01: 360 tokens (4 s, CPU)
+  reference lamp_01: 223 tokens (3 s, CPU)
+  reference laptop_01: 885 tokens (12 s, CPU)
+  reference microwave_01: 480 tokens (6 s, CPU)
+  reference monitor_01: 863 tokens (11 s, CPU)
+  reference roundtable_01: 333 tokens (4 s, CPU)
+  reference table_01: 350 tokens (4 s, CPU)
+  reference trashcan_01: 842 tokens (11 s, CPU)
+  alone bench_01: 591 tokens, 220 passes (1.9 s)
+  alone bookcase_01: 856 tokens, 321 passes (2.8 s)
+  alone box_01: 43 tokens, 14 passes (0.1 s)
+  alone chair_01: 873 tokens, 320 passes (2.8 s)
+  alone cylinder_01: 360 tokens, 127 passes (0.9 s)
+  alone lamp_01: 223 tokens, 82 passes (0.6 s)
+  alone laptop_01: 885 tokens, 342 passes (3.0 s)
+  alone microwave_01: 480 tokens, 173 passes (1.4 s)
+  alone monitor_01: 863 tokens, 328 passes (2.9 s)
+  alone roundtable_01: 333 tokens, 120 passes (0.9 s)
+  alone table_01: 350 tokens, 129 passes (0.9 s)
+  alone trashcan_01: 842 tokens, 315 passes (2.8 s)
+  together: 12 objects in 4.9 s, up to 8 per pass
+  starts prepared in 0.3 s; together from them: 4.7 s, joins of 1 ms at most
+  in 8 rows of 640 positions: 9.0 s, 7 objects went on in 2 long ones
+bench_01: alone same, together same, from its kept start same, in short rows same
+bookcase_01: alone same, together same, from its kept start same, in short rows same
+box_01: alone same, together same, from its kept start same, in short rows same
+chair_01: alone same, together same, from its kept start same, in short rows same
+cylinder_01: alone same, together same, from its kept start same, in short rows same
+lamp_01: alone same, together same, from its kept start same, in short rows same
+laptop_01: alone same, together same, from its kept start same, in short rows same
+microwave_01: alone same, together same, from its kept start same, in short rows same
+monitor_01: alone same, together same, from its kept start same, in short rows same
+roundtable_01: alone same, together same, from its kept start same, in short rows same
+table_01: alone same, together same, from its kept start same, in short rows same
+trashcan_01: alone same, together same, from its kept start same, in short rows same
+12/12 objects with the reference's tokens, alone, together, from the kept starts and in short rows

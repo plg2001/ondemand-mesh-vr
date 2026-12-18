@@ -1,0 +1,14 @@
+/opt/venv/bin/python models/test_meshpad_batch.py --all-objects --groups 1 12 --out benchmarks/results/meshpad_batch_rtx3090
+
+MeshPad decoder on NVIDIA GeForce RTX 3090 (fp16), 12 objects, seed 0 each
+groups of 1: 13.0 s for all, 2793 passes, 5 ms/pass (full batch 5), ready at bench_01 1.6, bookcase_01 3.4, box_01 3.7, chair_01 6.0, cylinder_01 6.3, lamp_01 6.7, laptop_01 7.4, microwave_01 7.7, monitor_01 9.2, roundtable_01 11.8, table_01 12.6, trashcan_01 13.0, peak 857 MB, tokens as the first run: 12/12
+groups of 12: 3.6 s for all, 613 passes, 6 ms/pass (full batch 5), ready at bench_01 1.9, bookcase_01 2.1, box_01 0.5, chair_01 2.6, cylinder_01 0.5, lamp_01 0.6, laptop_01 0.9, microwave_01 0.5, monitor_01 1.1, roundtable_01 3.6, table_01 1.0, trashcan_01 0.6, peak 1395 MB, tokens as the first run: 9/12
+Traceback (most recent call last):
+  File "/work/models/test_meshpad_batch.py", line 144, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/work/models/test_meshpad_batch.py", line 113, in main
+    out.mkdir(parents=True, exist_ok=False)
+  File "/opt/python/cpython-3.11.18-linux-x86_64-gnu/lib/python3.11/pathlib.py", line 1116, in mkdir
+    os.mkdir(self, mode)
+FileExistsError: [Errno 17] File exists: 'benchmarks/results/meshpad_batch_rtx3090'

@@ -1,0 +1,15 @@
+/opt/venv/bin/python benchmarks/points_scene.py --model meshanything --device cuda --time-budget-s 180 --out /work/benchmarks/results/rtx3090_paper_20261218_104917/mav2
+
+box_01         ok             8.1 s  340 tri  F 0.7011
+chair_01       ok            59.3 s  2072 tri  F 0.4883
+table_01       ok            59.0 s  1814 tri  F 0.3467
+bookcase_01    ok            39.6 s  1094 tri  F 0.2282
+lamp_01        ok            41.5 s  1306 tri  F 0.7115
+bench_01       ok            58.7 s  2126 tri  F 0.3849
+cylinder_01    ok            59.0 s  2214 tri  F 0.628
+microwave_01   ok            59.3 s  1474 tri  F 0.2772
+trashcan_01    ok            58.0 s  1798 tri  F 0.6912
+monitor_01     ok            17.0 s  689 tri  F 0.4893
+laptop_01      ok            36.5 s  1089 tri  F 0.0301
+roundtable_01  ok            59.4 s  1668 tri  F 0.5291
+-> /work/benchmarks/results/rtx3090_paper_20261218_104917/mav2

@@ -1,0 +1,20 @@
+/opt/venv/bin/python models/export_ondevice.py --model meshinpainting --scene demo_room
+
+encoder: RADIO v2.5-H, 32 blocks + projections + vision_norm ...
+decoder: ShapeLlama, 30 layers, 12/3 heads, hidden 768 ...
+speculator: IBM's MLPSpeculator, 2 heads ...
+package written to /work/checkpoints/ondevice/meshinpainting in 8 s (1.50 GB)
+condition tokens for demo_room:
+  bench_01: encoded in 0.8 s
+  bookcase_01: encoded in 0.7 s
+  box_01: encoded in 0.7 s
+  chair_01: encoded in 0.7 s
+  cylinder_01: encoded in 0.7 s
+  lamp_01: encoded in 0.7 s
+  laptop_01: encoded in 0.7 s
+  microwave_01: encoded in 0.7 s
+  monitor_01: encoded in 0.7 s
+  roundtable_01: encoded in 0.7 s
+  table_01: encoded in 0.7 s
+  trashcan_01: encoded in 0.7 s
+  cond_demo_room.safetensors: 12 objects, 3583 KB

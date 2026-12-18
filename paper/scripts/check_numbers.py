@@ -394,6 +394,105 @@ check("fidelity", "MeshPad, the six decoded one at a time, s", "102", pad[0]["to
 check("fidelity", "MeshPad, the six decoded together, s", "40", pad[1]["total_s"], MP)
 
 
+# ---------------------------------------------------------------- the RTX 3090 (lab PC, 18 Dec)
+import hashlib  # noqa: E402
+
+BIG, B = f.BIG, "paper_edge_rtx3090"
+bigsys = json.loads((BIG / "system.json").read_text("utf-8"))
+CHECKS.append(("implementation", "the larger GPU", "RTX 3090", f"{bigsys['gpu']['name']}, {bigsys['gpu']['memory_gb']} GB",
+               f"{B}/system.json", "RTX 3090" in bigsys["gpu"]["name"], "RTX~3090 (24~GB" in TEX))
+check("implementation", "RTX 3090 bandwidth, GB/s", "936", f.BANDWIDTH["rtx3090"], "NVIDIA's specifications", "936~GB/s")
+check("where the time goes", "RTX 3090 against the GT 1030, bandwidth (nearly 20 times)", "20", f.BANDWIDTH["rtx3090"] / f.BANDWIDTH["gt1030"],
+      "spec sheets", "nearly 20 times")
+big = passes["big"]
+check("where the time goes", "RTX 3090, replayed pass with one object, ms", "10", big[1], "analisi_passaggi_rtx3090/exp2b.json",
+      "takes 10~ms with one object")
+check("where the time goes", "RTX 3090, replayed pass with 12 objects, ms", "11", big[12], "analisi_passaggi_rtx3090/exp2b.json", "and 11 with 12")
+check("figure 2", "RTX 3090: a pass with 12 objects, one object = 1", "1.1", big[12] / big[1], "analisi_passaggi_rtx3090/exp2b.json", "a larger GPU")
+check("a larger GPU", "old server's pass, ms (about 10)", "10", passes["big_before"], "analisi_passaggi_rtx3090/before_step.json", "about 10~ms")
+CHECKS.append(("a larger GPU", "eager pass with one object, ms (graph saves little)", "11.3", f"{passes['big_eager'][1]:.2f}",
+               "analisi_passaggi_rtx3090/exp2b.json", round(passes["big_eager"][1], 1) == 11.3, "no\nlonger helps" in TEX))
+for macro, value, src in (("RoomOneBig", f.mean("rows1", "all", "room_s", BIG), "rows1"), ("RoomEightBig", f.mean("rows8", "all", "room_s", BIG), "rows8"),
+                          ("RoomTwelveBig", f.mean("rows12", "all", "room_s", BIG), "rows12"),
+                          ("FirstLastTwelveBig", f.mean("rows12", "all", "max_first_s", BIG), "rows12"),
+                          ("RoomBeforeBig", f.mean("before", "all", "room_s", BIG), "before"),
+                          ("WaitTourBig", f.mean("rows8", "tour", "median_wait_s", BIG), "rows8")):
+    written = re.search(r"\\newcommand\{\\" + macro + r"\}\{([^}]*)\}", TEX).group(1)
+    check("a larger GPU", f"{macro}, s", written, value, f"{B}/{src}.json", "\\" + macro)
+trash = [r for x in f.runs("before", "all", BIG) for r in x["rows"] if r["object"] == "trashcan_01"]
+check("a larger GPU", "the trash can of the 16-bit server, tokens", "8348", trash[0]["tokens"], f"{B}/before.json", "\\TrashTokensBig")
+check("a larger GPU", "the same on the GT 1030, tokens", "841",
+      [r for r in f.runs("before", "all")[0]["rows"] if r["object"] == "trashcan_01"][0]["tokens"], f"{E}/before.json", "8348")
+check("a larger GPU", "the trash can's time, s", re.search(r"\\newcommand\{\\TrashBig\}\{([^}]*)\}", TEX).group(1),
+      st.mean(r["server_s"] for r in trash), f"{B}/before.json", "\\TrashBig")
+check("a larger GPU", "the other 11 objects one at a time, s", re.search(r"\\newcommand\{\\RestBig\}\{([^}]*)\}", TEX).group(1),
+      st.mean(sum(r["server_s"] for r in x["rows"] if r["object"] != "trashcan_01") for x in f.runs("before", "all", BIG)), f"{B}/before.json",
+      "\\RestBig")
+arrive = [f.mean(c, p, "room_s", BIG) for c in ("rows4", "rows8", "rows12") for p in ("every2", "tour")]
+CHECKS.append(("a larger GPU", "from four places up, the room ends with the last arrival (22 s every 2 s; tour ends at ~25 s)",
+               "25.5-27.0", f"{min(arrive):.1f}-{max(arrive):.1f}", f"{B}/rows4,8,12.json", max(arrive) < 27.5, "from four places up" in TEX))
+
+
+def mesh_hashes(folder: Path) -> dict:
+    out = {}
+    for p in folder.glob("*.glb"):
+        out.setdefault(p.stem.split("_", 1)[1], set()).add(hashlib.sha256(p.read_bytes()).hexdigest())
+    return out
+
+
+gt = mesh_hashes(RES / E / "_rows8" / "meshes")
+same = all(mesh_hashes(BIG / f"_{c}" / "meshes") == gt for c in ("rows1", "rows2", "rows4", "rows8", "rows12")) and all(len(v) == 1 for v in gt.values())
+CHECKS.append(("a larger GPU", "the engine's meshes, byte by byte, on the two GPUs (every configuration and repetition)", "identical",
+               "identical" if same else "different", f"{B}/_rows*/meshes, {E}/_rows8/meshes", same, "byte by byte, on the two GPUs" in TEX))
+CHECKS.append(("limitations", "token equality verified on", "three GPUs", "GT 1030, GTX 1080 Ti, RTX 3090", "as above", same,
+               "three GPUs and two headsets" in TEX))
+
+# ---------------------------------------------------------------- the sidebar: other models on the RTX 3090
+O = RES / "rtx3090_paper_20261218_104917"
+mip = json.loads((O / "mip" / "results.json").read_text())["runs"]
+pad = [r for r in json.loads((O / "meshpad" / "results.json").read_text())["runs"]]
+padok = [r for r in pad if r["status"] == "ok"]
+for label, runs_, src in (("MeshInPainting, sketch", mip, "mip"), ("MeshPad", padok, "meshpad")):
+    sec = st.median(r["total_s"] for r in runs_)
+    ms = st.median(1000 * r["decode_s"] / r["decode_steps"] for r in runs_)
+    fs = st.median(r["quality_as_generated"]["fscore@0.01"] for r in runs_)
+    row = re.search(r"\n" + (r"\\mip\\textsuperscript\{a\} & sketch" if src == "mip" else r"MeshPad\\textsuperscript\{b\} & sketch") +
+                    r" & ([\d.]+) & ([\d.]+) & ([\d.]+) & (\d+)", TEX)
+    for what, got, written in (("seconds per object", sec, row.group(1)), ("ms per pass", ms, row.group(2)), ("F-score", fs, row.group(3))):
+        check("sidebar", f"{label}: {what}, median", written, got, f"rtx3090_paper_20261218_104917/{src}/results.json", row.group(0).strip())
+    check("sidebar", f"{label}: at the token limit", row.group(4), sum(r["truncated"] for r in runs_), f"rtx3090_paper_20261218_104917/{src}/results.json",
+          row.group(0).strip())
+check("sidebar", "MeshPad: meshes over three seeds", "35", len(padok), "rtx3090_paper_20261218_104917/meshpad/results.json", "35 meshes")
+check("sidebar", "MeshPad: empty meshes", "1", len(pad) - len(padok), "rtx3090_paper_20261218_104917/meshpad/results.json", "and one empty")
+runaway = [r for r in mip if r["name"] == "kenney_trashcan"][0]
+check("sidebar", "MeshInPainting's trash can, tokens", "8348", runaway["tokens"], "rtx3090_paper_20261218_104917/mip/results.json", "8,348 tokens")
+CHECKS.append(("sidebar", "MeshInPainting's trash can does not decode", "error", str(runaway["detokenize_error"]),
+               "rtx3090_paper_20261218_104917/mip/results.json", runaway["detokenize_error"] is True, "does not decode" in TEX))
+for name, key in (("MeshAnything~V2", "mav2"), (r"FastMesh\\textsuperscript\{c\}", "fastmesh"), (r"\\mip", "mip_pc")):
+    rows_ = json.loads((O / key / "results.json").read_text())["rows"]
+    row = re.search(r"\n" + name + r" & points & ([\d.]+) & ([\d.]+) & ([\d.]+) & (\d+)", TEX)
+    src = f"rtx3090_paper_20261218_104917/{key}/results.json"
+    check("sidebar", f"{key}: seconds per object, median", row.group(1), st.median(r["server_s"] for r in rows_), src, row.group(0).strip())
+    check("sidebar", f"{key}: ms per pass, median", row.group(2), st.median(r["decode_ms"] / r["decode_steps"] for r in rows_), src, row.group(0).strip())
+    check("sidebar", f"{key}: F-score, median", row.group(3), st.median(r["fscore"] for r in rows_), src, row.group(0).strip())
+    check("sidebar", f"{key}: at the token limit", row.group(4), sum(bool(r["truncated"]) or r["decode_steps"] >= 10080 for r in rows_), src,
+          row.group(0).strip())
+    check("sidebar", f"{key}: points sent", "2048", st.median(r["points_sent"] for r in rows_), src, "2,048 points")
+true = json.loads((RES / "ubuntu3090_veri_20261217_234739" / "mav2" / "results.json").read_text())
+check("sidebar", "MeshAnything V2 with true points: points", "8192", true["rows"][0]["points_sent"], "ubuntu3090_veri_20261217_234739/mav2", "8,192 points")
+check("sidebar", "MeshAnything V2 with true points: at the limit", "1", sum(r["decode_steps"] >= 10080 for r in true["rows"]),
+      "ubuntu3090_veri_20261217_234739/mav2", "only one of its meshes reaches the limit")
+grp = json.loads((RES / "meshpad_batch_rtx3090" / "results.json").read_text())["runs"]
+g12 = [g for g in grp if g["group"] == 12][0]
+check("sidebar", "MeshPad, a group of 12, s", "3.6", g12["total_s"], "meshpad_batch_rtx3090/results.json", "12 meshes in 3.6~s")
+check("sidebar", "MeshPad, a group of 12, same tokens as alone", "9", g12["same_tokens_as_first"], "meshpad_batch_rtx3090/results.json",
+      "only 9 of them keep")
+check("sidebar", "MeshInPainting, 12 places, s", "3.7", f.mean("rows12", "all", "room_s", BIG), f"{B}/rows12.json", "its 12 in 3.7~s")
+meta = json.loads((O / "mip" / "results.json").read_text())["meta"]
+check("sidebar", "MeshPad's decoder against MeshInPainting's (more than twice)", "2.3", 350e6 / meta["load_info"]["params_decoder"],
+      "350 M (as in the text) / mip meta params_decoder", "more than twice the decoder")
+
+
 def main() -> int:
     lines = ["# Where every number of the paper comes from", "",
              "Made by `py -3 paper/scripts/check_numbers.py`; sources are under `benchmarks/results/`. «Recomputed» is the raw "

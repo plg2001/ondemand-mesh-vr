@@ -1,0 +1,5 @@
+/opt/venv/bin/python -m benchmarks.ubuntu_tables /work/benchmarks/results/rtx3090_paper_20261218_104917
+
+  TreeMeshGPT: no results in /work/benchmarks/results/rtx3090_paper_20261218_104917/tmg
+-> /work/benchmarks/results/rtx3090_paper_20261218_104917/tabelle.md
+-> /work/benchmarks/results/rtx3090_paper_20261218_104917/tabelle.xlsx

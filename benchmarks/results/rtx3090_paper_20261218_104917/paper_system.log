@@ -1,0 +1,6 @@
+/opt/venv/bin/python paper/scripts/system_info.py /work/benchmarks/results/rtx3090_paper_20261218_104917 benchmarks/results/paper_edge_rtx3090 benchmarks/results/analisi_passaggi_rtx3090 benchmarks/results/meshpad_batch_rtx3090
+
+system.json -> /work/benchmarks/results/rtx3090_paper_20261218_104917
+system.json -> benchmarks/results/paper_edge_rtx3090
+system.json -> benchmarks/results/analisi_passaggi_rtx3090
+system.json -> benchmarks/results/meshpad_batch_rtx3090

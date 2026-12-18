@@ -1,0 +1,20 @@
+/opt/venv/bin/python models/export_ondevice.py --scene demo_room
+
+encoder: RADIO v2.5-H, 32 blocks, 16 heads, dim 1280, 8 prefix tokens ...
+decoder: OPT-350M, 24 layers, 16 heads, hidden 1024 ...
+speculator: 2 heads ...
+package written to /work/checkpoints/ondevice/meshpad in 8 s (1.84 GB)
+condition tokens for demo_room:
+  bench_01: encoded in 0.7 s
+  bookcase_01: encoded in 0.7 s
+  box_01: encoded in 0.7 s
+  chair_01: encoded in 0.7 s
+  cylinder_01: encoded in 0.7 s
+  lamp_01: encoded in 0.7 s
+  laptop_01: encoded in 0.7 s
+  microwave_01: encoded in 0.7 s
+  monitor_01: encoded in 0.7 s
+  roundtable_01: encoded in 0.8 s
+  table_01: encoded in 0.8 s
+  trashcan_01: encoded in 0.8 s
+  cond_demo_room.safetensors: 12 objects, 4777 KB

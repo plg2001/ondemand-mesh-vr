@@ -1,0 +1,70 @@
+/opt/venv/bin/python paper/scripts/edge_runs.py --out benchmarks/results/paper_edge_rtx3090 before rows1 rows2 rows4 rows8 rows12
+
+system.json -> /work/benchmarks/results/paper_edge_rtx3090
+== before: --backend model --model meshinpainting --time-budget-s 300
+   ready (0 s for the sketches), 1 places, fp16-full
+   all: room 74.7 s, wait 12.9 (max 74.7), first 12.887 (max 74.73) ok=True
+   all: room 74.7 s, wait 12.9 (max 74.7), first 12.941 (max 74.74) ok=True
+   every2: room 75.8 s, wait 3.5 (max 53.8), first 3.498 (max 53.81) ok=True
+   every2: room 75.8 s, wait 3.5 (max 53.8), first 3.472 (max 53.75) ok=True
+   tour: room 85.0 s, wait 4.3 (max 61.6), first 4.255 (max 61.57) ok=True
+   tour: room 85.0 s, wait 4.2 (max 61.5), first 4.188 (max 61.54) ok=True
+== rows1: --backend model --model meshinpainting --batch 1
+   ready (6 s for the sketches), 1 places, fp32
+   all: room 22.1 s, wait 10.1 (max 22.1), first 8.140 (max 18.87) ok=True
+   all: room 22.1 s, wait 9.3 (max 22.1), first 8.573 (max 18.83) ok=True
+   every2: room 26.2 s, wait 2.1 (max 4.2), first 0.011 (max 0.96) ok=True
+   every2: room 26.2 s, wait 2.1 (max 4.2), first 0.011 (max 0.96) ok=True
+   tour: room 34.9 s, wait 3.2 (max 11.4), first 1.224 (max 8.51) ok=True
+   tour: room 34.9 s, wait 3.2 (max 11.4), first 1.219 (max 8.50) ok=True
+== rows2: --backend model --model meshinpainting --batch 2
+   ready (7 s for the sketches), 2 places, fp32
+   all: room 13.1 s, wait 5.3 (max 13.1), first 4.313 (max 9.46) ok=True
+   all: room 12.9 s, wait 5.8 (max 12.9), first 4.524 (max 9.33) ok=True
+   every2: room 25.5 s, wait 1.8 (max 3.5), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   tour: room 29.9 s, wait 1.9 (max 6.4), first 0.014 (max 3.10) ok=True
+   tour: room 29.8 s, wait 1.9 (max 6.4), first 0.015 (max 3.09) ok=True
+== rows4: --backend model --model meshinpainting --batch 4
+   ready (6 s for the sketches), 4 places, fp32
+   all: room 8.4 s, wait 3.6 (max 8.4), first 1.214 (max 4.69) ok=True
+   all: room 7.2 s, wait 3.2 (max 7.2), first 1.194 (max 3.57) ok=True
+   every2: room 25.5 s, wait 1.8 (max 3.5), first 0.011 (max 0.02) ok=True
+   every2: room 25.5 s, wait 1.8 (max 3.5), first 0.011 (max 0.02) ok=True
+   tour: room 27.0 s, wait 1.7 (max 3.9), first 0.013 (max 0.45) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.9), first 0.015 (max 0.45) ok=True
+== rows8: --backend model --model meshinpainting --batch 8
+   ready (7 s for the sketches), 8 places, fp32
+   all: room 5.0 s, wait 2.3 (max 5.0), first 0.060 (max 1.22) ok=True
+   all: room 5.0 s, wait 2.4 (max 5.0), first 0.031 (max 1.20) ok=True
+   all: room 5.1 s, wait 2.1 (max 5.1), first 0.029 (max 1.21) ok=True
+   all: room 5.0 s, wait 2.3 (max 5.0), first 0.029 (max 1.20) ok=True
+   all: room 5.0 s, wait 2.3 (max 5.0), first 0.030 (max 1.19) ok=True
+   every2: room 25.5 s, wait 1.8 (max 3.5), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.013 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.014 (max 0.03) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.014 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.012 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.012 (max 0.02) ok=True
+== rows12: --backend model --model meshinpainting --batch 12
+   ready (7 s for the sketches), 12 places, fp32
+   all: room 3.7 s, wait 1.9 (max 3.7), first 0.057 (max 0.06) ok=True
+   all: room 3.6 s, wait 1.9 (max 3.6), first 0.036 (max 0.04) ok=True
+   all: room 3.7 s, wait 1.9 (max 3.7), first 0.035 (max 0.04) ok=True
+   all: room 3.7 s, wait 1.9 (max 3.7), first 0.046 (max 0.05) ok=True
+   all: room 3.7 s, wait 1.9 (max 3.7), first 0.035 (max 0.04) ok=True
+   every2: room 25.5 s, wait 1.8 (max 3.5), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   every2: room 25.6 s, wait 1.8 (max 3.6), first 0.011 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.015 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.013 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.015 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.014 (max 0.02) ok=True
+   tour: room 26.9 s, wait 1.7 (max 3.6), first 0.013 (max 0.02) ok=True
+done

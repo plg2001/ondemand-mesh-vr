@@ -1,0 +1,236 @@
+{
+  "device": "NVIDIA GeForce RTX 3090",
+  "dtype": "fp16",
+  "seed": 0,
+  "max_new_tokens": 2000,
+  "objects": [
+    "bench_01",
+    "bookcase_01",
+    "box_01",
+    "chair_01",
+    "cylinder_01",
+    "lamp_01",
+    "laptop_01",
+    "microwave_01",
+    "monitor_01",
+    "roundtable_01",
+    "table_01",
+    "trashcan_01"
+  ],
+  "runs": [
+    {
+      "group": 1,
+      "total_s": 12.935551656992175,
+      "passes": 2793,
+      "pass_ms_median": 4.476480069570243,
+      "full_batch_pass_ms_median": 4.476480069570243,
+      "peak_mb": 856.82568359375,
+      "same_tokens_as_first": 12,
+      "objects": {
+        "bench_01": {
+          "tokens": 899,
+          "steps": 336,
+          "ready_s": 1.5600385499419644,
+          "triangles": 171,
+          "detokenize_error": false,
+          "fscore": 0.6911329626286334
+        },
+        "bookcase_01": {
+          "tokens": 995,
+          "steps": 374,
+          "ready_s": 3.3197751940460876,
+          "triangles": 182,
+          "detokenize_error": false,
+          "fscore": 0.27303563849249907
+        },
+        "box_01": {
+          "tokens": 202,
+          "steps": 75,
+          "ready_s": 3.628634840948507,
+          "triangles": 39,
+          "detokenize_error": false,
+          "fscore": 0.7409094893673754
+        },
+        "chair_01": {
+          "tokens": 1254,
+          "steps": 465,
+          "ready_s": 5.9117675179149956,
+          "triangles": 252,
+          "detokenize_error": false,
+          "fscore": 0.5350216231343282
+        },
+        "cylinder_01": {
+          "tokens": 216,
+          "steps": 79,
+          "ready_s": 6.237621646025218,
+          "triangles": 46,
+          "detokenize_error": false,
+          "fscore": 0.03814344692005242
+        },
+        "lamp_01": {
+          "tokens": 241,
+          "steps": 92,
+          "ready_s": 6.617696253000759,
+          "triangles": 38,
+          "detokenize_error": false,
+          "fscore": 0.6055146117533361
+        },
+        "laptop_01": {
+          "tokens": 435,
+          "steps": 164,
+          "ready_s": 7.317699524923228,
+          "triangles": 77,
+          "detokenize_error": false,
+          "fscore": 0.6042444403110003
+        },
+        "microwave_01": {
+          "tokens": 229,
+          "steps": 86,
+          "ready_s": 7.672782447887585,
+          "triangles": 41,
+          "detokenize_error": false,
+          "fscore": 0.38660160153747597
+        },
+        "monitor_01": {
+          "tokens": 880,
+          "steps": 325,
+          "ready_s": 9.170183126931079,
+          "triangles": 181,
+          "detokenize_error": false,
+          "fscore": 0.32933604704097114
+        },
+        "roundtable_01": {
+          "tokens": 1335,
+          "steps": 504,
+          "ready_s": 11.685045805061236,
+          "triangles": 237,
+          "detokenize_error": false,
+          "fscore": 0.05972016597510374
+        },
+        "table_01": {
+          "tokens": 516,
+          "steps": 185,
+          "ready_s": 12.485209886915982,
+          "triangles": 125,
+          "detokenize_error": false,
+          "fscore": 0.7058384467088956
+        },
+        "trashcan_01": {
+          "tokens": 293,
+          "steps": 108,
+          "ready_s": 12.935064514982514,
+          "triangles": 60,
+          "detokenize_error": false,
+          "fscore": 0.2307807211836626
+        }
+      }
+    },
+    {
+      "group": 12,
+      "total_s": 3.5529851409373805,
+      "passes": 613,
+      "pass_ms_median": 5.752231925725937,
+      "full_batch_pass_ms_median": 4.839991102926433,
+      "peak_mb": 1395.17626953125,
+      "same_tokens_as_first": 9,
+      "objects": {
+        "bench_01": {
+          "tokens": 899,
+          "steps": 336,
+          "ready_s": 1.8566135900327936,
+          "triangles": 171,
+          "detokenize_error": false,
+          "fscore": 0.6911329626286334
+        },
+        "bookcase_01": {
+          "tokens": 995,
+          "steps": 374,
+          "ready_s": 2.0889915239531547,
+          "triangles": 182,
+          "detokenize_error": false,
+          "fscore": 0.27303563849249907
+        },
+        "box_01": {
+          "tokens": 202,
+          "steps": 75,
+          "ready_s": 0.445392302935943,
+          "triangles": 39,
+          "detokenize_error": false,
+          "fscore": 0.7409094893673754
+        },
+        "chair_01": {
+          "tokens": 1223,
+          "steps": 454,
+          "ready_s": 2.559489310020581,
+          "triangles": 244,
+          "detokenize_error": false,
+          "fscore": 0.5360814707935769
+        },
+        "cylinder_01": {
+          "tokens": 216,
+          "steps": 79,
+          "ready_s": 0.46599509299267083,
+          "triangles": 46,
+          "detokenize_error": false,
+          "fscore": 0.03814344692005242
+        },
+        "lamp_01": {
+          "tokens": 241,
+          "steps": 92,
+          "ready_s": 0.5340317409718409,
+          "triangles": 38,
+          "detokenize_error": false,
+          "fscore": 0.6055146117533361
+        },
+        "laptop_01": {
+          "tokens": 435,
+          "steps": 164,
+          "ready_s": 0.8930194670101628,
+          "triangles": 77,
+          "detokenize_error": false,
+          "fscore": 0.6042444403110003
+        },
+        "microwave_01": {
+          "tokens": 229,
+          "steps": 86,
+          "ready_s": 0.5030643279897049,
+          "triangles": 41,
+          "detokenize_error": false,
+          "fscore": 0.38660160153747597
+        },
+        "monitor_01": {
+          "tokens": 542,
+          "steps": 201,
+          "ready_s": 1.0901778829284012,
+          "triangles": 108,
+          "detokenize_error": false,
+          "fscore": 0.37710532216579834
+        },
+        "roundtable_01": {
+          "tokens": 1610,
+          "steps": 613,
+          "ready_s": 3.5523519800044596,
+          "triangles": 268,
+          "detokenize_error": false,
+          "fscore": 0.0654399166034875
+        },
+        "table_01": {
+          "tokens": 516,
+          "steps": 185,
+          "ready_s": 1.002999366959557,
+          "triangles": 125,
+          "detokenize_error": false,
+          "fscore": 0.7058384467088956
+        },
+        "trashcan_01": {
+          "tokens": 293,
+          "steps": 108,
+          "ready_s": 0.6062908149324358,
+          "triangles": 60,
+          "detokenize_error": false,
+          "fscore": 0.2307807211836626
+        }
+      }
+    }
+  ]
+}

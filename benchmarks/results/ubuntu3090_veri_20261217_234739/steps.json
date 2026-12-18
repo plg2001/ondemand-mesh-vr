@@ -1,0 +1,26 @@
+[
+  {
+    "step": "gpu",
+    "exit_code": 0,
+    "seconds": 1.7,
+    "log": "gpu.log"
+  },
+  {
+    "step": "mav2_true",
+    "exit_code": 0,
+    "seconds": 132.7,
+    "log": "mav2_true.log"
+  },
+  {
+    "step": "mip_pc_true",
+    "exit_code": 0,
+    "seconds": 232.9,
+    "log": "mip_pc_true.log"
+  },
+  {
+    "step": "tables",
+    "exit_code": 0,
+    "seconds": 0.3,
+    "log": "tables.log"
+  }
+]

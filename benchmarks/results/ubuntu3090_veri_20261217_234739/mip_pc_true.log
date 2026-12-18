@@ -1,0 +1,15 @@
+/opt/venv/bin/python benchmarks/points_scene.py --model meshinpainting_pc --true-points --device cuda --time-budget-s 180 --out /work/benchmarks/results/ubuntu3090_veri_20261217_234739/mip_pc
+
+box_01         ok             1.2 s  9 tri  F 0.1095
+chair_01       ok             4.1 s  68 tri  F 0.1795
+table_01       ok             1.7 s  46 tri  F 0.1567
+bookcase_01    ok             2.0 s  11 tri  F 0.2034
+lamp_01        ok             2.4 s  15 tri  F 0.2544
+bench_01       ok            69.6 s  15 tri  F 0.0588
+cylinder_01    ok            69.1 s  9 tri  F 0.147
+microwave_01   ok             1.9 s  111 tri  F 0.2934
+trashcan_01    ok             2.3 s  30 tri  F 0.1993
+monitor_01     ok             0.9 s  48 tri  F 0.2748
+laptop_01      ok             0.5 s  22 tri  F 0.4966
+roundtable_01  ok            68.7 s  101 tri  F 0.0733
+-> /work/benchmarks/results/ubuntu3090_veri_20261217_234739/mip_pc

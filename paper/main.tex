@@ -192,7 +192,8 @@ MeshPad's decoder, with 350 million parameters: 61~ms for a pass with one object
 The fixed part is not arithmetic. However many objects it carries, a pass reads all the weights once and pays once for
 launching its operations. The first cost sets a limit, in the spirit of the roofline model \cite{roofline}: no pass can be
 shorter than the time needed to read the weights at the full bandwidth of the memory. \autoref{fig:pass}(b) shows how far
-from it each processor is. The server we started from used a tenth of the GPU's bandwidth. On the headset, the GPU takes
+from it each processor is. The server we started from used a tenth of the GPU's bandwidth. On an RTX~3090, with nearly 20 times the
+bandwidth, a pass takes 10~ms with one object and 11 with 12: launching the operations is now almost all of it. On the headset, the GPU takes
 684~ms per pass and the CPU 110~ms. That the CPU is six times faster surprised us, but it fits the picture: the GPU pays for
 launching a thousand tiny operations and for waiting for their results, and similar reversals are reported for small language
 models on phones \cite{cpugpu}.
@@ -200,8 +201,8 @@ models on phones \cite{cpugpu}.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth]{fig_pass}
-\caption{What a decoder pass costs. (a)~Duration of a pass as it carries more objects: the Edge GPU (NVIDIA GT~1030) and the
-CPU of the same PC (Intel i5-9400). (b)~A pass with one object on each processor; the tick marks the time needed to read the
+\caption{What a decoder pass costs. (a)~Duration of a pass as it carries more objects: the Edge GPU (NVIDIA GT~1030), the
+CPU of the same PC (Intel i5-9400), and a larger GPU (RTX~3090). (b)~A pass with one object on each processor; the tick marks the time needed to read the
 weights once at the peak bandwidth of the memory. \emph{Before} is the server we started from; \emph{replayed} is our engine.}
 \label{fig:pass}
 \end{figure}
@@ -379,7 +380,8 @@ Decoder weights stored with 4 bits & 2 \\
 
 The Edge is a desktop PC with an Intel Core i5-9400, 8~GB of RAM, and an NVIDIA GeForce GT~1030, an entry-level card of 2017
 with 2~GB of memory and a bandwidth of 48~GB/s, which also draws the desktop. It is about the weakest GPU that one could
-propose for the role: a severe test. The engine is written in PyTorch~2.7 and replays its passes as CUDA graphs; the server speaks HTTP. The headset is a
+propose for the role: a severe test. We repeated the measurements of the Edge on a lab PC with an NVIDIA RTX~3090 (24~GB,
+936~GB/s) under Ubuntu. The engine is written in PyTorch~2.7 and replays its passes as CUDA graphs; the server speaks HTTP. The headset is a
 Meta Quest~2 connected over Wi-Fi. Its application is built with Unity~6.3, and its decoder is our port of \mip{} to Unity's
 inference engine, Sentis~2.6. Our code, and every measurement in this article with the scripts that compute its numbers, are
 public.\footnote{\url{https://github.com/plg2001/ondemand-mesh-vr}}
@@ -405,9 +407,10 @@ already prepared. Preparing the 12 of them takes it about 26~s, once, when the s
 results. The server we started from encodes each sketch on request, and spends on this 26 of its \RoomBefore~s.
 
 \begin{table*}
-\caption{The room of 12 objects on the same GPU, by arrival pattern: median (longest) time to the first piece, median
-(longest) wait for a complete mesh, and time until the whole room is ready, in seconds. Means of five runs in the last row, of
-two in the others; the best of each column is in bold.}
+\caption{The room of 12 objects on two GPUs, by arrival pattern: median (longest) time to the first piece, median
+(longest) wait for a complete mesh, and time until the whole room is ready, in seconds. Means of five runs with 8 and 12 places,
+of two in the others; the best of each column of a GPU is in bold. \textsuperscript{a}\TrashBig~s of it are the trash can,
+which this 16-bit server writes with \TrashTokensBig{} tokens on this GPU.}
 \label{tab:edge}
 \centering\fontsize{8}{10.6}\selectfont
 \setlength{\tabcolsep}{3.5pt}
@@ -424,6 +427,17 @@ How many places to use is a compromise. With four, an object shares its passes w
 after the other, the median wait for a complete mesh is even a little shorter, \TourFour~s instead of \TourOurs{} along the
 tour. But some objects find no free place, and the longest wait for a first piece grows from \TourFirstOurs{} to \TourFirstFour~s. We keep
 eight, because the first piece is what tells the user that the object is coming.
+
+\subsubsection{A larger GPU.} The lower half of \autoref{tab:edge} repeats the measurements on a lab PC with an RTX~3090, with
+the same code. A pass there costs the server we started from as much as our engine, about 10~ms, so recording the graph no
+longer helps, and our first gain vanishes: with a single place, the room takes \RoomOneBig~s, about what the old server needs
+for 11 of the objects. Filling the passes is what remains,
+and it is enough: with eight places the room is ready in \RoomEightBig~s, with twelve in \RoomTwelveBig, and then no object waits
+more than \FirstLastTwelveBig~s for its first piece (on the PC itself, without the network). The old server takes \RoomBeforeBig~s, but this number flatters us, because
+its 16-bit arithmetic sends the trash can into a sequence of \TrashTokensBig{} tokens that lasts \TrashBig~s; the other 11
+objects alone take \RestBig~s. When the objects arrive one every 2~s or along the tour, every configuration from four places up
+finishes about when the last object arrives: the GPU is no longer what the user waits for, and the median wait for a complete
+mesh is \WaitTourBig~s along the tour. The meshes of our engine are identical, byte by byte, on the two GPUs.
 
 \begin{figure*}
 \centering
@@ -592,14 +606,52 @@ and a small error in its proportions moves every surface beyond the threshold, b
 early checkpoint, trained on about 1,000 objects with fewer than 300 faces. They served us for another reason: the decoder
 is small enough for the headset. The system does not depend on them. MeshPad, trained on many more objects, reaches a mean
 F-score of 0.56 on the six objects of the inner circle, where \mip{} stops at 0.27. An earlier engine of ours, without
-the recorded graph, decodes its six meshes in 40~s instead of 102.
+the recorded graph, decodes its six meshes in 40~s instead of 102. The third sidebar compares the two models, and three that
+start from points, on a larger GPU.
+
+\begin{figure}
+\begin{sidebar}{Other Models on the Same GPU}
+On the RTX~3090 we ran five autoregressive mesh models on the 12 objects of the room, one at a time, with 16-bit weights and
+arithmetic. Two start from the sketches; three start from the sparse cloud of each object, 2,048 points with normals estimated
+by the server: MeshAnything~V2 \cite{meshanything2}, FastMesh \cite{fastmesh}, and a version of \mip{} trained on points.
+
+\medskip
+{\centering\fontsize{7.6}{9.6}\selectfont\setlength{\tabcolsep}{2.6pt}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrr@{}}
+\toprule
+Model & Input & s & ms/pass & F & Limit \\
+\midrule
+\mip\textsuperscript{a} & sketch & 2.2 & 10.0 & 0.27 & 0 \\
+MeshPad\textsuperscript{b} & sketch & 1.5 & 6.7 & 0.46 & 0 \\
+MeshAnything~V2 & points & 58 & 5.4 & 0.49 & 6 \\
+FastMesh\textsuperscript{c} & points & 6.8 & 4.6 & 0.62 & 0 \\
+\mip & points & 2.3 & 10.1 & 0.08 & 3 \\
+\bottomrule
+\end{tabular*}\par}
+{\fontsize{6.8}{8.4}\selectfont Medians over the objects: seconds per object, a decoder pass, F-score; \emph{limit}: objects
+stopped at the token limit, whose meshes are incomplete. Seconds are the server's for the point models, with the normals and the
+score. \textsuperscript{a}The trash can runs away to 8,348 tokens and does not decode. \textsuperscript{b}Three seeds, 35 meshes
+and one empty. \textsuperscript{c}Passes of its vertex decoder; the faces come in one step.\par}
+\medskip
+
+MeshPad, with more than twice the decoder, is faster per pass and more faithful. FastMesh, which writes only its vertices token by
+token, is the most faithful. MeshAnything~V2 needs true normals: with 8,192 points and the normals of the
+original surfaces, only one of its meshes reaches the limit. Each of these models writes a sequence one pass at a time, so a
+pass engine can serve any of them. But the tokens stay the same only with 32 bits: MeshPad decoded in a group of 12 by an earlier
+engine of ours, with 16 bits, has all 12 meshes in 3.6~s, but only 9 of them keep the tokens they have alone; our engine gives
+\mip{} its 12 in 3.7~s, all identical.
+\end{sidebar}
+\end{figure}
 
 \section{Discussion}
 
 \subsubsection{What the user gets.} Interface design distinguishes three limits: a reaction within 0.1~s feels immediate, one
 within 1~s does not interrupt the flow of thought, and beyond 10~s attention is lost \cite{responsetimes}. Before, all the
 objects but the box were beyond the third limit. Now the first piece of an object arrives around the first limit and the last
-one around the third, with something to look at in between.
+one around the third, with something to look at in between. On a single RTX~3090, one of the three GPUs of the Edge of \emph{Say It, See It}
+\cite{sayit}, every first piece leaves the PC within \FirstLastTwelveBig~s of its request and the whole room is ready within
+\RoomTwelveBig~s. The models are not
+the same, so this is no contest between them; it shows what one larger GPU gives when its passes are full.
 
 \subsubsection{When to generate.} A finished mesh of ours takes at most 16~KB, so a room that never changes should simply
 store its meshes. Generation on demand is for the rooms that cannot, because their objects do not exist yet: the user draws
@@ -612,10 +664,10 @@ new object enters the view every 2~s. Our first engine, which computed every sta
 described here, which prepares the starts in advance, gives \RoomOurs{} and \WaitTwo~s. The prediction is a little optimistic,
 since it ignores everything around the passes, but it is close enough to size a system of this kind by measuring a single pass.
 
-\subsubsection{Limitations.} The experiments on the PC used one small GPU. The sessions with a larger one confirm that launching the
-operations then weighs more than arithmetic, but we did not repeat the comparisons of \autoref{tab:edge} there, nor have we measured the energy that the headset saves or spends. The number of places is the remaining bottleneck: with 12 objects requested at once, the last four wait up to \FirstLast~s for their
-first piece. The prepared starts need to know the sketches in advance; a drawing made on the spot would add the time of the encoder,
-2 to 4~s on our Edge. The equality of the tokens, verified so far on two GPUs and two headsets, has to be verified again for every new processor or library; if it failed, the
+\subsubsection{Limitations.} We have not measured the energy that the headset saves or spends. On a small GPU the number of
+places is the remaining bottleneck: with 12 objects requested at once, the last four wait up to \FirstLast~s for their first
+piece on the GT~1030, while the RTX~3090 has room for all of them. The prepared starts need to know the sketches in advance; a drawing made on the spot would add the time of the encoder,
+2 to 4~s on our Edge. The equality of the tokens, verified so far on three GPUs and two headsets, has to be verified again for every new processor or library; if it failed, the
 mesh would still be completed, but it would be another mesh from there on. The sessions on the headset involve one person, one room, one home network, and no user
 study, and the Edge was lost by stopping its server, not by walking out of the Wi-Fi's range. Finally, the model produces
 geometry only, without colors.

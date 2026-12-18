@@ -1,0 +1,86 @@
+[
+  {
+    "step": "gpu",
+    "exit_code": 0,
+    "seconds": 1.7,
+    "log": "gpu.log"
+  },
+  {
+    "step": "export_meshpad",
+    "exit_code": 0,
+    "seconds": 19.2,
+    "log": "export_meshpad.log"
+  },
+  {
+    "step": "export_mip",
+    "exit_code": 0,
+    "seconds": 19.1,
+    "log": "export_mip.log"
+  },
+  {
+    "step": "paper_system",
+    "exit_code": 0,
+    "seconds": 1.7,
+    "log": "paper_system.log"
+  },
+  {
+    "step": "paper_edge",
+    "exit_code": 0,
+    "seconds": 1790.1,
+    "log": "paper_edge.log"
+  },
+  {
+    "step": "paper_steps",
+    "exit_code": 0,
+    "seconds": 18.0,
+    "log": "paper_steps.log"
+  },
+  {
+    "step": "paper_check",
+    "exit_code": 0,
+    "seconds": 130.0,
+    "log": "paper_check.log"
+  },
+  {
+    "step": "paper_meshpad_batch",
+    "exit_code": 1,
+    "seconds": 21.5,
+    "log": "paper_meshpad_batch.log"
+  },
+  {
+    "step": "mip",
+    "exit_code": 0,
+    "seconds": 95.8,
+    "log": "mip.log"
+  },
+  {
+    "step": "meshpad",
+    "exit_code": 0,
+    "seconds": 161.1,
+    "log": "meshpad.log"
+  },
+  {
+    "step": "mip_pc",
+    "exit_code": 0,
+    "seconds": 240.8,
+    "log": "mip_pc.log"
+  },
+  {
+    "step": "fastmesh",
+    "exit_code": 0,
+    "seconds": 79.9,
+    "log": "fastmesh.log"
+  },
+  {
+    "step": "mav2",
+    "exit_code": 0,
+    "seconds": 563.8,
+    "log": "mav2.log"
+  },
+  {
+    "step": "tables",
+    "exit_code": 0,
+    "seconds": 0.4,
+    "log": "tables.log"
+  }
+]

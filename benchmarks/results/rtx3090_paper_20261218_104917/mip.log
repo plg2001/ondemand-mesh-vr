@@ -1,0 +1,20 @@
+/opt/venv/bin/python models/test_meshpad.py --model meshinpainting --variant spec_long --shapes box kenney_chairRounded kenney_table kenney_bookcaseOpen kenney_lampSquareFloor kenney_bench cylinder kenney_kitchenMicrowave kenney_trashcan kenney_computerScreen kenney_laptop kenney_tableRound --device cuda --encoder-device cuda --time-budget-s 180 --out /work/benchmarks/results/rtx3090_paper_20261218_104917/mip
+
+[meshinpainting] loading on cuda (fp16-full), encoder on cuda
+[meshinpainting] loaded in 1.6 s, peak RAM 5.00 GB
+/opt/venv/lib/python3.11/site-packages/transformers/generation/configuration_utils.py:633: UserWarning: `do_sample` is set to `False`. However, `top_p` is set to `0.95` -- this flag is only used in sample-based generation modes. You should set `do_sample=True` or unset `top_p`.
+  warnings.warn(
+[meshinpainting] box                    seed 0: ok         12 tri    42 tok    0.3 s  F-score 0.36
+[meshinpainting] kenney_chairRounded    seed 0: ok        184 tri   872 tok    3.6 s  F-score 0.32
+[meshinpainting] kenney_table           seed 0: ok         70 tri   349 tok    1.5 s  F-score 0.40
+[meshinpainting] kenney_bookcaseOpen    seed 0: ok         38 tri   855 tok    3.6 s  F-score 0.13
+[meshinpainting] kenney_lampSquareFloor seed 0: ok         44 tri   222 tok    0.9 s  F-score 0.50
+[meshinpainting] kenney_bench           seed 0: ok        113 tri   590 tok    2.4 s  F-score 0.10
+[meshinpainting] cylinder               seed 0: ok         92 tri   359 tok    1.4 s  F-score 0.23
+[meshinpainting] kenney_kitchenMicrowave seed 0: ok        110 tri   479 tok    1.9 s  F-score 0.24
+This is a friendly reminder - the current text generation call will exceed the model's predefined maximum length (2048). Depending on the model, you may observe exceptions, performance degradation, or nothing at all.
+[meshinpainting] kenney_trashcan        seed 0: ok         76 tri  8348 tok   51.3 s  F-score 0.02
+[meshinpainting] kenney_computerScreen  seed 0: ok         78 tri   862 tok    3.8 s  F-score 0.31
+[meshinpainting] kenney_laptop          seed 0: ok         57 tri   740 tok    3.1 s  F-score 0.30
+[meshinpainting] kenney_tableRound      seed 0: ok         76 tri   332 tok    1.4 s  F-score 0.26
+[meshinpainting] /work/benchmarks/results/rtx3090_paper_20261218_104917/mip/summary.md

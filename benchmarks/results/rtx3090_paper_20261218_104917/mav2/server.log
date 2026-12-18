@@ -1,0 +1,32 @@
+[edge] loading meshanything on cuda (this takes a while)...
+/work/third_party/MeshAnythingV2/MeshAnything/miche/michelangelo/models/modules/checkpoint.py:40: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+  @torch.cuda.amp.custom_fwd
+/work/third_party/MeshAnythingV2/MeshAnything/miche/michelangelo/models/modules/checkpoint.py:51: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+  @torch.cuda.amp.custom_bwd
+You are using a model of type opt to instantiate a model of type shape_opt. This is not supported for all configurations of models and can yield errors.
+The model was loaded with use_flash_attention_2=True, which is deprecated and may be removed in a future release. Please use `attn_implementation="flash_attention_2"` instead.
+[edge] backend: backend=model, model=meshanything, model_display=MeshAnything V2, variant=default, device=cuda, device_name=NVIDIA GeForce RTX 3090, precision=fp16-full, attn=sdpa-shim, load_s=0.85, time_budget_s=180.0, input=points
+[edge] request log: /work/benchmarks/results/rtx3090_paper_20261218_104917/mav2/server.csv
+[edge] API docs: http://127.0.0.1:8011/docs
+[edge] accuracy measured for the objects of 'demo_room': bench_01, bookcase_01, box_01, chair_01, cylinder_01, lamp_01, laptop_01, microwave_01, monitor_01, roundtable_01, table_01, trashcan_01
+[edge] meshes saved in /work/benchmarks/results/rtx3090_paper_20261218_104917/mav2/meshes
+INFO:     Started server process [2001]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8011 (Press CTRL+C to quit)
+[edge] 56f3fec8 box_01: 2048 points -> 340 triangles (28.8 KB) | queue 0 ms, inference 7301 ms, total 8053 ms, F-score 0.70
+[edge] f010cd8c chair_01: 2048 points -> 2072 triangles (170.9 KB) | queue 0 ms, inference 59163 ms, total 59326 ms, F-score 0.49
+[edge] 499c77d7 table_01: 2048 points -> 1814 triangles (149.7 KB) | queue 0 ms, inference 58819 ms, total 58993 ms, F-score 0.35
+[edge] 22b77caa bookcase_01: 2048 points -> 1094 triangles (90.7 KB) | queue 0 ms, inference 39331 ms, total 39557 ms, F-score 0.23
+[edge] 8860e4ed lamp_01: 2048 points -> 1306 triangles (108.0 KB) | queue 0 ms, inference 41314 ms, total 41458 ms, F-score 0.71
+[edge] 6a1dff03 bench_01: 2048 points -> 2126 triangles (175.3 KB) | queue 0 ms, inference 58504 ms, total 58682 ms, F-score 0.38
+[edge] 3412014f cylinder_01: 2048 points -> 2214 triangles (182.6 KB) | queue 0 ms, inference 58779 ms, total 58956 ms, F-score 0.63
+[edge] 6c501c0a microwave_01: 2048 points -> 1474 triangles (121.8 KB) | queue 0 ms, inference 59157 ms, total 59333 ms, F-score 0.28
+[edge] b0c307ee trashcan_01: 2048 points -> 1798 triangles (148.4 KB) | queue 0 ms, inference 57808 ms, total 57962 ms, F-score 0.69
+[edge] bbfad33a monitor_01: 2048 points -> 689 triangles (57.4 KB) | queue 0 ms, inference 16875 ms, total 16977 ms, F-score 0.49
+[edge] 58e22ede laptop_01: 2048 points -> 1089 triangles (90.3 KB) | queue 0 ms, inference 35661 ms, total 36495 ms, F-score 0.03
+[edge] 2e1b6d5c roundtable_01: 2048 points -> 1668 triangles (137.8 KB) | queue 0 ms, inference 59234 ms, total 59418 ms, F-score 0.53
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [2001]

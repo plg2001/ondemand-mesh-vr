@@ -1,0 +1,8 @@
+/opt/venv/bin/python -m benchmarks.ubuntu_tables /work/benchmarks/results/ubuntu3090_veri_20261217_234739
+
+  FastMesh: no results in /work/benchmarks/results/ubuntu3090_veri_20261217_234739/fastmesh
+  TreeMeshGPT: no results in /work/benchmarks/results/ubuntu3090_veri_20261217_234739/tmg
+  MeshPad: no results in /work/benchmarks/results/ubuntu3090_veri_20261217_234739/meshpad
+  MeshInPainting (schizzo): no results in /work/benchmarks/results/ubuntu3090_veri_20261217_234739/mip
+-> /work/benchmarks/results/ubuntu3090_veri_20261217_234739/tabelle.md
+-> /work/benchmarks/results/ubuntu3090_veri_20261217_234739/tabelle.xlsx

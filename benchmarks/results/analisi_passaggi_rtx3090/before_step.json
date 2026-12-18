@@ -1,0 +1,5 @@
+{
+ "source": "benchmarks/results/paper_edge_rtx3090/before.json",
+ "objects": 72,
+ "median_ms_per_step": 9.636692557803467
+}

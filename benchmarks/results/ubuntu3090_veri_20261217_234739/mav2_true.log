@@ -1,0 +1,15 @@
+/opt/venv/bin/python benchmarks/points_scene.py --model meshanything --true-points --device cuda --time-budget-s 180 --out /work/benchmarks/results/ubuntu3090_veri_20261217_234739/mav2
+
+box_01         ok             1.6 s  52 tri  F 0.8208
+chair_01       ok            28.4 s  1311 tri  F 0.6728
+table_01       ok             2.7 s  140 tri  F 0.698
+bookcase_01    ok             5.7 s  312 tri  F 0.7879
+lamp_01        ok             1.4 s  64 tri  F 0.899
+bench_01       ok             5.8 s  330 tri  F 0.603
+cylinder_01    ok            57.8 s  1654 tri  F 0.1801
+microwave_01   ok             5.5 s  222 tri  F 0.5567
+trashcan_01    ok             6.8 s  302 tri  F 0.802
+monitor_01     ok             2.7 s  101 tri  F 0.7414
+laptop_01      ok             1.6 s  58 tri  F 0.7407
+roundtable_01  ok             4.4 s  184 tri  F 0.4286
+-> /work/benchmarks/results/ubuntu3090_veri_20261217_234739/mav2

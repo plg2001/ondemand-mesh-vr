@@ -1,0 +1,191 @@
+[edge] loading MeshInPainting's pass engine on auto, up to 12 objects together...
+[edge] encoding the 12 sketches of 'demo_room' in the background
+[edge] backend: backend=model, model=meshinpainting, model_display=MeshInPainting, variant=spec_long, device=cuda, device_name=NVIDIA GeForce RTX 3090, precision=fp32, attn=sdpa, load_s=2.49, time_budget_s=None, input=sketch, encoder_device=cpu, max_batch=12, engine=passes, graphs=20
+[edge] request log: /work/benchmarks/results/paper_edge_rtx3090/_rows12/server.csv
+[edge] API docs: http://127.0.0.1:8013/docs
+[edge] accuracy measured for the objects of 'demo_room': bench_01, bookcase_01, box_01, chair_01, cylinder_01, lamp_01, laptop_01, microwave_01, monitor_01, roundtable_01, table_01, trashcan_01
+[edge] meshes saved in /work/benchmarks/results/paper_edge_rtx3090/_rows12/meshes
+INFO:     Started server process [1120]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8013 (Press CTRL+C to quit)
+[edge] a546233b box_01: sketch -> 12 triangles (1.9 KB) | queue 7 ms, inference 127 ms, total 172 ms, F-score 0.35, generated with up to 11 others
+[edge] afc43628 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 2 ms, inference 685 ms, total 735 ms, F-score 0.39, generated with up to 11 others
+[edge] 36ebff48 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 3 ms, inference 1030 ms, total 1180 ms, F-score 0.01, generated with up to 11 others
+[edge] 5382c9ca cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 13 ms, inference 1096 ms, total 1258 ms, F-score 0.04, generated with up to 11 others
+[edge] 7bb7d93f table_01: sketch -> 70 triangles (6.7 KB) | queue 6 ms, inference 1125 ms, total 1269 ms, F-score 0.39, generated with up to 11 others
+[edge] 789e40a2 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 10 ms, inference 1571 ms, total 1635 ms, F-score 0.24, generated with up to 11 others
+[edge] 3718df31 bench_01: sketch -> 113 triangles (10.2 KB) | queue 11 ms, inference 2048 ms, total 2129 ms, F-score 0.12, generated with up to 11 others
+[edge] 9c298809 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 3148 ms, total 3229 ms, F-score 0.06, generated with up to 11 others
+[edge] 53bb1c01 chair_01: sketch -> 184 triangles (16.0 KB) | queue 8 ms, inference 3131 ms, total 3223 ms, F-score 0.32, generated with up to 11 others
+[edge] 02f68969 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 14 ms, inference 3058 ms, total 3250 ms, F-score 0.18, generated with up to 11 others
+[edge] eef575ef monitor_01: sketch -> 78 triangles (7.3 KB) | queue 5 ms, inference 3240 ms, total 3307 ms, F-score 0.31, generated with up to 11 others
+[edge] 7cae92e4 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 12 ms, inference 3410 ms, total 3639 ms, F-score 0.03, generated with up to 11 others
+[edge] a10912a2 box_01: sketch -> 12 triangles (1.9 KB) | queue 10 ms, inference 124 ms, total 168 ms, F-score 0.35, generated with up to 11 others
+[edge] 58630db9 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 9 ms, inference 673 ms, total 735 ms, F-score 0.39, generated with up to 11 others
+[edge] a99c4055 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 12 ms, inference 1017 ms, total 1178 ms, F-score 0.01, generated with up to 11 others
+[edge] ade82c4d table_01: sketch -> 70 triangles (6.7 KB) | queue 9 ms, inference 1121 ms, total 1273 ms, F-score 0.39, generated with up to 11 others
+[edge] be5706f9 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 12 ms, inference 1090 ms, total 1270 ms, F-score 0.04, generated with up to 11 others
+[edge] 2118d878 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 16 ms, inference 1558 ms, total 1629 ms, F-score 0.24, generated with up to 11 others
+[edge] bb7af308 bench_01: sketch -> 113 triangles (10.2 KB) | queue 10 ms, inference 2042 ms, total 2117 ms, F-score 0.12, generated with up to 11 others
+[edge] f1c3639c chair_01: sketch -> 184 triangles (16.0 KB) | queue 9 ms, inference 3127 ms, total 3217 ms, F-score 0.32, generated with up to 11 others
+[edge] 3f12d7a1 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 3144 ms, total 3232 ms, F-score 0.06, generated with up to 11 others
+[edge] 532fc0e1 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 13 ms, inference 3057 ms, total 3247 ms, F-score 0.18, generated with up to 11 others
+[edge] c567a100 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 10 ms, inference 3237 ms, total 3308 ms, F-score 0.31, generated with up to 11 others
+[edge] 82597595 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 14 ms, inference 3404 ms, total 3632 ms, F-score 0.03, generated with up to 11 others
+[edge] 367a91dd box_01: sketch -> 12 triangles (1.9 KB) | queue 11 ms, inference 125 ms, total 168 ms, F-score 0.35, generated with up to 11 others
+[edge] c03391bc lamp_01: sketch -> 44 triangles (4.5 KB) | queue 8 ms, inference 686 ms, total 742 ms, F-score 0.39, generated with up to 11 others
+[edge] e1e40c2c roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 10 ms, inference 1034 ms, total 1189 ms, F-score 0.01, generated with up to 11 others
+[edge] b3f6d845 table_01: sketch -> 70 triangles (6.7 KB) | queue 10 ms, inference 1128 ms, total 1276 ms, F-score 0.39, generated with up to 11 others
+[edge] a478e1bf cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 12 ms, inference 1102 ms, total 1274 ms, F-score 0.04, generated with up to 11 others
+[edge] c97aed40 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 10 ms, inference 1576 ms, total 1644 ms, F-score 0.24, generated with up to 11 others
+[edge] 714aed6c bench_01: sketch -> 113 triangles (10.2 KB) | queue 13 ms, inference 2057 ms, total 2133 ms, F-score 0.12, generated with up to 11 others
+[edge] 3ba7a57b bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 3163 ms, total 3245 ms, F-score 0.06, generated with up to 11 others
+[edge] 998acd40 chair_01: sketch -> 184 triangles (16.0 KB) | queue 9 ms, inference 3149 ms, total 3241 ms, F-score 0.32, generated with up to 11 others
+[edge] f25ec2bc trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 14 ms, inference 3075 ms, total 3266 ms, F-score 0.18, generated with up to 11 others
+[edge] 0ddbc9d8 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 9 ms, inference 3258 ms, total 3327 ms, F-score 0.31, generated with up to 11 others
+[edge] c476d66c laptop_01: sketch -> 20 triangles (2.5 KB) | queue 16 ms, inference 3423 ms, total 3662 ms, F-score 0.03, generated with up to 11 others
+[edge] 3e42b94b box_01: sketch -> 12 triangles (1.9 KB) | queue 15 ms, inference 122 ms, total 169 ms, F-score 0.35, generated with up to 11 others
+[edge] d213deb8 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 0 ms, inference 683 ms, total 737 ms, F-score 0.39, generated with up to 11 others
+[edge] d60cda49 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 0 ms, inference 1030 ms, total 1175 ms, F-score 0.01, generated with up to 11 others
+[edge] 365214b5 table_01: sketch -> 70 triangles (6.7 KB) | queue 2 ms, inference 1128 ms, total 1267 ms, F-score 0.39, generated with up to 11 others
+[edge] ea34fb2e cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 13 ms, inference 1101 ms, total 1267 ms, F-score 0.04, generated with up to 11 others
+[edge] d41eba15 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 17 ms, inference 1571 ms, total 1651 ms, F-score 0.24, generated with up to 11 others
+[edge] 5d1e6ad5 bench_01: sketch -> 113 triangles (10.2 KB) | queue 11 ms, inference 2060 ms, total 2135 ms, F-score 0.12, generated with up to 11 others
+[edge] 94662ec8 chair_01: sketch -> 184 triangles (16.0 KB) | queue 9 ms, inference 3145 ms, total 3229 ms, F-score 0.32, generated with up to 11 others
+[edge] 48cb0505 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 10 ms, inference 3157 ms, total 3245 ms, F-score 0.06, generated with up to 11 others
+[edge] 50d3c090 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 12 ms, inference 3074 ms, total 3268 ms, F-score 0.18, generated with up to 11 others
+[edge] 093dab41 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 8 ms, inference 3251 ms, total 3317 ms, F-score 0.31, generated with up to 11 others
+[edge] 825aa5f2 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 17 ms, inference 3417 ms, total 3649 ms, F-score 0.03, generated with up to 11 others
+[edge] 17f8c1bb box_01: sketch -> 12 triangles (1.9 KB) | queue 12 ms, inference 122 ms, total 165 ms, F-score 0.35, generated with up to 11 others
+[edge] 079760ee lamp_01: sketch -> 44 triangles (4.5 KB) | queue 9 ms, inference 674 ms, total 741 ms, F-score 0.39, generated with up to 11 others
+[edge] 6b365d01 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 9 ms, inference 1023 ms, total 1184 ms, F-score 0.01, generated with up to 11 others
+[edge] d38d734e table_01: sketch -> 70 triangles (6.7 KB) | queue 8 ms, inference 1120 ms, total 1263 ms, F-score 0.39, generated with up to 11 others
+[edge] 75b49858 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 12 ms, inference 1090 ms, total 1261 ms, F-score 0.04, generated with up to 11 others
+[edge] a5c573b9 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 13 ms, inference 1565 ms, total 1637 ms, F-score 0.24, generated with up to 11 others
+[edge] fda44c2c bench_01: sketch -> 113 triangles (10.2 KB) | queue 10 ms, inference 2047 ms, total 2122 ms, F-score 0.12, generated with up to 11 others
+[edge] 7464db9d bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 3149 ms, total 3228 ms, F-score 0.06, generated with up to 11 others
+[edge] 37f56cd6 chair_01: sketch -> 184 triangles (16.0 KB) | queue 9 ms, inference 3135 ms, total 3225 ms, F-score 0.32, generated with up to 11 others
+[edge] 508f4775 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 14 ms, inference 3060 ms, total 3258 ms, F-score 0.18, generated with up to 11 others
+[edge] 65e823dc monitor_01: sketch -> 78 triangles (7.3 KB) | queue 11 ms, inference 3239 ms, total 3315 ms, F-score 0.31, generated with up to 11 others
+[edge] 8be5f203 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 15 ms, inference 3408 ms, total 3648 ms, F-score 0.03, generated with up to 11 others
+[edge] bc3bb996 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 2872 ms, total 2952 ms, F-score 0.06, generated with up to 1 other
+[edge] 76049b2d roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 2 ms, inference 1144 ms, total 1286 ms, F-score 0.01, generated with up to 1 other
+[edge] ee9732a6 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 7 ms, inference 842 ms, total 897 ms, F-score 0.39, generated with up to 1 other
+[edge] a255f75a monitor_01: sketch -> 78 triangles (7.3 KB) | queue 0 ms, inference 2925 ms, total 2980 ms, F-score 0.31, generated with up to 1 other
+[edge] af1fa53d table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 923 ms, total 1048 ms, F-score 0.39
+[edge] 59f6926f box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 120 ms, F-score 0.35
+[edge] 7bf3b656 chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2903 ms, total 2971 ms, F-score 0.32, generated with up to 1 other
+[edge] a5cb671b microwave_01: sketch -> 110 triangles (9.9 KB) | queue 4 ms, inference 1691 ms, total 1748 ms, F-score 0.24, generated with up to 1 other
+[edge] b1c54f7a cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 919 ms, total 1063 ms, F-score 0.04
+[edge] 4018308c bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1810 ms, total 1872 ms, F-score 0.12
+[edge] 286b40b0 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 0 ms, inference 2785 ms, total 2962 ms, F-score 0.18, generated with up to 1 other
+[edge] e64fa275 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 1 ms, inference 3332 ms, total 3547 ms, F-score 0.03, generated with up to 1 other
+[edge] a89311af bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 2889 ms, total 2962 ms, F-score 0.06, generated with up to 1 other
+[edge] 6649e605 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 5 ms, inference 1152 ms, total 1300 ms, F-score 0.01, generated with up to 1 other
+[edge] f2523dc6 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 9 ms, inference 844 ms, total 915 ms, F-score 0.39, generated with up to 1 other
+[edge] b2abef4e monitor_01: sketch -> 78 triangles (7.3 KB) | queue 0 ms, inference 2942 ms, total 3002 ms, F-score 0.31, generated with up to 1 other
+[edge] f4bdbe51 table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 928 ms, total 1055 ms, F-score 0.39
+[edge] 833171ba box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 92 ms, total 122 ms, F-score 0.35
+[edge] 08958ca4 chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2925 ms, total 2992 ms, F-score 0.32, generated with up to 1 other
+[edge] 7b5d4a2b microwave_01: sketch -> 110 triangles (9.9 KB) | queue 9 ms, inference 1704 ms, total 1767 ms, F-score 0.24, generated with up to 1 other
+[edge] 8b3c3792 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 924 ms, total 1077 ms, F-score 0.04
+[edge] 55f65eb7 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1821 ms, total 1884 ms, F-score 0.12
+[edge] 266676a5 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 0 ms, inference 2800 ms, total 2972 ms, F-score 0.18, generated with up to 1 other
+[edge] 46ab04e2 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 3 ms, inference 3340 ms, total 3575 ms, F-score 0.03, generated with up to 1 other
+[edge] dd3d03a9 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 2883 ms, total 2955 ms, F-score 0.06, generated with up to 1 other
+[edge] c93c8840 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 9 ms, inference 1149 ms, total 1305 ms, F-score 0.01, generated with up to 1 other
+[edge] f25594ef lamp_01: sketch -> 44 triangles (4.5 KB) | queue 8 ms, inference 844 ms, total 899 ms, F-score 0.39, generated with up to 1 other
+[edge] 0660df29 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 0 ms, inference 2941 ms, total 2996 ms, F-score 0.31, generated with up to 1 other
+[edge] 9745ed97 table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 928 ms, total 1068 ms, F-score 0.39
+[edge] 9cd978f8 box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 92 ms, total 121 ms, F-score 0.35
+[edge] f12f8f4f chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2923 ms, total 2996 ms, F-score 0.32, generated with up to 1 other
+[edge] 28ad7615 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 9 ms, inference 1703 ms, total 1764 ms, F-score 0.24, generated with up to 1 other
+[edge] 9241fbd5 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 922 ms, total 1067 ms, F-score 0.04
+[edge] 766e1603 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1818 ms, total 1879 ms, F-score 0.12
+[edge] 788c00e6 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 0 ms, inference 2796 ms, total 2971 ms, F-score 0.18, generated with up to 1 other
+[edge] 9c768f7c laptop_01: sketch -> 20 triangles (2.5 KB) | queue 9 ms, inference 3338 ms, total 3563 ms, F-score 0.03, generated with up to 1 other
+[edge] aa19a637 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 2870 ms, total 2943 ms, F-score 0.06, generated with up to 1 other
+[edge] 2705ded7 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 7 ms, inference 1146 ms, total 1293 ms, F-score 0.01, generated with up to 1 other
+[edge] 5b0032c0 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 8 ms, inference 843 ms, total 898 ms, F-score 0.39, generated with up to 1 other
+[edge] 9a31fb71 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 0 ms, inference 2939 ms, total 2995 ms, F-score 0.31, generated with up to 1 other
+[edge] 4cb306fb table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 928 ms, total 1054 ms, F-score 0.39
+[edge] fa285149 box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 122 ms, F-score 0.35
+[edge] 279fe24a chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2904 ms, total 2986 ms, F-score 0.32, generated with up to 1 other
+[edge] 031733d5 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 0 ms, inference 1700 ms, total 1753 ms, F-score 0.24, generated with up to 1 other
+[edge] 388cb58a cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 922 ms, total 1069 ms, F-score 0.04
+[edge] 1a38c50b bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1818 ms, total 1880 ms, F-score 0.12
+[edge] 71176f37 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 0 ms, inference 2796 ms, total 2974 ms, F-score 0.18, generated with up to 1 other
+[edge] fda7a047 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 8 ms, inference 3334 ms, total 3559 ms, F-score 0.03, generated with up to 1 other
+[edge] d6862aee bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 2874 ms, total 2948 ms, F-score 0.06, generated with up to 1 other
+[edge] fe1bd73b roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 9 ms, inference 1147 ms, total 1297 ms, F-score 0.01, generated with up to 1 other
+[edge] 0b17a9fb lamp_01: sketch -> 44 triangles (4.5 KB) | queue 9 ms, inference 843 ms, total 901 ms, F-score 0.39, generated with up to 1 other
+[edge] e5c6869b monitor_01: sketch -> 78 triangles (7.3 KB) | queue 0 ms, inference 2940 ms, total 2995 ms, F-score 0.31, generated with up to 1 other
+[edge] c99232cd table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 927 ms, total 1054 ms, F-score 0.39
+[edge] fa96439c box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 122 ms, F-score 0.35
+[edge] 55c26049 chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2907 ms, total 2978 ms, F-score 0.32, generated with up to 1 other
+[edge] 04cbf7cf microwave_01: sketch -> 110 triangles (9.9 KB) | queue 2 ms, inference 1700 ms, total 1754 ms, F-score 0.24, generated with up to 1 other
+[edge] 0bcc07f0 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 922 ms, total 1074 ms, F-score 0.04
+[edge] 9717d042 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1819 ms, total 1880 ms, F-score 0.12
+[edge] 7c95a9cd trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 0 ms, inference 2798 ms, total 2984 ms, F-score 0.18, generated with up to 1 other
+[edge] 21dfe9d9 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 0 ms, inference 3337 ms, total 3553 ms, F-score 0.03, generated with up to 1 other
+[edge] 34a21685 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 9 ms, inference 983 ms, total 1144 ms, F-score 0.04, generated with up to 1 other
+[edge] 0e0b808d chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2923 ms, total 2987 ms, F-score 0.32, generated with up to 1 other
+[edge] 5c0cc28c box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 121 ms, F-score 0.35
+[edge] 191cb25c table_01: sketch -> 70 triangles (6.7 KB) | queue 8 ms, inference 1023 ms, total 1170 ms, F-score 0.39, generated with up to 1 other
+[edge] 1c8bdf41 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 0 ms, inference 1429 ms, total 1484 ms, F-score 0.24, generated with up to 1 other
+[edge] 608fedc4 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 0 ms, inference 873 ms, total 1019 ms, F-score 0.01
+[edge] 9ee2b241 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 2 ms, inference 832 ms, total 882 ms, F-score 0.39, generated with up to 4 others
+[edge] 212edd5f bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1909 ms, total 1971 ms, F-score 0.12, generated with up to 4 others
+[edge] e3993c14 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 4 ms, inference 3410 ms, total 3633 ms, F-score 0.03, generated with up to 4 others
+[edge] a83dfd7b monitor_01: sketch -> 78 triangles (7.3 KB) | queue 4 ms, inference 3468 ms, total 3531 ms, F-score 0.31, generated with up to 4 others
+[edge] 70cda457 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 8 ms, inference 3406 ms, total 3493 ms, F-score 0.06, generated with up to 4 others
+[edge] 0e2b6c63 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 2 ms, inference 3289 ms, total 3460 ms, F-score 0.18, generated with up to 3 others
+[edge] 4de60ec2 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 10 ms, inference 990 ms, total 1148 ms, F-score 0.04, generated with up to 1 other
+[edge] a50970e0 chair_01: sketch -> 184 triangles (16.0 KB) | queue 0 ms, inference 2930 ms, total 2995 ms, F-score 0.32, generated with up to 1 other
+[edge] ef47e9c3 box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 122 ms, F-score 0.35
+[edge] 2ccece3e table_01: sketch -> 70 triangles (6.7 KB) | queue 7 ms, inference 1036 ms, total 1174 ms, F-score 0.39, generated with up to 1 other
+[edge] db202547 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 0 ms, inference 1441 ms, total 1494 ms, F-score 0.24, generated with up to 1 other
+[edge] f0bf12ef roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 0 ms, inference 856 ms, total 1006 ms, F-score 0.01
+[edge] 0a989275 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 7 ms, inference 826 ms, total 884 ms, F-score 0.39, generated with up to 4 others
+[edge] 79804ba0 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1908 ms, total 1978 ms, F-score 0.12, generated with up to 4 others
+[edge] 47d5c579 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 2 ms, inference 3400 ms, total 3625 ms, F-score 0.03, generated with up to 4 others
+[edge] 19829f71 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 7 ms, inference 3460 ms, total 3532 ms, F-score 0.31, generated with up to 4 others
+[edge] 95c0e809 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 3397 ms, total 3468 ms, F-score 0.06, generated with up to 4 others
+[edge] c87d178f trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 2 ms, inference 3280 ms, total 3465 ms, F-score 0.18, generated with up to 3 others
+[edge] 8448f010 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 974 ms, total 1129 ms, F-score 0.04, generated with up to 1 other
+[edge] 2742a436 chair_01: sketch -> 184 triangles (16.0 KB) | queue 9 ms, inference 2901 ms, total 2974 ms, F-score 0.32, generated with up to 1 other
+[edge] 0ae5009e box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 121 ms, F-score 0.35
+[edge] cd9b02a9 table_01: sketch -> 70 triangles (6.7 KB) | queue 7 ms, inference 1033 ms, total 1169 ms, F-score 0.39, generated with up to 1 other
+[edge] 20f9e14c microwave_01: sketch -> 110 triangles (9.9 KB) | queue 0 ms, inference 1435 ms, total 1488 ms, F-score 0.24, generated with up to 1 other
+[edge] 53b0afcf roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 0 ms, inference 862 ms, total 1013 ms, F-score 0.01
+[edge] 1a1345b8 lamp_01: sketch -> 44 triangles (4.5 KB) | queue 4 ms, inference 825 ms, total 876 ms, F-score 0.39, generated with up to 4 others
+[edge] 13ca8531 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1894 ms, total 1956 ms, F-score 0.12, generated with up to 4 others
+[edge] fda5868b laptop_01: sketch -> 20 triangles (2.5 KB) | queue 2 ms, inference 3405 ms, total 3629 ms, F-score 0.03, generated with up to 4 others
+[edge] 479270ef monitor_01: sketch -> 78 triangles (7.3 KB) | queue 4 ms, inference 3463 ms, total 3526 ms, F-score 0.31, generated with up to 4 others
+[edge] 1fb97c0a bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 7 ms, inference 3402 ms, total 3492 ms, F-score 0.06, generated with up to 4 others
+[edge] 70335346 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 7 ms, inference 3288 ms, total 3463 ms, F-score 0.18, generated with up to 3 others
+[edge] 29a9aa02 cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 975 ms, total 1123 ms, F-score 0.04, generated with up to 1 other
+[edge] 1699a779 chair_01: sketch -> 184 triangles (16.0 KB) | queue 10 ms, inference 2901 ms, total 2976 ms, F-score 0.32, generated with up to 1 other
+[edge] 7d4a2c7b box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 128 ms, F-score 0.35
+[edge] 3d41ea42 table_01: sketch -> 70 triangles (6.7 KB) | queue 7 ms, inference 1016 ms, total 1160 ms, F-score 0.39, generated with up to 1 other
+[edge] 6f843851 microwave_01: sketch -> 110 triangles (9.9 KB) | queue 0 ms, inference 1419 ms, total 1480 ms, F-score 0.24, generated with up to 1 other
+[edge] 97084a38 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 0 ms, inference 868 ms, total 1015 ms, F-score 0.01
+[edge] 30f5d1ee lamp_01: sketch -> 44 triangles (4.5 KB) | queue 0 ms, inference 825 ms, total 876 ms, F-score 0.39, generated with up to 4 others
+[edge] ca2fc5f6 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1901 ms, total 1963 ms, F-score 0.12, generated with up to 4 others
+[edge] ae5f6aab laptop_01: sketch -> 20 triangles (2.5 KB) | queue 3 ms, inference 3403 ms, total 3625 ms, F-score 0.03, generated with up to 4 others
+[edge] d646f195 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 1 ms, inference 3461 ms, total 3526 ms, F-score 0.31, generated with up to 4 others
+[edge] 2062de50 bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 4 ms, inference 3400 ms, total 3478 ms, F-score 0.06, generated with up to 4 others
+[edge] b6925890 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 6 ms, inference 3285 ms, total 3468 ms, F-score 0.18, generated with up to 3 others
+[edge] d3624d5b cylinder_01: sketch -> 92 triangles (8.5 KB) | queue 0 ms, inference 986 ms, total 1134 ms, F-score 0.04, generated with up to 1 other
+[edge] a3c2a061 chair_01: sketch -> 184 triangles (16.0 KB) | queue 9 ms, inference 2914 ms, total 2987 ms, F-score 0.32, generated with up to 1 other
+[edge] 962fcebc box_01: sketch -> 12 triangles (1.9 KB) | queue 0 ms, inference 91 ms, total 121 ms, F-score 0.35
+[edge] 85f8c4e2 table_01: sketch -> 70 triangles (6.7 KB) | queue 0 ms, inference 1023 ms, total 1153 ms, F-score 0.39, generated with up to 1 other
+[edge] 5ffce18a microwave_01: sketch -> 110 triangles (9.9 KB) | queue 0 ms, inference 1427 ms, total 1480 ms, F-score 0.24, generated with up to 1 other
+[edge] 73f3dba8 roundtable_01: sketch -> 76 triangles (7.1 KB) | queue 0 ms, inference 857 ms, total 998 ms, F-score 0.01
+[edge] efdbbebc lamp_01: sketch -> 44 triangles (4.5 KB) | queue 8 ms, inference 825 ms, total 974 ms, F-score 0.39, generated with up to 4 others
+[edge] a740ea67 bench_01: sketch -> 113 triangles (10.2 KB) | queue 0 ms, inference 1908 ms, total 1971 ms, F-score 0.12, generated with up to 4 others
+[edge] 2bf35bf6 laptop_01: sketch -> 20 triangles (2.5 KB) | queue 3 ms, inference 3399 ms, total 3624 ms, F-score 0.03, generated with up to 4 others
+[edge] c4d18513 monitor_01: sketch -> 78 triangles (7.3 KB) | queue 8 ms, inference 3466 ms, total 3533 ms, F-score 0.31, generated with up to 4 others
+[edge] 081f896b bookcase_01: sketch -> 38 triangles (4.0 KB) | queue 0 ms, inference 3402 ms, total 3482 ms, F-score 0.06, generated with up to 4 others
+[edge] b880e487 trashcan_01: sketch -> 63 triangles (6.1 KB) | queue 2 ms, inference 3286 ms, total 3470 ms, F-score 0.18, generated with up to 3 others

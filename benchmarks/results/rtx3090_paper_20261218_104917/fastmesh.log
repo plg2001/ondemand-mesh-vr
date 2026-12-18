@@ -1,0 +1,15 @@
+/opt/venv/bin/python benchmarks/points_scene.py --model fastmesh --device cuda --time-budget-s 180 --out /work/benchmarks/results/rtx3090_paper_20261218_104917/fastmesh
+
+box_01         ok             3.4 s  1812 tri  F 0.6181
+chair_01       ok             4.3 s  4121 tri  F 0.6726
+table_01       ok             8.0 s  13189 tri  F 0.605
+bookcase_01    ok             3.9 s  10681 tri  F 0.6547
+lamp_01        ok             6.8 s  20865 tri  F 0.6923
+bench_01       ok             7.0 s  8028 tri  F 0.621
+cylinder_01    ok             3.2 s  1929 tri  F 0.413
+microwave_01   ok             8.1 s  6344 tri  F 0.2535
+trashcan_01    ok             4.0 s  2684 tri  F 0.5802
+monitor_01     ok             7.7 s  8062 tri  F 0.7288
+laptop_01      ok             8.0 s  7623 tri  F 0.4564
+roundtable_01  ok             6.8 s  8471 tri  F 0.7159
+-> /work/benchmarks/results/rtx3090_paper_20261218_104917/fastmesh

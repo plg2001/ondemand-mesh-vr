@@ -1,0 +1,41 @@
+/opt/venv/bin/python models/test_meshpad.py --model meshpad --shapes box kenney_chairRounded kenney_table kenney_bookcaseOpen kenney_lampSquareFloor kenney_bench cylinder kenney_kitchenMicrowave kenney_trashcan kenney_computerScreen kenney_laptop kenney_tableRound --seeds 0 1 2 --device cuda --encoder-device cuda --time-budget-s 180 --out /work/benchmarks/results/rtx3090_paper_20261218_104917/meshpad
+
+[meshpad] loading on cuda (fp16-full), encoder on cuda
+[meshpad] loaded in 1.4 s, peak RAM 3.02 GB
+[meshpad] box                    seed 0: ok         28 tri   132 tok    0.6 s  F-score 0.67
+[meshpad] box                    seed 1: ok         20 tri   122 tok    0.4 s  F-score 0.72
+[meshpad] box                    seed 2: ok         37 tri   211 tok    0.6 s  F-score 0.75
+[meshpad] kenney_chairRounded    seed 0: ok        197 tri   884 tok    2.6 s  F-score 0.67
+[meshpad] kenney_chairRounded    seed 1: ok        213 tri  1071 tok    3.1 s  F-score 0.61
+[meshpad] kenney_chairRounded    seed 2: ok        233 tri  1027 tok    3.0 s  F-score 0.66
+[meshpad] kenney_table           seed 0: ok        116 tri   655 tok    1.9 s  F-score 0.50
+[meshpad] kenney_table           seed 1: ok        110 tri   524 tok    1.5 s  F-score 0.69
+[meshpad] kenney_table           seed 2: ok        100 tri   698 tok    2.1 s  F-score 0.51
+[meshpad] kenney_bookcaseOpen    seed 0: ok        193 tri  1111 tok    3.2 s  F-score 0.41
+[meshpad] kenney_bookcaseOpen    seed 1: ok        152 tri   854 tok    2.5 s  F-score 0.41
+[meshpad] kenney_bookcaseOpen    seed 2: ok        212 tri  1252 tok    3.6 s  F-score 0.66
+[meshpad] kenney_lampSquareFloor seed 0: ok         46 tri   263 tok    0.9 s  F-score 0.46
+[meshpad] kenney_lampSquareFloor seed 1: ok         34 tri   171 tok    0.5 s  F-score 0.72
+[meshpad] kenney_lampSquareFloor seed 2: ok         30 tri   222 tok    0.7 s  F-score 0.63
+[meshpad] kenney_bench           seed 0: ok         97 tri   657 tok    2.0 s  F-score 0.64
+[meshpad] kenney_bench           seed 1: ok        225 tri  1094 tok    3.2 s  F-score 0.67
+[meshpad] kenney_bench           seed 2: ok        205 tri  1009 tok    3.0 s  F-score 0.68
+[meshpad] cylinder               seed 0: ok         50 tri   233 tok    0.7 s  F-score 0.51
+[meshpad] cylinder               seed 1: ok         46 tri   214 tok    0.7 s  F-score 0.30
+[meshpad] cylinder               seed 2: ok         44 tri   229 tok    0.7 s  F-score 0.31
+[meshpad] kenney_kitchenMicrowave seed 0: empty       0 tri  5132 tok   50.1 s  F-score –
+[meshpad] kenney_kitchenMicrowave seed 1: ok         68 tri   421 tok    1.2 s  F-score 0.16
+[meshpad] kenney_kitchenMicrowave seed 2: ok        166 tri   937 tok    2.7 s  F-score 0.21
+[meshpad] kenney_trashcan        seed 0: ok         99 tri   673 tok    2.0 s  F-score 0.40
+[meshpad] kenney_trashcan        seed 1: ok         81 tri   590 tok    1.8 s  F-score 0.35
+[meshpad] kenney_trashcan        seed 2: ok         26 tri   209 tok    0.6 s  F-score 0.13
+[meshpad] kenney_computerScreen  seed 0: ok        336 tri  1513 tok    4.4 s  F-score 0.41
+[meshpad] kenney_computerScreen  seed 1: ok         34 tri   412 tok    1.2 s  F-score 0.58
+[meshpad] kenney_computerScreen  seed 2: ok         26 tri   140 tok    0.4 s  F-score 0.44
+[meshpad] kenney_laptop          seed 0: ok         73 tri   372 tok    1.1 s  F-score 0.15
+[meshpad] kenney_laptop          seed 1: ok         61 tri   373 tok    1.1 s  F-score 0.47
+[meshpad] kenney_laptop          seed 2: ok         68 tri   431 tok    1.3 s  F-score 0.28
+[meshpad] kenney_tableRound      seed 0: ok        373 tri  2703 tok    8.2 s  F-score 0.61
+[meshpad] kenney_tableRound      seed 1: ok        235 tri  1378 tok    4.1 s  F-score 0.78
+[meshpad] kenney_tableRound      seed 2: ok         66 tri   435 tok    1.3 s  F-score 0.49
+[meshpad] /work/benchmarks/results/rtx3090_paper_20261218_104917/meshpad/summary.md

@@ -50,7 +50,8 @@ def rows(path: Path) -> list[dict]:
 
 # ---------------------------------------------------------------- what a pass costs
 WEIGHTS_GB = 653.6 * 2**20 / 1e9  # decoder + speculator in fp32, as the app and the engine load them (ondevice_load.csv)
-BANDWIDTH = {"gt1030": 48.0, "i5": 21.3, "quest2": 34.1}  # GB/s, peak of the memory: benchmarks/device_profiles.yaml
+BANDWIDTH = {"gt1030": 48.0, "i5": 21.3, "quest2": 34.1,  # GB/s, peak of the memory: benchmarks/device_profiles.yaml
+             "rtx3090": 936.0}  # 24 GB GDDR6X at 19.5 Gbps on a 384-bit bus: NVIDIA's RTX 3090 specifications
 
 
 def device_steps(session: str) -> float:
@@ -69,22 +70,28 @@ def passes() -> dict:
     cpu = {r["batch"]: r["pass_ms"] for r in json.loads((d / "exp5.json").read_text())}
     before = st.median(float(r["decode_ms"]) / float(r["decode_steps"])
                        for r in rows(RES / "edge_stadi_20261210" / "edge_requests_meshinpainting.csv"))
+    big = json.loads((RES / "analisi_passaggi_rtx3090" / "exp2b.json").read_text())
     return {"gpu": gpu, "cpu": cpu, "before": before, "quest_cpu": device_steps("20261204_152416_device"),
-            "quest_gpu": device_steps("20261204_170827_device")}
+            "quest_gpu": device_steps("20261204_170827_device"),
+            "big": {r["batch"]: r["wall_ms"] for r in big if r["label"].startswith("graph")},
+            "big_eager": {r["batch"]: r["wall_ms"] for r in big if r["label"].startswith("eager")},
+            "big_before": json.loads((RES / "analisi_passaggi_rtx3090" / "before_step.json").read_text())["median_ms_per_step"]}
 
 
 def fig_pass() -> None:
     m = passes()
-    fig, (a, b) = plt.subplots(2, 1, figsize=(COLUMN, 2.95), gridspec_kw={"hspace": 0.52, "height_ratios": [1.25, 1]})
-    for data, colour, label, dy in ((m["gpu"], BLUE, "Edge GPU", 5), (m["cpu"], ORANGE, "desktop CPU", -10)):
+    fig, (a, b) = plt.subplots(2, 1, figsize=(COLUMN, 3.35), gridspec_kw={"hspace": 0.5, "height_ratios": [1.2, 1.15]})
+    for data, colour, label, at, dx, dy, ha in ((m["gpu"], BLUE, "GT 1030", 8, 4, 5, "right"),
+                                                (m["cpu"], ORANGE, "desktop CPU", 8, 6, 1, "left"),
+                                                (m["big"], PURPLE, "RTX 3090", 12, 4, -11, "right")):
         n = sorted(data)
         a.plot(n, [data[k] / data[1] for k in n], color=colour, lw=1.6, marker="o", ms=4.6, mec="white", mew=0.9)
-        a.annotate(f"{label}: {data[8] / data[1]:.1f}", (8, data[8] / data[1]), xytext=(4, dy), textcoords="offset points",
-                   ha="right", fontsize=7)
+        a.annotate(f"{label}: {data[at] / data[1]:.1f}", (at, data[at] / data[1]), xytext=(dx, dy), textcoords="offset points",
+                   ha=ha, fontsize=7)
     a.plot([1, 5], [1, 5], color=SOFT, lw=0.9, dashes=(5, 3))
     a.text(4.05, 4.5, "a pass for each object", color=SOFT, fontsize=6.8, va="center", ha="right")
-    a.set(xlabel="objects carried by one pass", ylabel="duration of the pass\n(one object = 1)", xlim=(0.7, 8.3),
-          ylim=(0, 5), xticks=range(1, 9), yticks=range(6))
+    a.set(xlabel="objects carried by one pass", ylabel="duration of the pass\n(one object = 1)", xlim=(0.6, 12.4),
+          ylim=(0, 5), xticks=[1, 2, 4, 6, 8, 12], yticks=range(6))
     a.grid(axis="y", color=GRID, lw=0.6)
     a.set_axisbelow(True)
     a.set_title("(a)", loc="left", fontsize=7.4, fontweight="bold", pad=3)
@@ -92,17 +99,20 @@ def fig_pass() -> None:
     lines = [("Quest 2 GPU", m["quest_gpu"], WEIGHTS_GB / BANDWIDTH["quest2"]),
              ("Quest 2 CPU", m["quest_cpu"], WEIGHTS_GB / BANDWIDTH["quest2"]),
              ("desktop CPU", m["cpu"][1], WEIGHTS_GB / BANDWIDTH["i5"]),
-             ("Edge GPU, before", m["before"], WEIGHTS_GB / 2 / BANDWIDTH["gt1030"]),
-             ("Edge GPU, replayed", m["gpu"][1], WEIGHTS_GB / BANDWIDTH["gt1030"])]
+             ("GT 1030, before", m["before"], WEIGHTS_GB / 2 / BANDWIDTH["gt1030"]),
+             ("GT 1030, replayed", m["gpu"][1], WEIGHTS_GB / BANDWIDTH["gt1030"]),
+             ("RTX 3090, before", m["big_before"], WEIGHTS_GB / 2 / BANDWIDTH["rtx3090"]),
+             ("RTX 3090, replayed", m["big"][1], WEIGHTS_GB / BANDWIDTH["rtx3090"])]
     for y, (label, ms, floor) in enumerate(reversed(lines)):
         floor *= 1000
         b.plot([floor, ms], [y, y], color="#C9CED4", lw=2.2, solid_capstyle="butt", zorder=1)
         b.plot(floor, y, marker="|", ms=8, mew=1.6, color=SOFT, zorder=2)
         b.plot(ms, y, marker="o", ms=5, color=BLUE, mec="white", mew=0.9, zorder=3)
         b.text(ms * 1.16, y, f"{ms:.0f} ms", va="center", fontsize=6.8)
-    b.set(xscale="log", xlim=(5, 1900), ylim=(-0.6, 4.6), xticks=[10, 100, 1000], xlabel="one pass with one object (ms, log scale)")
-    b.set_xticklabels(["10", "100", "1000"])
-    b.set_yticks(range(5), [x[0] for x in reversed(lines)])
+    b.set(xscale="log", xlim=(0.3, 1900), ylim=(-0.6, len(lines) - 0.4), xticks=[1, 10, 100, 1000],
+          xlabel="one pass with one object (ms, log scale)")
+    b.set_xticklabels(["1", "10", "100", "1000"])
+    b.set_yticks(range(len(lines)), [x[0] for x in reversed(lines)])
     b.tick_params(axis="y", length=0, labelcolor=INK)
     b.spines["left"].set_visible(False)
     b.grid(axis="x", color=GRID, lw=0.6)
@@ -203,17 +213,19 @@ def fig_frames() -> None:
 
 
 # ---------------------------------------------------------------- the room on the Edge
-EDGE = RES / "paper_edge_20261214"
+EDGE = RES / "paper_edge_20261214"  # the GT 1030
+BIG = RES / "paper_edge_rtx3090"     # the RTX 3090 (lab PC, 18 Dec), same script with --out
 ORDER = ["before", "rows1", "rows2", "rows4", "rows8"]
+ORDER_BIG = ORDER + ["rows12"]
 
 
-def runs(config: str, pattern: str) -> list[dict]:
+def runs(config: str, pattern: str, edge: Path = EDGE) -> list[dict]:
     """Every run measured for a server and an arrival pattern (edge_runs.py)."""
-    return [r for r in json.loads((EDGE / f"{config}.json").read_text("utf-8"))["runs"] if r["pattern"] == pattern]
+    return [r for r in json.loads((edge / f"{config}.json").read_text("utf-8"))["runs"] if r["pattern"] == pattern]
 
 
-def mean(config: str, pattern: str, key: str) -> float:
-    return st.mean(r[key] for r in runs(config, pattern))
+def mean(config: str, pattern: str, key: str, edge: Path = EDGE) -> float:
+    return st.mean(r[key] for r in runs(config, pattern, edge))
 
 
 def middle(config: str, pattern: str) -> dict:
@@ -256,24 +268,30 @@ def short(x: float) -> str:
 
 
 def table_edge() -> None:
-    """generated/table_edge.tex: means over the repetitions of the times that the app's user feels."""
+    """generated/table_edge.tex: means over the repetitions of the times that the app's user feels, one block per GPU."""
     names = {"before": "One at a time, as before", "rows1": "Pass engine, 1 place", "rows2": "\\quad 2 places", "rows4": "\\quad 4 places",
-             "rows8": "\\quad 8 places"}
+             "rows8": "\\quad 8 places", "rows12": "\\quad 12 places"}
     out = ["\\begin{tabular*}{\\textwidth}{@{\\extracolsep{\\fill}}l" + "rrr" * 3 + "@{}}", "\\toprule",
            " & \\multicolumn{3}{c}{All at once} & \\multicolumn{3}{c}{One every 2 s} & \\multicolumn{3}{c}{Recorded tour} \\\\",
            "\\cmidrule(lr){2-4}\\cmidrule(lr){5-7}\\cmidrule(lr){8-10}",
-           "Server" + " & First piece & Wait & Room" * 3 + " \\\\", "\\midrule"]
-    lines, best = {}, {}
-    for c in ORDER:
-        lines[c] = []
-        for p in ("all", "every2", "tour"):
-            first, late, wait, last, room = (mean(c, p, k) for k in ("median_first_s", "max_first_s", "median_wait_s", "max_wait_s", "room_s"))
-            lines[c] += [("as the mesh" if c == "before" else f"{short(first)} ({short(late)})", (round(first, 2), late)),
-                         (f"{wait:.1f} ({last:.0f})", (wait, last)), (f"{room:.1f}", (room,))]
-        for i, (_, value) in enumerate(lines[c]):
-            best[i] = min(best.get(i, (value, c)), (value, c))
-    for c, cells in lines.items():  # in bold the best of each column
-        out.append(" & ".join([names[c]] + [f"\\textbf{{{x}}}" if best[i][1] == c else x for i, (x, _) in enumerate(cells)]) + " \\\\")
+           "Server" + " & First piece & Wait & Room" * 3 + " \\\\"]
+    for edge, order, title in ((EDGE, ORDER, "GT~1030 (2~GB, 48~GB/s)"), (BIG, ORDER_BIG, "RTX~3090 (24~GB, 936~GB/s)")):
+        out += ["\\midrule", f"\\multicolumn{{10}}{{@{{}}l}}{{\\emph{{{title}}}}} \\\\"]
+        lines, best = {}, {}
+        for c in order:
+            lines[c] = []
+            for p in ("all", "every2", "tour"):
+                first, late, wait, last, room = (mean(c, p, k, edge) for k in ("median_first_s", "max_first_s", "median_wait_s", "max_wait_s",
+                                                                                "room_s"))
+                lines[c] += [("as the mesh" if c == "before" else f"{short(first)} ({short(late)})", (round(first, 2), late)),
+                             (f"{wait:.1f} ({last:.0f})", (wait, last)), (f"{room:.1f}", (room,))]
+            for i, (_, value) in enumerate(lines[c]):
+                best[i] = min(best.get(i, (value, c)), (value, c))
+        top = {i: lines[c][i][0] for i, (_, c) in best.items()}  # the best cell of each column, as printed
+        for c, cells in lines.items():  # in bold the best of each column within the GPU's block, ties included
+            mark = "\\textsuperscript{a}" if edge is BIG and c == "before" else ""
+            out.append(" & ".join([names[c] + mark] + [f"\\textbf{{{x}}}" if x == top[i] else x for i, (x, _) in enumerate(cells)])
+                       + " \\\\")
     out += ["\\bottomrule", "\\end{tabular*}"]
     (ROOT / "paper" / "generated" / "table_edge.tex").write_text("\n".join(out) + "\n", encoding="utf-8")
 
@@ -292,7 +310,17 @@ def text_edge() -> None:
               "TourFour": f"{mean('rows4', 'tour', 'median_wait_s'):.1f}", "TourFirstOurs": f"{mean('rows8', 'tour', 'max_first_s'):.1f}",
               "TourFirstFour": f"{mean('rows4', 'tour', 'max_first_s'):.0f}", "RoomSpread": f"{int(100 * spread) + 1}",
               "ObjectShort": f"{min(servers):.0f}", "ObjectLong": f"{max(servers):.0f}"}
-    out = ["% Written by scripts/fig_plots.py from benchmarks/results/paper_edge_20261214: do not edit."]
+    # the RTX 3090: the old 16-bit server writes the trash can with ten times its tokens there, so its room is quoted apart
+    trash = [r for x in runs("before", "all", BIG) for r in x["rows"] if r["object"] == "trashcan_01"]
+    rest = [sum(r["server_s"] for r in x["rows"] if r["object"] != "trashcan_01") for x in runs("before", "all", BIG)]
+    macros |= {"RoomBeforeBig": f"{mean('before', 'all', 'room_s', BIG):.0f}", "TrashBig": f"{st.mean(r['server_s'] for r in trash):.0f}",
+               "TrashTokensBig": f"{trash[0]['tokens']:.0f}", "RestBig": f"{st.mean(rest):.1f}",
+               "RoomOneBig": f"{mean('rows1', 'all', 'room_s', BIG):.1f}", "RoomEightBig": f"{mean('rows8', 'all', 'room_s', BIG):.1f}",
+               "RoomTwelveBig": f"{mean('rows12', 'all', 'room_s', BIG):.1f}",
+               "FirstLastEightBig": f"{mean('rows8', 'all', 'max_first_s', BIG):.1f}",
+               "FirstLastTwelveBig": f"{mean('rows12', 'all', 'max_first_s', BIG):.2f}",
+               "WaitTourBig": f"{mean('rows8', 'tour', 'median_wait_s', BIG):.1f}", "RoomTourBig": f"{mean('rows8', 'tour', 'room_s', BIG):.0f}"}
+    out = ["% Written by scripts/fig_plots.py from benchmarks/results/paper_edge_20261214 and paper_edge_rtx3090: do not edit."]
     out += [f"\\newcommand{{\\{k}}}{{{v}}}" for k, v in macros.items()]
     (ROOT / "paper" / "generated" / "edge.tex").write_text("\n".join(out) + "\n", encoding="utf-8")
 

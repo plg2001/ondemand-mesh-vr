@@ -187,3 +187,57 @@ Made by `py -3 paper/scripts/check_numbers.py`; sources are under `benchmarks/re
 | fidelity | MeshPad, mean F-score of the same six | 0.56 | 0.556 | `quest/20261126_111010_wifi/edge_requests.csv` | ok |
 | fidelity | MeshPad, the six decoded one at a time, s | 102 | 101.98 | `meshpad_batch_20261125_161108/results.json` | ok |
 | fidelity | MeshPad, the six decoded together, s | 40 | 39.82 | `meshpad_batch_20261125_161108/results.json` | ok |
+| implementation | the larger GPU | RTX 3090 | NVIDIA GeForce RTX 3090, 23.6 GB | `paper_edge_rtx3090/system.json` | ok |
+| implementation | RTX 3090 bandwidth, GB/s | 936 | 936 | `NVIDIA's specifications` | ok |
+| where the time goes | RTX 3090 against the GT 1030, bandwidth (nearly 20 times) | 20 | 19.5 | `spec sheets` | ok |
+| where the time goes | RTX 3090, replayed pass with one object, ms | 10 | 9.67 | `analisi_passaggi_rtx3090/exp2b.json` | ok |
+| where the time goes | RTX 3090, replayed pass with 12 objects, ms | 11 | 10.7 | `analisi_passaggi_rtx3090/exp2b.json` | ok |
+| figure 2 | RTX 3090: a pass with 12 objects, one object = 1 | 1.1 | 1.107 | `analisi_passaggi_rtx3090/exp2b.json` | ok |
+| a larger GPU | old server's pass, ms (about 10) | 10 | 9.64 | `analisi_passaggi_rtx3090/before_step.json` | ok |
+| a larger GPU | eager pass with one object, ms (graph saves little) | 11.3 | 11.27 | `analisi_passaggi_rtx3090/exp2b.json` | ok |
+| a larger GPU | RoomOneBig, s | 22.1 | 22.107 | `paper_edge_rtx3090/rows1.json` | ok |
+| a larger GPU | RoomEightBig, s | 5.0 | 5.032 | `paper_edge_rtx3090/rows8.json` | ok |
+| a larger GPU | RoomTwelveBig, s | 3.7 | 3.663 | `paper_edge_rtx3090/rows12.json` | ok |
+| a larger GPU | FirstLastTwelveBig, s | 0.04 | 0.0436 | `paper_edge_rtx3090/rows12.json` | ok |
+| a larger GPU | RoomBeforeBig, s | 75 | 74.74 | `paper_edge_rtx3090/before.json` | ok |
+| a larger GPU | WaitTourBig, s | 1.7 | 1.724 | `paper_edge_rtx3090/rows8.json` | ok |
+| a larger GPU | the trash can of the 16-bit server, tokens | 8348 | 8348 | `paper_edge_rtx3090/before.json` | ok |
+| a larger GPU | the same on the GT 1030, tokens | 841 | 841 | `paper_edge_20261214/before.json` | ok |
+| a larger GPU | the trash can's time, s | 51 | 51.07 | `paper_edge_rtx3090/before.json` | ok |
+| a larger GPU | the other 11 objects one at a time, s | 23.6 | 23.634 | `paper_edge_rtx3090/before.json` | ok |
+| a larger GPU | from four places up, the room ends with the last arrival (22 s every 2 s; tour ends at ~25 s) | 25.5-27.0 | 25.5-27.0 | `paper_edge_rtx3090/rows4,8,12.json` | ok |
+| a larger GPU | the engine's meshes, byte by byte, on the two GPUs (every configuration and repetition) | identical | identical | `paper_edge_rtx3090/_rows*/meshes, paper_edge_20261214/_rows8/meshes` | ok |
+| limitations | token equality verified on | three GPUs | GT 1030, GTX 1080 Ti, RTX 3090 | `as above` | ok |
+| sidebar | MeshInPainting, sketch: seconds per object, median | 2.2 | 2.192 | `rtx3090_paper_20261218_104917/mip/results.json` | ok |
+| sidebar | MeshInPainting, sketch: ms per pass, median | 10.0 | 10.041 | `rtx3090_paper_20261218_104917/mip/results.json` | ok |
+| sidebar | MeshInPainting, sketch: F-score, median | 0.27 | 0.2705 | `rtx3090_paper_20261218_104917/mip/results.json` | ok |
+| sidebar | MeshInPainting, sketch: at the token limit | 0 | 0 | `rtx3090_paper_20261218_104917/mip/results.json` | ok |
+| sidebar | MeshPad: seconds per object, median | 1.5 | 1.534 | `rtx3090_paper_20261218_104917/meshpad/results.json` | ok |
+| sidebar | MeshPad: ms per pass, median | 6.7 | 6.669 | `rtx3090_paper_20261218_104917/meshpad/results.json` | ok |
+| sidebar | MeshPad: F-score, median | 0.46 | 0.4579 | `rtx3090_paper_20261218_104917/meshpad/results.json` | ok |
+| sidebar | MeshPad: at the token limit | 0 | 0 | `rtx3090_paper_20261218_104917/meshpad/results.json` | ok |
+| sidebar | MeshPad: meshes over three seeds | 35 | 35 | `rtx3090_paper_20261218_104917/meshpad/results.json` | ok |
+| sidebar | MeshPad: empty meshes | 1 | 1 | `rtx3090_paper_20261218_104917/meshpad/results.json` | ok |
+| sidebar | MeshInPainting's trash can, tokens | 8348 | 8348 | `rtx3090_paper_20261218_104917/mip/results.json` | ok |
+| sidebar | MeshInPainting's trash can does not decode | error | True | `rtx3090_paper_20261218_104917/mip/results.json` | ok |
+| sidebar | mav2: seconds per object, median | 58 | 58.32 | `rtx3090_paper_20261218_104917/mav2/results.json` | ok |
+| sidebar | mav2: ms per pass, median | 5.4 | 5.446 | `rtx3090_paper_20261218_104917/mav2/results.json` | ok |
+| sidebar | mav2: F-score, median | 0.49 | 0.4888 | `rtx3090_paper_20261218_104917/mav2/results.json` | ok |
+| sidebar | mav2: at the token limit | 6 | 6 | `rtx3090_paper_20261218_104917/mav2/results.json` | ok |
+| sidebar | mav2: points sent | 2048 | 2048 | `rtx3090_paper_20261218_104917/mav2/results.json` | ok |
+| sidebar | fastmesh: seconds per object, median | 6.8 | 6.779 | `rtx3090_paper_20261218_104917/fastmesh/results.json` | ok |
+| sidebar | fastmesh: ms per pass, median | 4.6 | 4.552 | `rtx3090_paper_20261218_104917/fastmesh/results.json` | ok |
+| sidebar | fastmesh: F-score, median | 0.62 | 0.6196 | `rtx3090_paper_20261218_104917/fastmesh/results.json` | ok |
+| sidebar | fastmesh: at the token limit | 0 | 0 | `rtx3090_paper_20261218_104917/fastmesh/results.json` | ok |
+| sidebar | fastmesh: points sent | 2048 | 2048 | `rtx3090_paper_20261218_104917/fastmesh/results.json` | ok |
+| sidebar | mip_pc: seconds per object, median | 2.3 | 2.288 | `rtx3090_paper_20261218_104917/mip_pc/results.json` | ok |
+| sidebar | mip_pc: ms per pass, median | 10.1 | 10.132 | `rtx3090_paper_20261218_104917/mip_pc/results.json` | ok |
+| sidebar | mip_pc: F-score, median | 0.08 | 0.0785 | `rtx3090_paper_20261218_104917/mip_pc/results.json` | ok |
+| sidebar | mip_pc: at the token limit | 3 | 3 | `rtx3090_paper_20261218_104917/mip_pc/results.json` | ok |
+| sidebar | mip_pc: points sent | 2048 | 2048 | `rtx3090_paper_20261218_104917/mip_pc/results.json` | ok |
+| sidebar | MeshAnything V2 with true points: points | 8192 | 8192 | `ubuntu3090_veri_20261217_234739/mav2` | ok |
+| sidebar | MeshAnything V2 with true points: at the limit | 1 | 1 | `ubuntu3090_veri_20261217_234739/mav2` | ok |
+| sidebar | MeshPad, a group of 12, s | 3.6 | 3.553 | `meshpad_batch_rtx3090/results.json` | ok |
+| sidebar | MeshPad, a group of 12, same tokens as alone | 9 | 9 | `meshpad_batch_rtx3090/results.json` | ok |
+| sidebar | MeshInPainting, 12 places, s | 3.7 | 3.663 | `paper_edge_rtx3090/rows12.json` | ok |
+| sidebar | MeshPad's decoder against MeshInPainting's (more than twice) | 2.3 | 2.32 | `350 M (as in the text) / mip meta params_decoder` | ok |
