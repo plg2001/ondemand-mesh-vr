@@ -126,6 +126,17 @@ static class SelfTest
             using var g = System.Drawing.Graphics.FromImage(bitmap);
             plan.Draw(g);
         });
+        Add("room_object_just_started_draws", repo =>
+        {
+            // 18 Dec 2026: an object asked for a millisecond ago (seconds / the last time ~ 1e-5) made an arc of a few
+            // thousandths of a degree, and GDI+ threw OutOfMemoryException for it
+            var plan = new RoomPlan { Size = new System.Drawing.Size(600, 560), Scene = RoomScene.Load(repo) };
+            plan.SetState("lamp_01", PlanState.Generating, "0,0 s", 1e-5);
+            plan.SetState("chair_01", PlanState.Generating, "0,0 s", 2.5e-5);
+            using var bitmap = new System.Drawing.Bitmap(600, 560);
+            using var g = System.Drawing.Graphics.FromImage(bitmap);
+            plan.Draw(g);
+        });
         Add("room_labels_do_not_cover_one_another", repo =>
         {
             foreach (var (w, h) in new[] { (560, 560), (690, 560), (400, 400), (640, 340) })

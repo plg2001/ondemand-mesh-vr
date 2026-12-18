@@ -273,9 +273,12 @@ sealed class RoomPlan : Control
                 float R = Math.Max(body.Width, body.Height) / 2 + Theme.S(9);
                 using (var track = new Pen(Color.FromArgb(90, Theme.LampAmber), Theme.S(4)))
                     g.DrawEllipse(track, c.X - R, c.Y - R, 2 * R, 2 * R);
-                if (look.Progress > 0)
+                // not under a degree: it would not show, and GDI+ throws OutOfMemoryException for arcs of about
+                // 0.0002-0.01 degrees (an object asked for a millisecond ago: 18 Dec 2026)
+                float sweep = (float)(360 * Math.Min(1, look.Progress));
+                if (sweep >= 1)
                     using (var arc = new Pen(Generating, Theme.S(4)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                        g.DrawArc(arc, c.X - R, c.Y - R, 2 * R, 2 * R, -90, (float)(360 * Math.Min(1, look.Progress)));
+                        g.DrawArc(arc, c.X - R, c.Y - R, 2 * R, 2 * R, -90, sweep);
             }
         }
 
