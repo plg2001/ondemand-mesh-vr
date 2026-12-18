@@ -138,6 +138,14 @@ public class PointCloudScene : MonoBehaviour
              "by the server against the original mesh (F-score, precision, recall, Chamfer)")]
     public bool showObjectLabels = true;
 
+    [Tooltip("At start, a panel in front of the user says what the app is waiting for and why: the edge server loading " +
+             "its model or encoding the room's sketches, or the model loading on the headset. With the edge server no " +
+             "object is asked for before it is ready (as when quest.py opened the app only then)")]
+    public bool showLoadingScreen = true;
+
+    [Tooltip("Show the loading screen also in the Editor")]
+    public bool loadingScreenInEditor;
+
     [Tooltip("Write edge_timings.csv and ondemand_events.csv in Application.persistentDataPath")]
     public bool logToCsv = true;
 
@@ -182,6 +190,17 @@ public class PointCloudScene : MonoBehaviour
     HeadsetStatusPanel _panel;
     float _nextPanelUpdate;
     float _fps;
+
+    // the start (LoadingScreen): until the edge has its model and the room's sketches ready, or the model on the headset
+    // is loaded, nothing is asked for and the loading screen says what is going on
+    LoadingScreen _loading;
+    float _nextLoadingUpdate;
+    bool _ready;                  // the start is over (it does not come back: a server lost later is the panel's)
+    EdgeClient.Health _starting;  // the server's answer while it loads its model (HTTP 503 "starting"), else null
+    EdgeClient.Health _lastStarting;  // the last one seen: what was loaded and for how long
+    int _preparingTotal;          // sketches the server prepares at start, for "k of n"
+    string _sceneError;           // the room could not be read
+    readonly Dictionary<string, double[]> _stepTimes = new Dictionary<string, double[]>();  // step -> start, end (s)
 
     public IReadOnlyList<SceneObject> Objects => _objects;
     public string EffectiveServerUrl => _client?.BaseUrl ?? serverUrl;
@@ -258,6 +277,12 @@ public class PointCloudScene : MonoBehaviour
             if (cam != null)
                 _panel = HeadsetStatusPanel.Create(cam.transform);
         }
+        if (showLoadingScreen && (loadingScreenInEditor || !Application.isEditor))
+        {
+            var cam = CurrentCamera();
+            if (cam != null)
+                _loading = LoadingScreen.Create(cam);
+        }
         if (_onDevice == null)
             _ = CheckServer();
         _loaded = await LoadSceneAsync();
@@ -294,7 +319,7 @@ public class PointCloudScene : MonoBehaviour
         // package (it does on the headset); a condition taken then would look like another model's. LoadReserveAsync asks.
         if (_fetchingConditions || _reserve == null || !_reserve.KnowsPackage ||
             _reserve.State == OnDeviceReconstructor.Status.Failed || !_serverOk || _health?.condition != true ||
-            _objects.Count == 0)
+            _objects.Count == 0 || (!_ready && _health.preparing > 0))  // its encoder is busy with the room: asked when ready
             return;
         _fetchingConditions = true;
         try
@@ -495,6 +520,7 @@ public class PointCloudScene : MonoBehaviour
 
     void Fail(string message)
     {
+        _sceneError = message.Split('\n')[0];  // only the scene's loading fails like this: the loading screen shows it
         Debug.LogError("[PointCloudScene] " + message);
         _lastEvent = "<color=#ff6060>" + message.Split('\n')[0] + "</color>";
     }
@@ -510,13 +536,28 @@ public class PointCloudScene : MonoBehaviour
             var (ok, info, health) = await _client.HealthAsync();
             if (this == null)
                 return;
-            if (ok && _wasLost && _reserve != null && health != null && health.preparing > 0)
+            if (!ok && health != null && health.status == "starting")
+            {
+                // the server process runs but is loading its model (edge/startup.py): not reachable for meshes yet
+                if (_serverOk)
+                    Debug.LogWarning($"[PointCloudScene] edge server at {_client.BaseUrl} restarted: loading its model");
+                else if (_starting == null)
+                    Debug.Log($"[PointCloudScene] edge server at {_client.BaseUrl} is starting: {health.phase} {health.detail}");
+                _starting = _lastStarting = health;
+                _serverOk = false;
+                _healthFailures = 0;
+                _serverInfo = $"starting ({health.elapsed_s:F0} s): {health.detail}";
+            }
+            else if (ok && _wasLost && _reserve != null && health != null && health.preparing > 0)
             {
                 // just started again and busy encoding the scene's sketches: its answers would be slow enough to look lost
                 _serverInfo = $"starting again, {health.preparing} sketches to go";
             }
             else if (ok)
             {
+                _starting = null;
+                if (health != null)
+                    _preparingTotal = Math.Max(_preparingTotal, Math.Max(health.preparing_total, health.preparing));
                 _wasLost = false;
                 if (!_serverOk)
                     Debug.Log($"[PointCloudScene] edge server reachable at {_client.BaseUrl} ({info})");
@@ -532,6 +573,7 @@ public class PointCloudScene : MonoBehaviour
             }
             else
             {
+                _starting = null;
                 _healthFailures++;
                 // Once it has been reachable, one miss is not enough (a busy server may answer late): two in a row.
                 if (!_serverOk || _healthFailures >= 2)
@@ -546,8 +588,10 @@ public class PointCloudScene : MonoBehaviour
         finally
         {
             _checkingServer = false;
-            // while all is well, a light check every 5 s; right after a miss, look again soon; when down, every 3 s
-            _nextServerCheck = Time.unscaledTime + (_serverOk ? (_healthFailures > 0 ? 1f : 5f) : 3f);
+            // while all is well, a light check every 5 s; right after a miss, look again soon; when down, every 3 s;
+            // at start and while the server loads, every second (the loading screen follows it)
+            _nextServerCheck = Time.unscaledTime + (!_ready || _starting != null ? 1f
+                : _serverOk ? (_healthFailures > 0 ? 1f : 5f) : 3f);
         }
     }
 
@@ -562,12 +606,27 @@ public class PointCloudScene : MonoBehaviour
         // running: its failure would tell us anyway, and a busy server could answer /health late.
         if (_onDevice == null && Time.unscaledTime >= _nextServerCheck && EdgeRequests == 0 && !_busy)
             _ = CheckServer();
-        if (_panel != null && Time.unscaledTime >= _nextPanelUpdate)
+        if (!_ready && StartupDone)
+            MarkReady();
+        if (_loading != null && !_ready && Time.unscaledTime >= _nextLoadingUpdate)
         {
-            _nextPanelUpdate = Time.unscaledTime + 0.25f;
-            _panel.SetText(StatusText());
+            _nextLoadingUpdate = Time.unscaledTime + 0.25f;
+            _loading.Show(LoadingTitle, Time.realtimeSinceStartupAsDouble, StartupSteps(), LoadingFooter());
         }
-        if (mode == Mode.OnDemand && _loaded && Time.unscaledTime >= _nextCheck)
+        if (_panel != null)
+        {
+            var showPanel = _loading == null;  // the loading screen says it all meanwhile
+            if (_panel.gameObject.activeSelf != showPanel)
+                _panel.gameObject.SetActive(showPanel);
+            if (showPanel && Time.unscaledTime >= _nextPanelUpdate)
+            {
+                _nextPanelUpdate = Time.unscaledTime + 0.25f;
+                _panel.SetText(StatusText());
+            }
+        }
+        // With the edge server nothing is asked for (and no wait is counted) before the start is over; the model on the
+        // headset keeps its old behaviour: objects in view wait for it, their wait counted from when they came into view
+        if (mode == Mode.OnDemand && _loaded && (_ready || _onDevice != null) && Time.unscaledTime >= _nextCheck)
         {
             _nextCheck = Time.unscaledTime + checkIntervalSeconds;
             OnDemandStep();
@@ -881,6 +940,198 @@ public class PointCloudScene : MonoBehaviour
         });
     }
 
+    // ------------------------------------------------------------------ start (loading screen)
+    /// <summary>The edge answers and has prepared the room's sketches (/health preparing 0).</summary>
+    bool EdgePrepared => _serverOk && (_health == null || _health.preparing <= 0);
+
+    /// <summary>The start is over: the objects can be served. With the edge: it has its model and the room's sketches
+    /// (in split mode also the decoder on the headset is loaded); with an edge that does not answer at all (not even
+    /// "starting") the reserve, once ready, goes on by itself as when the edge is lost later. On the headset alone: its
+    /// model is loaded (or failed: the status panel says why).</summary>
+    bool StartupDone
+    {
+        get
+        {
+            if (!_loaded)
+                return false;
+            if (_onDevice != null)
+                return _onDevice.State != OnDeviceReconstructor.Status.Loading;
+            if (EdgePrepared)
+                return !(_split && _reserve != null && _reserve.State == OnDeviceReconstructor.Status.Loading);
+            return ReserveReady && _starting == null && !_serverOk && _healthFailures >= 5;
+        }
+    }
+
+    void MarkReady()
+    {
+        _ready = true;
+        var now = Time.realtimeSinceStartupAsDouble;
+        foreach (var t in _stepTimes.Values)
+            if (t[1] < 0)
+                t[1] = now;
+        var steps = StartupSteps();
+        Debug.Log($"[PointCloudScene] ready after {now:F1} s from the app's start: " + string.Join(", ",
+            steps.Select(st => FormattableString.Invariant($"{st.Title} {st.Seconds:F1} s"))));
+        if (_loading != null)
+        {
+            if (_onDevice != null && _onDevice.State == OnDeviceReconstructor.Status.Failed)
+                _loading.Finish("Il modello sul visore non è partito", steps, 8f);
+            else if (_onDevice == null && !EdgePrepared)
+                _loading.Finish("Il server Edge non risponde: le mesh le genera il visore", steps, 3f);
+            else
+                _loading.Finish("Pronto: guarda gli oggetti della stanza", steps);
+        }
+        _ = FetchConditionsAsync();  // held back while the edge's encoder was busy with the room
+    }
+
+    string LoadingTitle => _onDevice != null ? "Preparazione del modello sul visore" : "Preparazione della scena";
+
+    /// <summary>When a step started and ended (realtimeSinceStartup), from what Update saw: started is the first time
+    /// it was in progress, ended the first time it was done.</summary>
+    double StepSeconds(string key, LoadingScreen.StepState state)
+    {
+        var now = Time.realtimeSinceStartupAsDouble;
+        if (!_stepTimes.TryGetValue(key, out var t))
+        {
+            if (state == LoadingScreen.StepState.Pending)
+                return -1;
+            _stepTimes[key] = t = new[] { now, -1.0 };
+        }
+        if (state == LoadingScreen.StepState.Done && t[1] < 0)
+            t[1] = now;
+        return state == LoadingScreen.StepState.Done ? t[1] - t[0] : now - t[0];
+    }
+
+    LoadingScreen.Step MakeStep(string key, string title, LoadingScreen.StepState state, string detail = "",
+                                string why = "", float progress = -1f, string note = "")
+    {
+        return new LoadingScreen.Step
+        {
+            Title = title, State = state, Detail = detail, Why = why, Progress = progress, Note = note,
+            Seconds = StepSeconds(key, state)
+        };
+    }
+
+    static LoadingScreen.StepState StateOf(bool done, bool current) =>
+        done ? LoadingScreen.StepState.Done : current ? LoadingScreen.StepState.Current : LoadingScreen.StepState.Pending;
+
+    /// <summary>OnDeviceReconstructor.Info, in the loading screen's words.</summary>
+    static string Italian(string info)
+    {
+        if (string.IsNullOrEmpty(info) || info == "loading")
+            return "apertura del pacchetto del modello";
+        if (info == "loading the encoder")
+            return "lettura dei pesi dell'encoder nella memoria del visore";
+        if (info == "loading the decoder")
+            return "lettura dei pesi del decoder nella memoria del visore";
+        if (info.StartsWith("encoding the sketch of "))
+            return "encoding dello schizzo di " + info.Substring("encoding the sketch of ".Length);
+        if (info.StartsWith("encoding the points of "))
+            return "encoding dei punti di " + info.Substring("encoding the points of ".Length);
+        return info;
+    }
+
+    /// <summary>The steps of the start, as the loading screen shows them.</summary>
+    List<LoadingScreen.Step> StartupSteps()
+    {
+        var steps = new List<LoadingScreen.Step>
+        {
+            MakeStep("scene", "Stanza letta sul visore",
+                     _sceneError != null ? LoadingScreen.StepState.Failed : StateOf(_loaded, true),
+                     _sceneError ?? "oggetti, punti e schizzi della stanza")
+        };
+        if (_onDevice != null)
+        {
+            var s = _onDevice.Settings;
+            var failed = _onDevice.State == OnDeviceReconstructor.Status.Failed;
+            var step = MakeStep("device", $"{s.Display} caricato sul visore",
+                failed ? LoadingScreen.StepState.Failed
+                    : StateOf(_onDevice.State == OnDeviceReconstructor.Status.Ready, _loaded),
+                failed ? _onDevice.Info : Italian(_onDevice.Info),
+                "Senza server Edge il visore genera le mesh da solo: prima legge i pesi del modello " +
+                $"({s.backend.ToUpperInvariant()} {s.precision}) dalla sua memoria, una volta sola.");
+            steps.Add(step);
+            return steps;
+        }
+
+        var answered = _serverOk || _starting != null || _lastStarting != null || _health != null;
+        var label = !string.IsNullOrEmpty(_health?.label) ? _health.label
+            : !string.IsNullOrEmpty(_lastStarting?.label) ? _lastStarting.label : "Modello";
+        steps.Add(MakeStep("reach", "Collegamento al server Edge", StateOf(answered, true),
+            $"nessuna risposta da {EffectiveServerUrl}" + (_healthFailures > 0 ? $" ({_serverInfo})" : ""),
+            "Il server si sta avviando sul PC (pochi secondi), oppure il visore e il PC non sono sulla stessa rete."));
+
+        // the model: only seen loading when the app was there before the server was ready
+        var modelDone = _serverOk || (_health != null && _starting == null);
+        var device = (!string.IsNullOrEmpty(_starting?.device) ? _starting.device : _health?.device) ?? "";
+        var on = device.StartsWith("cuda") ? "sulla GPU" : device == "cpu" ? "sulla CPU" : "";
+        string detail = "", why = "";
+        if (_starting != null)
+            switch (_starting.phase)
+            {
+                case "writing_package":
+                    detail = "prima volta su questo PC: il server scrive il pacchetto del modello";
+                    why = "Lo scrive una volta sola (circa un minuto): dalle prossime volte parte subito.";
+                    break;
+                case "references":
+                    detail = "lettura delle nuvole di riferimento della stanza";
+                    why = "Servono a misurare l'accuratezza di ogni mesh generata.";
+                    break;
+                case "starting_api":
+                    detail = "apertura del servizio";
+                    break;
+                default:
+                    detail = $"lettura dei pesi e copia {on}".TrimEnd();
+                    why = "Succede una volta sola, all'avvio del server: poi ogni oggetto trova il modello già in memoria.";
+                    break;
+            }
+        var modelStep = MakeStep("model", $"{label} caricato sul server Edge", StateOf(modelDone, answered && !modelDone),
+                                 detail, why, -1f, _starting?.detail ?? "");
+        if (_starting != null)
+            modelStep.Seconds = _starting.elapsed_s;  // the server's own clock: it may have started before the app
+        else if (modelDone && _lastStarting != null)
+            modelStep.Seconds = _lastStarting.elapsed_s;  // as last seen while it loaded
+        if (modelDone && _lastStarting == null)
+            modelStep.Seconds = -1;  // it was ready before the app asked
+        steps.Add(modelStep);
+
+        // the room's sketches, prepared once on the edge (MeshInPainting with --batch)
+        if (_preparingTotal > 0 || (_health != null && _health.preparing > 0))
+        {
+            var total = Math.Max(_preparingTotal, _health?.preparing ?? 0);
+            var left = _health?.preparing ?? total;
+            var done = total - left;
+            steps.Add(MakeStep("sketches", "Schizzi della stanza preparati sul server", StateOf(EdgePrepared, modelDone),
+                $"{done} di {total}: ogni schizzo passa nell'encoder di immagini e il modello ne prepara l'inizio",
+                "Fatto ora, ogni oggetto che guardi comincia a comparire subito, senza aspettare l'encoder.",
+                total > 0 ? (float)done / total : -1f));
+        }
+
+        if (_split && _reserve != null)
+        {
+            var failed = _reserve.State == OnDeviceReconstructor.Status.Failed;
+            steps.Add(MakeStep("decoder", $"Decoder sul visore ({_reserve.Settings.Display})",
+                failed ? LoadingScreen.StepState.Failed
+                    : StateOf(_reserve.State == OnDeviceReconstructor.Status.Ready, _loaded),
+                failed ? _reserve.Info : Italian(_reserve.Info),
+                "In questa modalità il server Edge fa solo l'encoding degli schizzi: le mesh le genera il visore."));
+        }
+        return steps;
+    }
+
+    /// <summary>A line under the steps: what the headset does meanwhile, when it is not a step of its own.</summary>
+    string LoadingFooter()
+    {
+        if (_onDevice != null || _split || _reserve == null)
+            return "";
+        return _reserve.State switch
+        {
+            OnDeviceReconstructor.Status.Ready => "Riserva sul visore pronta: se il server Edge si perde, il visore continua da solo.",
+            OnDeviceReconstructor.Status.Loading => $"Intanto il visore carica la sua riserva ({Italian(_reserve.Info)}).",
+            _ => ""
+        };
+    }
+
     string StatusText()
     {
         var sb = new StringBuilder();
@@ -897,6 +1148,9 @@ public class PointCloudScene : MonoBehaviour
                     $"({Time.realtimeSinceStartup:F0} s)\n",
                 _ => $"On the headset <color=#ff6060>FAILED</color> {_onDevice.Settings.Label}\n<size=80%>{_onDevice.Info}</size>\n"
             });
+        else if (_starting != null)
+            sb.Append($"Edge <color=#ffd760>STARTING</color> {EffectiveServerUrl} ({_starting.elapsed_s:F0} s)\n" +
+                      $"<size=80%>{_starting.detail}</size>\n");
         else
             sb.Append(_serverOk
                 ? $"Edge <color=#70ff70>OK</color> {EffectiveServerUrl} ({_serverInfo})\n" + (!_split ? "" :

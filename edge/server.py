@@ -16,7 +16,8 @@ Run from the repository root:
 Interactive API docs (try every endpoint from the browser): http://127.0.0.1:8000/docs
 
 Protocol
-    GET  /health                          JSON: backend, model, device, requests served
+    GET  /health                          JSON: backend, model, device, requests served. While the model loads: HTTP 503
+                                          {"status": "starting", "phase", "detail", "elapsed_s"} (edge/startup.py)
     POST /reconstruct?format=xyz|xyzn     body = little-endian float32, N x 3 (xyz) or N x 6 (xyz + normals)
          &object_id=<label>&seed=<int>    -> 200 model/gltf-binary, or JSON {"detail": ...} with 4xx/5xx
     POST /reconstruct?format=sketch       body = a sketch image (PNG, black strokes on white; MeshPad, MeshInPainting,
@@ -89,6 +90,7 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 import numpy as np
 
 from edge import ROOT  # also puts models/ on sys.path for the mesh_wrappers imports below
+from edge.startup import StartupStatus
 from edge.reconstruction import (BatchedSketchBackend, ClassicalBackend, MockBackend, ModelBackend, PassesBackend,
                                  Reconstruction, ReconstructionError, decode_points, decode_sketch, encode_points,
                                  export_glb)
@@ -541,11 +543,29 @@ def main(argv=None) -> int:
     import uvicorn
 
     args = parse_args(argv)
+    # the port is taken at once: until the app below exists /health answers 503 "starting" with what is being loaded
+    # (the headset's loading screen), and another server already on this port is found now, not after the model
     try:
-        backend = make_backend(args, log=lambda m: print(m, flush=True))
+        startup = StartupStatus(args.host, args.port, backend=args.backend, model=args.model,
+                                device=args.device).start()
+    except OSError as e:
+        print(f"[edge] cannot start: port {args.port} on {args.host} is not free ({e}): is another edge server "
+              f"running?", file=sys.stderr)
+        return 1
+
+    def log(message: str) -> None:
+        print(message, flush=True)
+        startup.note(message)
+
+    try:
+        backend = make_backend(args, log=log)
     except RuntimeError as e:
         print(f"[edge] cannot start: {e}", file=sys.stderr)
+        startup.close()
         return 1
+    except BaseException:
+        startup.close()
+        raise
     if hasattr(backend, "prefetch"):  # the scene is known: its sketches encoded now, in the background
         sketches = sorted((SCENES / args.scene).glob("*_sketch.png"))
         if sketches:
@@ -572,6 +592,7 @@ def main(argv=None) -> int:
         print(f"[edge] serving only: {', '.join(sorted(objects))} (other objects are refused at once)", flush=True)
     references = None
     if not args.no_quality:
+        startup.set("references", f"reference clouds of '{args.scene}'")
         references = load_references(SCENES / args.scene) or None
         if references:
             print(f"[edge] accuracy measured for the objects of '{args.scene}': {', '.join(references)}", flush=True)
@@ -580,8 +601,10 @@ def main(argv=None) -> int:
                   f"(build them with: python data/scenes/build_scene.py)", flush=True)
     if args.save_meshes:
         print(f"[edge] meshes saved in {args.save_meshes}", flush=True)
+    startup.set("starting_api")
     app = create_app(backend, log_csv=log_csv, objects=objects, references=references, save_meshes=args.save_meshes)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=False)
+    server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info", access_log=False))
+    server.run(sockets=[startup.handover()])  # the same listening socket: nobody finds the port closed meanwhile
     return 0
 
 

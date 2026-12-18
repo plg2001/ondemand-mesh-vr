@@ -91,9 +91,16 @@ public class EdgeClient
         public bool condition;     // POST /condition gives the encoder's output, for the model on the headset (reserve)
         public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated (MeshInPainting, --batch)
         public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
+        public int preparing_total;  // sketches the server was given to prepare at start (preparing counts down from it)
+        public string device = "";   // where the model runs (cuda, cpu)
+        // only while status is "starting" (HTTP 503, edge/startup.py): what the server is loading
+        public string phase = "";    // loading_model | writing_package | references | starting_api
+        public string detail = "";   // the server's last log line about it
+        public float elapsed_s;      // seconds since the server's process started
     }
 
-    /// <summary>GET /health with a short timeout. Returns (reachable, "backend/model" or the error, the answer).</summary>
+    /// <summary>GET /health with a short timeout. Returns (reachable, "backend/model" or the error, the answer). A server
+    /// still loading its model is not reachable yet but gives its answer (status "starting", phase, detail).</summary>
     public async Task<(bool ok, string info, Health health)> HealthAsync(int timeoutSeconds = 3)
     {
         using var request = UnityWebRequest.Get($"{BaseUrl}/health");
@@ -109,7 +116,20 @@ public class EdgeClient
             return (false, e.Message, null);
         }
         if (request.result != UnityWebRequest.Result.Success)
+        {
+            // a server that is still loading its model answers 503 with what it is doing (status "starting")
+            if (request.responseCode == 503)
+                try
+                {
+                    var starting = JsonUtility.FromJson<Health>(request.downloadHandler?.text ?? "");
+                    if (starting != null && starting.status == "starting")
+                        return (false, "starting", starting);
+                }
+                catch (ArgumentException)
+                {
+                }
             return (false, request.error, null);
+        }
         try
         {
             var h = JsonUtility.FromJson<Health>(request.downloadHandler.text);

@@ -221,6 +221,55 @@ def test_every_server_link_brings_the_app_back_to_the_edge_server(monkeypatch):
         assert not _restarts(headset), argv  # the app was not running: nothing to restart
 
 
+WLAN0 = ("10: wlan0    inet 192.168.1.40/24 brd 192.168.1.255 scope global wlan0\\       "
+         "valid_lft forever preferred_lft forever")  # the Quest 2's `ip -4 -o addr show wlan0`
+
+
+class _HeadsetOnWifi(_Headset):
+    def __init__(self, wlan0=WLAN0, **kw):
+        super().__init__(**kw)
+        self.wlan0 = wlan0
+
+    def run(self, *args, timeout=60):
+        if args[:2] == ("shell", "ip"):
+            import subprocess
+            self.calls.append(args)
+            return subprocess.CompletedProcess(args, 0, self.wlan0 + "\n", "")
+        return super().run(*args, timeout=timeout)
+
+
+def test_wifi_gives_the_headset_this_pc_address_on_its_network(monkeypatch):
+    # 18 Dec 2026: a VPN owned the default route, the headset was given the VPN's address and found no server
+    monkeypatch.setattr(quest, "lan_ipv4_addresses", lambda: ["10.8.0.6", "192.168.1.20"])
+    override = f"{quest.app_files_dir(PACKAGE)}/{quest.OVERRIDE_FILE}"
+    headset = _HeadsetOnWifi(running=False)
+    assert quest.cmd_wifi(headset, quest.build_parser().parse_args(["wifi"])) == 0
+    assert headset.files[override].strip() == "http://192.168.1.20:8000"
+    headset = _HeadsetOnWifi(wlan0="", running=False)  # the headset has no Wi-Fi address: the default route's, as before
+    assert quest.cmd_wifi(headset, quest.build_parser().parse_args(["wifi"])) == 0
+    assert headset.files[override].strip() == "http://10.8.0.6:8000"
+    headset = _HeadsetOnWifi(running=False)  # --ip still wins (a server on another PC)
+    assert quest.cmd_wifi(headset, quest.build_parser().parse_args(["wifi", "--ip", "192.168.1.50"])) == 0
+    assert headset.files[override].strip() == "http://192.168.1.50:8000"
+
+
+def test_wifi_session_gives_the_headset_this_pc_address_on_its_network(monkeypatch):
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_mode(adb, package, restart=True):
+        raise Reached  # the address is written: far enough
+
+    monkeypatch.setattr(quest, "lan_ipv4_addresses", lambda: ["10.8.0.6", "192.168.1.20"])
+    monkeypatch.setattr(quest, "use_edge_server", server_mode)
+    headset = _HeadsetOnWifi()
+    with pytest.raises(Reached):
+        quest.cmd_session(headset, quest.build_parser().parse_args(["session", "wifi"]))
+    assert headset.files[f"{quest.app_files_dir(PACKAGE)}/{quest.OVERRIDE_FILE}"].strip() == "http://192.168.1.20:8000"
+
+
 def test_sessions_set_where_the_meshes_are_generated(monkeypatch):
     import pytest
 
@@ -302,26 +351,29 @@ def test_session_waits_for_a_server_that_is_still_starting(monkeypatch):
     assert not quest.wait_for_server("http://edge", 30) and 30 <= now[0] < 40  # no process to watch: the time only
 
 
-def test_session_closes_the_app_while_the_server_gets_ready(monkeypatch, tmp_path):
-    """An app left open (EdgeControl's «Installa e avvia» opens it) would ask for the objects in view as soon as the
-    server answers, before the sketches are ready, and then be restarted: the session closes it first."""
+def test_session_restarts_the_app_before_the_server_gets_ready(monkeypatch, tmp_path):
+    """The app is restarted before the server starts (it reads the server address at start): its loading screen shows
+    what the server is doing (loading the model, encoding the scene's sketches) and it asks for no object meanwhile."""
     import pytest
 
     class Reached(Exception):
         pass
 
     def server_starts(cmd, **kw):
+        launched.append(len(headset.calls))
         raise Reached
 
     monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path)
     monkeypatch.setattr(quest, "clock_offset", lambda adb: None)
     monkeypatch.setattr(quest, "server_answers", lambda url: False)
     monkeypatch.setattr(quest.subprocess, "Popen", server_starts)
-    for options, closed in (([], 1), (["--no-restart"], 0)):  # --no-restart: the app is left alone
-        headset = _Headset()
+    for options, restarted in (([], 1), (["--no-restart"], 0)):  # --no-restart: the app is left alone
+        headset, launched = _Headset(), []
         with pytest.raises(Reached):
             quest.cmd_session(headset, quest.build_parser().parse_args(["session", "usb", *options]))
-        assert len(_restarts(headset)) == closed, options
+        assert len(_restarts(headset)) == restarted, options
+        started = [i for i, c in enumerate(headset.calls) if c[1:2] == ("monkey",)]
+        assert len(started) == restarted and all(i < launched[0] for i in started), options  # before the server
 
 
 def test_the_app_on_the_headset_is_compared_with_this_folders_apk(tmp_path):

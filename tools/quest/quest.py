@@ -48,6 +48,7 @@ import argparse
 import csv
 import datetime as dt
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -273,16 +274,43 @@ def cmd_usb(adb: Adb, args) -> int:
     return serve(args, "127.0.0.1") if args.serve else 0
 
 
-def cmd_wifi(adb: Adb, args) -> int:
+def headset_network(adb: Adb) -> Optional[ipaddress.IPv4Network]:
+    """The headset's Wi-Fi network (wlan0's address and prefix), None when it has none or adb cannot tell."""
+    m = re.search(r"\binet (\d{1,3}(?:\.\d{1,3}){3})/(\d{1,2})\b", adb.shell("ip", "-4", "-o", "addr", "show", "wlan0"))
+    try:
+        return ipaddress.ip_network(f"{m.group(1)}/{m.group(2)}", strict=False) if m else None
+    except ValueError:
+        return None
+
+
+def address_for_headset(adb: Optional[Adb], args) -> Optional[str]:
+    """This PC's address to give the headset over Wi-Fi: --ip, else the one on the headset's Wi-Fi network (asked over
+    the cable), else the default route's. A VPN or a virtual adapter may own the default route: on 18 Dec 2026 the
+    headset was given a VPN's address and found no server. None, with a message, when the PC has none."""
+    if args.ip:
+        return args.ip
     addresses = lan_ipv4_addresses()
-    if not addresses and not args.ip:
+    if not addresses:
         print("No local network address found: is this PC connected to the Wi-Fi / LAN?")
-        return 1
-    ip = args.ip or addresses[0]
-    if len(addresses) > 1 and not args.ip:
-        print(f"This PC has several addresses ({', '.join(addresses)}): using {ip}. Use --ip to choose another.")
-    url = f"http://{ip}:{args.port}"
+        return None
+    network = headset_network(adb) if adb is not None else None
+    on_network = [ip for ip in addresses if network is not None and ipaddress.ip_address(ip) in network]
+    ip = (on_network or addresses)[0]
+    if network is not None and not on_network:
+        print(f"The headset is on {network} and none of this PC's addresses is ({', '.join(addresses)}): are they on "
+              f"the same Wi-Fi? Using {ip}. Use --ip to choose another.")
+    elif len(addresses) > 1:
+        where = f", the one on the headset's network {network}" if on_network else ""
+        print(f"This PC has several addresses ({', '.join(addresses)}): using {ip}{where}. Use --ip to choose another.")
+    return ip
+
+
+def cmd_wifi(adb: Adb, args) -> int:
     state, _ = adb.device()
+    ip = address_for_headset(adb if state == "device" else None, args)
+    if ip is None:
+        return 1
+    url = f"http://{ip}:{args.port}"
     if state == "device":
         if not write_server_address(adb, url):
             return 1
@@ -1252,13 +1280,9 @@ def cmd_session(adb: Adb, args) -> int:
         host, url = "127.0.0.1", local
         print(f"link: USB cable (adb reverse), the app uses {url}")
     else:
-        addresses = lan_ipv4_addresses()
-        if not addresses and not args.ip:
-            print("No local network address found: is this PC connected to the Wi-Fi / LAN?")
+        ip = address_for_headset(adb, args)
+        if ip is None:
             return 1
-        ip = args.ip or addresses[0]
-        if len(addresses) > 1 and not args.ip:
-            print(f"This PC has several addresses ({', '.join(addresses)}): using {ip}. Use --ip to choose another.")
         url = f"http://{ip}:{args.port}"
         if not write_server_address(adb, url):  # also removes the USB tunnel
             return 1
@@ -1288,12 +1312,15 @@ def cmd_session(adb: Adb, args) -> int:
     if server_offset_start is not None:
         print(f"server clock - PC clock: {server_offset_start:+.2f} s (stored; the summary corrects for it)")
 
-    # 2. server, with a log of its own when this session starts it. An app left open would ask it for objects as soon as
-    # it answers, before the sketches are ready: it is closed now and opened at step 3
+    # 2. server, with a log of its own when this session starts it. The app is restarted now (it reads the server
+    # address at start): its loading screen shows what the server is doing (loading the model, encoding the scene's
+    # sketches) and it asks for no object before the server is ready. On the headset alone it starts at step 3
+    started_early = not args.no_restart and not ondevice
     if not args.no_restart:
         adb.shell("am", "force-stop", package)
-        if not ondevice:
-            print("App closed on the headset: it opens by itself when the edge server is ready.")
+        if started_early:
+            start_app(adb, package)
+            print("App started on the headset: until the edge server is ready it shows what the server is doing.")
     server_log, outage = dest / "edge_requests.csv", None
     if remote or ondevice:
         pass  # running on the other PC, or no server at all
@@ -1317,12 +1344,9 @@ def cmd_session(adb: Adb, args) -> int:
     if outage is None and args.edge_off_after is not None:
         print("Note: --edge-off-after is ignored, this session did not start the server.")
 
-    if not ondevice and not wait_for_sketches(remote or local):
-        print("Some sketches are not ready yet: their objects will wait for the edge server's image encoder.")
-    info = {} if ondevice else server_health(remote or local)  # what serves it: at the end it may be off
-
-    # 3. fps, then a fresh start of the app (it reads the server address at start)
-    started = time.time()
+    # 3. fps and the app's progress lines from here: the app started at step 2 asks for the objects in view as soon as
+    # the server has prepared the scene's sketches, which may come a moment before this script sees it (the report
+    # keeps the rows after `started` only, as before)
     def relink() -> None:  # a restarted USB link also loses the tunnel to the server
         if args.link == "usb":
             adb.run("wait-for-device", timeout=120)
@@ -1346,7 +1370,15 @@ def cmd_session(adb: Adb, args) -> int:
     set_wear_sensor(adb, on=False)
     print("Wear sensor off until the end of the session: the headset keeps running when put down "
           "(leave it facing the objects).")
-    if not args.no_restart:
+
+    if not ondevice and not wait_for_sketches(remote or local):
+        print("Some sketches are not ready yet: the app keeps showing what the edge server is doing until they "
+              "are.")
+    info = {} if ondevice else server_health(remote or local)  # what serves it: at the end it may be off
+
+    # 4. the session: on the headset alone, a fresh start of the app now
+    started = time.time()
+    if not args.no_restart and not started_early:
         start_app(adb, package, restart=True)
         print("App restarted on the headset.")
     print("\nPut on the headset and look around the room: first all objects in view, then away and back.")
@@ -1385,7 +1417,7 @@ def cmd_session(adb: Adb, args) -> int:
     set_wear_sensor(adb, on=True)
     print("Wear sensor back on.")
 
-    # 4. results
+    # 5. results
     offset_end = clock_offset(adb)
     server_offset_end = server_clock_offset(remote) if remote else None
     if remote:

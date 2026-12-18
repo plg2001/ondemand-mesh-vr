@@ -325,6 +325,14 @@ python -m edge.server --no-quality                          # no accuracy measur
 ```
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
+- **While it starts** the server already holds its port (`edge/startup.py`): `/health` answers HTTP 503 with
+  `{"status": "starting", "phase", "detail", "elapsed_s"}` (phases `loading_model`, `writing_package`, `references`,
+  `starting_api`) until the model is loaded, then the same socket goes to uvicorn. Clients that wait for a 200 keep
+  waiting; the headset shows the phase on its **loading screen**: the app (`LoadingScreen.cs`) lists the steps of the
+  start (room read, Edge reached, model loaded on the Edge, the room's sketches prepared on it, `k of n` from /health
+  `preparing` / `preparing_total`; on the headset alone: its model loading), what the current one is doing and why the
+  user waits, and asks for no object before the Edge is ready. `quest.py session usb|wifi` therefore opens the app at
+  once instead of after the server.
 - The **mock** backend is for developing the protocol on the PC: it answers within a few ms with the convex hull of
   the points, at the same position and size as the object. The **model** backend loads the network only once at
   startup and reuses it for every request.
@@ -443,7 +451,7 @@ build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/Q
 | `check` | headset connected and authorised? Android recent enough? app installed? | Visore → Controllo completo |
 | `install --run` | installs `Builds\OnDemandMeshVR.apk` (built by Unity) on the headset and starts it | Visore → Installa e avvia |
 | `usb --serve` | the headset reaches the server **through the cable** (`adb reverse`), then starts the server | Sessione → Server Edge, Cavo USB, Avvia solo il server |
-| `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi | Sessione → Server Edge, Wi-Fi, Avvia solo il server |
+| `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi; the address is the PC's one on the headset's Wi-Fi network (asked over the cable: a VPN may own the default route), `--ip` chooses another | Sessione → Server Edge, Wi-Fi, Avvia solo il server |
 | `logs` | the Console of the app on the headset, live | Visore → Log Unity dal vivo |
 | `pull` | copies the timing CSVs from the headset to `benchmarks/results/quest/<date_time>/` | Visore or Risultati → Copia i CSV |
 | `session usb` / `session wifi` | a complete measured session: the app updated when the headset has another build than this folder's, link, server with its own log, app restart, fps recorded from the headset; on Enter it copies everything to `benchmarks/results/quest/<date_time>_usb` (or `_wifi`) and writes `summary.md` | Sessione → Server Edge, Avvia sessione, then Termina e salva |

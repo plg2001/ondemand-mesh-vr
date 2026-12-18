@@ -550,6 +550,7 @@ class PassesBackend:
         self._conds: dict = {}  # sha1 of the strokes -> condition embeddings
         self.encode_s: dict = {}  # and the seconds its encoding took
         self._preparing, self._preparing_lock = 0, threading.Lock()  # prefetch: sketches not ready yet
+        self._prefetched = 0  # and how many it was given (the headset shows k of n)
         try:
             self.engine = PassEngine(folder, device, rows=int(max_batch))
         except ValueError as e:
@@ -579,7 +580,7 @@ class PassesBackend:
         """For /health: sequences being generated now, requests waiting for a place, sketches already encoded, and
         those of the scene still to be prepared in the background (prefetch)."""
         return {"generating": self.worker.running, "waiting": self.worker.waiting(), "conditions": len(self._conds),
-                "preparing": self._preparing}
+                "preparing": self._preparing, "preparing_total": self._prefetched}
 
     def close(self) -> None:
         self.worker.close()
@@ -640,6 +641,7 @@ class PassesBackend:
 
         pngs = list(pngs)
         add(len(pngs))
+        self._prefetched += len(pngs)
         threading.Thread(target=run, name="sketch-prefetch", daemon=True).start()
 
     def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None) -> Reconstruction:
