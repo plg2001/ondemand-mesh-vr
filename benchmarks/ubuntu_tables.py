@@ -187,7 +187,7 @@ def per_model(name: str, kind: str, d: dict) -> Table:
 
 def compare(models: dict, field: str, title: str, fmt: str, note: str) -> Table:
     names = list(models)
-    t = Table(title, ["Oggetto", *[f"{n} ({KIND_NAME[models[n]['kind']]})".replace(" (punti) (punti)", " (punti)")
+    t = Table(title, ["Oggetto", *[f"{n} ({KIND_NAME[models[n]['kind']]})".replace(" (punti) (punti)", " (punti)").replace(" (punti veri) (punti)", " (punti veri)")
                                    .replace(" (schizzo) (schizzo)", " (schizzo)") for n in names]],
               [""] + [fmt] * len(names), [note])
     # only objects that ended in a mesh: a run cut by the time limit would pass its limit off as a time
@@ -215,6 +215,23 @@ def summary(models: dict) -> Table:
               _stat([r["tokens"] for r in rows]), _stat([r["toks"] for r in rows]), _stat([r["step_ms"] for r in rows]),
               _stat([r["tri"] for r in rows]), _stat([r["f"] for r in rows], statistics.fmean),
               sum(r["trunc"] for r in rows), _stat([r["vram"] for r in rows], max))
+    return t
+
+
+OBJ_COLS = ["Modello", "Ingresso", "Esito", "Encoding [s]", "Prefill [s]", "Decoding [s]", "Token", "Passo [ms]",
+            "Token/s", "Totale [s]", "Triangoli", "F-score", "Precisione", "Richiamo"]
+OBJ_FMTS = ["", "", "", ".2f", ".2f", ".1f", ".0f", ".1f", ".1f", ".1f", ".0f", ".2f", ".2f", ".2f"]
+
+
+def per_object(key: str, models: dict) -> Table:
+    t = Table(f"Oggetto: {LABELS[key]}", OBJ_COLS, OBJ_FMTS,
+              ["Totale = tempo del server (modelli a punti) o della generazione (schizzi). Token/s = token / decoding. "
+               "Limite token = sequenza fermata a 10083 token, mesh incompleta. F-score all'1% della diagonale."])
+    for n, d in models.items():
+        r = next((x for x in d["rows"] if x["key"] == key), None)
+        if r:
+            t.add(n, "punti veri" if n.endswith("(punti veri)") else KIND_NAME[d["kind"]], r["status"] + (" (limite token)" if r["trunc"] else ""), r["enc"], r["pre"],
+                  r["dec"], r["tokens"], r["step_ms"], r["toks"], r["total"], r["tri"], r["f"], r["prec"], r["rec"])
     return t
 
 
@@ -288,6 +305,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("dir", type=Path, help="a ubuntu3090_<timestamp> folder")
     ap.add_argument("--baseline", type=Path, default=DEFAULT_BASELINE, help="MeshInPainting sketch run on another GPU")
+    ap.add_argument("--extra", type=Path, help="a run with --true-points (mav2 / mip_pc): added as 'punti veri' rows")
     args = ap.parse_args(argv)
 
     models = {}
@@ -297,11 +315,18 @@ def main(argv=None) -> int:
             models[name] = {**d, "kind": kind}
         else:
             print(f"  {name}: no results in {args.dir / folder}", file=sys.stderr)
+    if args.extra:
+        for folder, kind, name in MODELS:
+            if folder in ("mav2", "mip_pc"):
+                d = load(args.extra / folder, kind)
+                if d:
+                    models[name.replace(" (punti)", "") + " (punti veri)"] = {**d, "kind": kind}
     if not models:
         print("no results found: nothing to write", file=sys.stderr)
         return 1
 
-    tables = [summary(models), by_input(models)]
+    tables = [per_object(k, models) for k in ORDER]
+    tables += [summary(models), by_input(models)]
     tables += [compare(models, "total", "Tempo totale per oggetto [s]", ".1f",
                        "Modelli a punti: tempo del server; schizzi: tempo della generazione. Righe vuote = oggetto non provato da quel modello."),
                compare(models, "f", "F-score per oggetto", ".2f", "F-score all'1% della diagonale contro la mesh originale."),

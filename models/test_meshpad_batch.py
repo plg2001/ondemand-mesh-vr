@@ -49,6 +49,8 @@ def main(argv=None) -> int:
     ap.add_argument("--dtype", default="fp16", choices=["fp16", "fp32"])
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--max-new-tokens", type=int, default=2000)
+    ap.add_argument("--all-objects", action="store_true", help="every object of demo_room's package (the twelve), not the six")
+    ap.add_argument("--out", type=Path, default=None, help="results folder (default benchmarks/results/meshpad_batch_<time>)")
     args = ap.parse_args(argv)
 
     import torch
@@ -63,6 +65,9 @@ def main(argv=None) -> int:
         print("no encoded sketches: python models/export_ondevice.py --scene demo_room")
         return 1
     conds_f = ondevice.SafetensorsFile(folder / cond_file["name"])
+    global OBJECTS
+    if args.all_objects:
+        OBJECTS = list(conds_f.names())
     conds = {oid: conds_f.tensor(oid).float() for oid in OBJECTS}
     gen = BatchedMeshPad(folder, device=args.device, dtype=args.dtype)
     gpu = torch.cuda.get_device_name(args.device) if args.device.startswith("cuda") else "cpu"
@@ -104,8 +109,8 @@ def main(argv=None) -> int:
               + ", ".join(f"{o} {ready[o]:.1f}" for o in OBJECTS)
               + (f", peak {peak:.0f} MB" if peak else "") + f", tokens as the first run: {same}/{len(OBJECTS)}")
 
-    out = ROOT / "benchmarks" / "results" / f"meshpad_batch_{time.strftime('%Y%m%d_%H%M%S')}"
-    out.mkdir(parents=True)
+    out = args.out or ROOT / "benchmarks" / "results" / f"meshpad_batch_{time.strftime('%Y%m%d_%H%M%S')}"
+    out.mkdir(parents=True, exist_ok=False)
     info = {"device": gpu, "dtype": args.dtype, "seed": args.seed, "max_new_tokens": args.max_new_tokens,
             "objects": OBJECTS, "runs": runs}
     (out / "results.json").write_text(json.dumps(info, indent=2), encoding="utf-8")

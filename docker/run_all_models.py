@@ -27,7 +27,15 @@ CRITICAL = {"gpu"}  # a step whose failure stops the run
 # only with --only: "points" repeats the point-cloud models with true and estimated normals (long); "mav2_true" and
 # "mip_pc_true" run those two models on 8192 surface points with the true normals (instead of the sparse cloud with
 # normals estimated by the server), to see whether their runaway generations (10083 tokens) come from the input
-OPTIONAL = {"points", "mav2_true", "mip_pc_true"}
+OPTIONAL = {"points", "mav2_true", "mip_pc_true", "export_mip", "export_meshpad", "paper_system", "paper_edge",
+            "paper_steps", "paper_check", "paper_meshpad_batch"}
+# --paper: the measurements of the paper on this GPU (most important first: the PC may be switched off). The paper_* steps
+# write to their own new folders (below); the others into the run's folder, next to system.json
+PAPER = ["gpu", "export_meshpad", "export_mip", "paper_system", "paper_edge", "paper_steps", "paper_check",
+         "paper_meshpad_batch", "mip", "meshpad", "mip_pc", "fastmesh", "mav2", "tables"]
+PAPER_EDGE = "benchmarks/results/paper_edge_rtx3090"
+PAPER_STEPS = "benchmarks/results/analisi_passaggi_rtx3090"
+PAPER_MESHPAD = "benchmarks/results/meshpad_batch_rtx3090"
 
 
 def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
@@ -67,6 +75,22 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
                       "--time-budget-s", budget, "--out", str(out / "mav2")],
         "mip_pc_true": [PY, "benchmarks/points_scene.py", "--model", "meshinpainting_pc", "--true-points",
                         "--device", "cuda", "--time-budget-s", budget, "--out", str(out / "mip_pc")],
+        # --paper: on-device packages with demo_room's sketches encoded (the decoder-only timings read them)
+        "export_meshpad": [PY, "models/export_ondevice.py", "--scene", "demo_room"],
+        "export_mip": [PY, "models/export_ondevice.py", "--model", "meshinpainting", "--scene", "demo_room"],
+        # GPU, driver, torch, precision next to every result of the paper run
+        "paper_system": [PY, "paper/scripts/system_info.py", str(out), PAPER_EDGE, PAPER_STEPS, PAPER_MESHPAD],
+        # Table 3: the room on the Edge, before (no --batch) and rows 1, 2, 4, 8, 12, three arrival patterns, 5 or 2 runs
+        # each; the meshes of the run are in <PAPER_EDGE>/_rows8/meshes (the .glb files, for the triangle-by-triangle check)
+        "paper_edge": [PY, "paper/scripts/edge_runs.py", "--out", PAPER_EDGE, "before", "rows1", "rows2", "rows4", "rows8",
+                       "rows12"],
+        # Figure 2: one decoder pass with 1, 2, 4, 8, 12 objects, eager and CUDA graph; + the old server's ms per step
+        "paper_steps": [PY, "paper/scripts/step_timing.py", "--out", PAPER_STEPS, "--before", f"{PAPER_EDGE}/before.json"],
+        # the pass engine's tokens against the reference on the 12 objects (the whole output is kept, see COPY_LOG)
+        "paper_check": [PY, "models/check_passes.py", "--rows", "8"],
+        # MeshPad one object at a time and all twelve together (MeshInPainting's: the paper_edge rows and the "mip" step)
+        "paper_meshpad_batch": [PY, "models/test_meshpad_batch.py", "--all-objects", "--groups", "1", "12",
+                                "--out", PAPER_MESHPAD],
         # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
         "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }
@@ -80,6 +104,7 @@ def main() -> int:
     ap.add_argument("--time-budget-s", default="180", help="cap on one generation, seconds")
     ap.add_argument("--label", default="ubuntu3090", help="results folder prefix")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--paper", action="store_true", help="the paper's measurements (use --label rtx3090_paper)")
     ap.add_argument("--dry-run", action="store_true", help="print the commands and stop")
     args = ap.parse_args()
 
@@ -88,7 +113,10 @@ def main() -> int:
     unknown = [s for s in (args.only or []) + args.skip if s not in plan]
     if unknown:
         ap.error(f"unknown step(s) {unknown}; available: {' '.join(plan)}")
-    chosen = [s for s in plan if (s in args.only if args.only is not None else s not in OPTIONAL) and s not in args.skip]
+    if args.paper:
+        chosen = [s for s in PAPER if s not in args.skip]
+    else:
+        chosen = [s for s in plan if (s in args.only if args.only is not None else s not in OPTIONAL) and s not in args.skip]
 
     for name in chosen:
         print(f"[{name}] {' '.join(plan[name])}")
@@ -106,6 +134,10 @@ def main() -> int:
             f.write(" ".join(plan[name]) + "\n\n")
             f.flush()
             code = subprocess.run(plan[name], cwd=ROOT, stdout=f, stderr=subprocess.STDOUT).returncode
+        if name == "paper_check":  # the complete output next to the other numbers of figure 2
+            dest = ROOT / PAPER_STEPS
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "check_passes.log").write_text(log.read_text(encoding="utf-8"), encoding="utf-8")
         seconds = round(time.time() - t0, 1)
         print(f"    {'ok' if code == 0 else 'FAILED (exit %d)' % code} in {seconds} s", flush=True)
         report.append({"step": name, "exit_code": code, "seconds": seconds, "log": log.name})

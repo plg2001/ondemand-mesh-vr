@@ -9,7 +9,10 @@ objects entered the view in the Quest 2 session of 13 December, so both servers 
 starts its own server and repeats every pattern. Nothing else may use the GPU: a guard kills the run as soon as Unity, a
 headset session or another Edge server shows up, and the results measured so far stay.
 
-Output: benchmarks/results/paper_edge_20261214/<configuration>.json, one entry per run, with every object's times."""
+Output: benchmarks/results/paper_edge_20261214/<configuration>.json, one entry per run, with every object's times.
+Another PC / GPU: ``--out benchmarks/results/paper_edge_rtx3090`` (a new folder; the one of 14 December is refused) also
+writes system.json there (GPU, driver, torch, precision); a configuration already measured in that folder is not repeated,
+so an interrupted run goes on where it stopped. The meshes of every run are in <out>/_<configuration>/meshes."""
 from __future__ import annotations
 
 import csv
@@ -37,6 +40,7 @@ OUT = ROOT / "benchmarks" / "results" / "paper_edge_20261214"
 TOUR = ROOT / "benchmarks" / "results" / "quest" / "20261213_153943_wifi"
 ENGINE = "--backend model --model meshinpainting --batch {}"
 CONFIGS = {  # name: (server arguments, streamed, {pattern: repetitions})
+    "rows12": (ENGINE.format(12), True, {"all": 5, "every2": 5, "tour": 5}),  # RTX 3090: 24 GB hold 12 rows
     "rows8": (ENGINE.format(8), True, {"all": 5, "every2": 5, "tour": 5}),
     "rows4": (ENGINE.format(4), True, {"all": 2, "every2": 2, "tour": 2}),
     "rows2": (ENGINE.format(2), True, {"all": 2, "every2": 2, "tour": 2}),
@@ -234,4 +238,16 @@ def main(names) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    argv = sys.argv[1:]
+    if "--out" in argv:
+        i = argv.index("--out")
+        OUT = Path(argv[i + 1]).resolve()
+        del argv[i:i + 2]
+        if OUT.name == "paper_edge_20261214":
+            raise SystemExit("that folder holds the published measurements: use another one")
+        import subprocess
+        subprocess.run([sys.executable, str(ROOT / "paper" / "scripts" / "system_info.py"), str(OUT)], check=False)
+    unknown = [n for n in argv if n not in CONFIGS]
+    if unknown:
+        raise SystemExit(f"unknown configuration(s) {unknown}; available: {' '.join(CONFIGS)}")
+    main(argv)
