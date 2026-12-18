@@ -381,7 +381,8 @@ The Edge is a desktop PC with an Intel Core i5-9400, 8~GB of RAM, and an NVIDIA 
 with 2~GB of memory and a bandwidth of 48~GB/s, which also draws the desktop. It is about the weakest GPU that one could
 propose for the role: a severe test. The engine is written in PyTorch~2.7 and replays its passes as CUDA graphs; the server speaks HTTP. The headset is a
 Meta Quest~2 connected over Wi-Fi. Its application is built with Unity~6.3, and its decoder is our port of \mip{} to Unity's
-inference engine, Sentis~2.6.
+inference engine, Sentis~2.6. Our code, and every measurement in this article with the scripts that compute its numbers, are
+public.\footnote{\url{https://github.com/plg2001/ondemand-mesh-vr}}
 
 Sentis keeps the constants of a network in the CPU's memory as well as on the processor
 that runs it, so our weights are inputs of the network, loaded one tensor at a time; the cache is written in place and grows in

@@ -40,7 +40,7 @@ After a change to the measurements: `py -3 scripts/fig_plots.py`, `py -3 scripts
 
 Claudia asked for at least 30 references, so 10 were added in `references_extra.bib` (30 in all). CG&A's author information
 page (re-read on 17 Dec) allows **20** in a non-survey article and 40 in a survey, and says a first submission above that
-"will not proceed". Waiting for Claudia's answer. To go back to 20: in `main.tex` set `\bibliography{references}` and
+"will not proceed". **Claudia confirmed the 30 on 18 Dec.** Should the editor ask for 20: in `main.tex` set `\bibliography{references}` and
 remove the citations `transformer`, `occnet` (introduction), `edgecomputing` (the Edge), `polygen`, `meshxl`, `speculative`,
 `progressive`, `flashback`, `edgear`, `vllm` (Related Work), with the sentences that introduce PolyGen, MeshXL, FlashBack,
 Liu et al. and vLLM. Citations in a sidebar do not count toward the limit.
@@ -49,8 +49,9 @@ Liu et al. and vLLM. Citations in a sidebar do not count toward the limit.
 
 1. Authors, their order, affiliations, biographies, and contacts (`% TO CONFIRM` in `main.tex`).
 2. The AI disclosure in the acknowledgments, after the authors have reviewed the text.
-3. Funding to acknowledge, if any.
-4. Whether the code and the measurements are public, and where: one sentence in the article, if they are.
+
+Decided on 18 Dec: no funding is acknowledged; our code and measurements are public (footnote with the repository's
+link in Implementation Details); nothing is said about the availability of MeshInPainting's weights, which are Claudia's.
 
 ## The sessions of 16 December
 
