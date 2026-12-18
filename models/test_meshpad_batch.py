@@ -53,6 +53,10 @@ def main(argv=None) -> int:
     ap.add_argument("--out", type=Path, default=None, help="results folder (default benchmarks/results/meshpad_batch_<time>)")
     args = ap.parse_args(argv)
 
+    if args.out is not None and (args.out / "results.json").exists():
+        print(f"{args.out / 'results.json'} exists: use a new folder")
+        return 1
+
     import torch
 
     if args.device.startswith("cuda") and not torch.cuda.is_available():
@@ -110,7 +114,7 @@ def main(argv=None) -> int:
               + (f", peak {peak:.0f} MB" if peak else "") + f", tokens as the first run: {same}/{len(OBJECTS)}")
 
     out = args.out or ROOT / "benchmarks" / "results" / f"meshpad_batch_{time.strftime('%Y%m%d_%H%M%S')}"
-    out.mkdir(parents=True, exist_ok=False)
+    out.mkdir(parents=True, exist_ok=True)  # may hold system.json already (docker/run_all_models.py --paper)
     info = {"device": gpu, "dtype": args.dtype, "seed": args.seed, "max_new_tokens": args.max_new_tokens,
             "objects": OBJECTS, "runs": runs}
     (out / "results.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
