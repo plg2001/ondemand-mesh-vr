@@ -28,6 +28,13 @@ sealed class SessionSettings
     bool padBatchOn, mipBatchOn = true;
     public List<string> EdgeObjects = new List<string>();
 
+    /// <summary>The Edge on another PC, reached with SSH (python -m edge.remote): «user@host:/folder of the repository».
+    /// This PC relays it, so the link with the headset and everything else stay the same.</summary>
+    public bool RemoteOn;
+    public string RemoteHost = "";
+    public bool Remote => !OnHeadset && RemoteOn;
+    public bool RemoteHostValid => System.Text.RegularExpressions.Regex.IsMatch(RemoteHost.Trim(), @"^[^\s:@-][^\s:@]*@[^\s:@]+:\S.*$");
+
     public bool OnHeadset => Where == "headset";
     public string Model => OnHeadset ? HeadsetModel : EdgeBackend == "model" ? EdgeModel : EdgeBackend;
     public List<string> Objects => OnHeadset ? HeadsetObjects : EdgeObjects;
@@ -70,8 +77,9 @@ sealed class SessionSettings
     /// <summary>The headset's link with the Edge in a session: not the simulator.</summary>
     public string SessionLink => Link == "usb" ? "usb" : "wifi";
 
-    /// <summary>Where the meshes are made, for the forecast: «edge», «headset», or «split».</summary>
-    public string MadeBy => Splitting ? "split" : Where;
+    /// <summary>Where the meshes are made, for the forecast: «edge», «remote» (the Edge on another PC), «headset», or
+    /// «split».</summary>
+    public string MadeBy => Splitting ? "split" : Remote ? "remote" : Where;
 
     /// <summary>The server killed some seconds after the first object is asked for, to see the headset go on. Only for the
     /// session being prepared: never saved.</summary>
@@ -120,6 +128,8 @@ sealed class SessionSettings
         Faces = s.GetDecimal("faces", 1000);
         EdgeObjects = s.Get("objects_mode", "all") == "only" ? List(s.Get("objects")) : new List<string>();
         Port = s.GetDecimal("port", 8000);
+        RemoteOn = s.GetBool("edge_remote", false);
+        RemoteHost = s.Get("edge_remote_host", "");
         Device = s.Get("device", "auto");
         EdgePrecision = s.Get("precision", "auto");
         EdgeTokens = s.GetDecimal("tokens", 0);
@@ -162,6 +172,8 @@ sealed class SessionSettings
         s.Set("objects_mode", EdgeObjects.Count > 0 ? "only" : "all");
         s.Set("objects", string.Join(",", EdgeObjects));
         s.Set("port", Port);
+        s.Set("edge_remote", RemoteOn);
+        s.Set("edge_remote_host", RemoteHost);
         s.Set("device", Device);
         s.Set("precision", EdgePrecision);
         s.Set("tokens", EdgeTokens);
@@ -203,13 +215,23 @@ sealed class SessionSettings
 
     string PortText => Port.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>quest.py with the server's port and, when it runs on another PC, how to reach that one.</summary>
+    List<string> Quest(params string[] command)
+    {
+        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText };
+        if (Remote) a.AddRange(new[] { "--edge-ssh", RemoteHost.Trim() });
+        a.AddRange(command);
+        return a;
+    }
+
     /// <summary>The server alone: for the Unity simulator on this PC, or for the Quest (link set by quest.py).</summary>
     public (List<string> Args, string Title) ServerCommand(string savedMeshes)
     {
         if (Link != "wifi" && Link != "usb")
-            return (new List<string> { "-m", "edge.server", "--port", PortText }.Concat(ServerArgs(false, savedMeshes)).ToList(),
+            return ((Remote ? new List<string> { "-m", "edge.remote", "--ssh", RemoteHost.Trim(), "--port", PortText }
+                            : new List<string> { "-m", "edge.server", "--port", PortText }).Concat(ServerArgs(false, savedMeshes)).ToList(),
                     "Server per il simulatore");
-        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, Link, "--serve" };
+        var a = Quest(Link, "--serve");
         a.Add(ServerArgsOption(ServerArgs(false, savedMeshes)));
         return (a, Link == "wifi" ? "Server per il Quest via Wi-Fi" : "Server per il Quest via cavo USB");
     }
@@ -218,7 +240,7 @@ sealed class SessionSettings
     public List<string> EdgeSessionCommand()
     {
         if (Splitting) return SplitSessionCommand();
-        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", SessionLink, ServerArgsOption(ServerArgs(true)) };
+        var a = Quest("session", SessionLink, ServerArgsOption(ServerArgs(true)));
         if (CanReserve && ReserveOn) a.Add("--reserve");
         if (CanReserve && EdgeOffOn) a.Add("--edge-off-after=" + Cmd.Num(EdgeOffAfter));
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());

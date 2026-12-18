@@ -1,0 +1,179 @@
+"""edge.remote: the server of another PC used as if it ran here. ssh is replaced by a program that starts the mock server
+at the end of the "tunnel" (no network, no Docker); the askpass program and docker/serve.sh are run for real where the
+system has what they need."""
+import json
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from edge import remote
+
+ROOT = Path(__file__).resolve().parents[1]
+FAKE_SSH = '''
+import os, shlex, subprocess, sys
+args = sys.argv[1:]
+local = args[args.index("-L") + 1].split(":")[1]
+command = args[-1]
+line = sys.stdin.readline().rstrip("\\n")
+open(r"{seen}", "w").write(line + "\\n" + command + "\\n" + " ".join(args[:-1]))
+server = shlex.split(command.split("docker/serve.sh ")[1])[1:]
+server[server.index("--save-meshes") + 1] = r"{there}"
+p = subprocess.Popen([sys.executable, "-m", "edge.server", "--port", local, "--no-log", *server], cwd=r"{root}")
+while sys.stdin.readline():
+    pass
+p.terminate()
+p.wait()
+'''
+
+
+def get(url, timeout=5):
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        return r.read()
+
+
+def wait_until(check, seconds=60):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            if check():
+                return True
+        except OSError:
+            pass
+        time.sleep(0.1)
+    return False
+
+
+def test_target_is_user_host_and_folder():
+    assert remote.split_target("me@10.0.0.2:/data/repo") == ("me@10.0.0.2", "/data/repo")
+    for wrong in ("me@10.0.0.2", "10.0.0.2:", "-oProxyCommand=x:/y", "a b:/c"):
+        with pytest.raises(Exception):
+            remote.split_target(wrong)
+
+
+def test_server_options_reach_the_other_pc_quoted():
+    args, rest = remote.parse_args(["--ssh", "me@pc:/my repo", "--host", "0.0.0.0", "--port", "8000", "--log-csv", "a.csv",
+                                    "--backend", "model", "--model", "meshinpainting", "--batch", "12", "--objects", "a;rm x"])
+    assert rest == ["--backend", "model", "--model", "meshinpainting", "--batch", "12", "--objects", "a;rm x"]
+    command = remote.remote_command(args.ssh[1], 18000, rest)
+    assert command.startswith("cd '/my repo' && ") and command.endswith("serve.sh 18000 --backend model --model meshinpainting "
+                                                                          "--batch 12 --objects 'a;rm x'")
+    with_password = remote.ssh_command("me@pc", 5000, 18000, command, True)
+    assert "BatchMode=yes" not in with_password and "BatchMode=yes" in remote.ssh_command("me@pc", 5000, 18000, command, False)
+    assert with_password[-2:] == ["me@pc", command] and "127.0.0.1:5000:127.0.0.1:18000" in with_password
+
+
+def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
+    seen, there, here, log = tmp_path / "seen.txt", tmp_path / "there", tmp_path / "here", tmp_path / "log" / "edge.csv"
+    fake = tmp_path / "fake_ssh.py"
+    fake.write_text(FAKE_SSH.format(seen=seen, there=there, root=ROOT), encoding="utf-8")
+    run = tmp_path / "run.py"  # edge.remote with the fake ssh in place of the real one
+    run.write_text("import sys\nfrom edge import remote\nreal = remote.ssh_command\n"
+                   f"remote.ssh_command = lambda *a: [sys.executable, r'{fake}', *real(*a)[1:]]\n"
+                   "remote.ssh_program = lambda: 'ssh'\nsys.exit(remote.main(sys.argv[1:]))\n", encoding="utf-8")
+    port = remote.free_port()
+    env = {**os.environ, "PYTHONPATH": str(ROOT), remote.PASSWORD: "p&ss %w"}
+    p = subprocess.Popen([sys.executable, str(run), "--ssh", "me@pc:/repo", "--port", str(port), "--log-csv", str(log),
+                          "--save-meshes", str(here), "--backend", "mock", "--mock-delay-s", "0"],
+                         cwd=ROOT, env=env, stdin=subprocess.DEVNULL)
+    try:
+        base = f"http://127.0.0.1:{port}"
+
+        def starting():  # before the server there exists this PC already answers 503 with what it is doing
+            try:
+                get(f"{base}/health")
+                return False
+            except urllib.error.HTTPError as e:
+                body = json.loads(e.read())
+                return e.code == 503 and body["status"] == "starting" and body["phase"] == "ssh"
+
+        assert wait_until(starting, 20)
+        assert wait_until(lambda: json.loads(get(f"{base}/health"))["status"] == "ok")
+        points = np.random.default_rng(0).random((200, 3), dtype=np.float32)
+        request = urllib.request.Request(f"{base}/reconstruct?object_id=box_01", data=points.tobytes(), method="POST")
+        with urllib.request.urlopen(request, timeout=30) as r:
+            mesh = r.read()
+        assert mesh[:4] == b"glTF"
+        assert wait_until(lambda: log.exists() and "box_01" in log.read_text("utf-8"), 10)
+        assert [f.read_bytes() for f in here.glob("*.glb")] == [mesh]
+        password, command, options = seen.read_text().splitlines()
+        assert password == "p&ss %w" and password not in command + options
+        assert "--save-meshes " + remote.REMOTE_MESHES in command and str(tmp_path) not in command
+    finally:
+        p.terminate()
+        p.wait(timeout=20)
+    assert wait_until(lambda: not _open(port), 10)
+
+
+def _open(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def test_a_refused_connection_ends_the_server(tmp_path, monkeypatch, capfd):
+    monkeypatch.setattr(remote, "ssh_command", lambda *a: [sys.executable, "-c", "import sys; sys.exit(255)"])
+    monkeypatch.setenv(remote.PASSWORD, "x")
+    assert remote.main(["--ssh", "me@pc:/repo", "--port", str(remote.free_port())]) != 0
+    assert remote.PASSWORD not in os.environ, "what it starts later must not inherit the password"
+
+
+def test_ssh_gets_the_password_from_the_askpass_program(tmp_path):
+    # ssh-keygen reads a key's passphrase through the same SSH_ASKPASS as ssh reads a password
+    keygen = Path(remote.ssh_program()).with_name("ssh-keygen" + (".exe" if os.name == "nt" else ""))
+    if not keygen.is_file():
+        pytest.skip("no ssh-keygen")
+    secret, key = 'a%PATH%&"b^c!', tmp_path / "key"
+    made = subprocess.run([str(keygen), "-q", "-t", "ed25519", "-f", str(key), "-N", "plain-1"], capture_output=True)
+    assert made.returncode == 0, made.stderr
+    env = {**os.environ, **remote.askpass(tmp_path, "plain-1")}
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    read = subprocess.run([str(keygen), "-y", "-f", str(key)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, **flags)
+    assert read.returncode == 0 and read.stdout.startswith("ssh-ed25519"), read.stderr
+    env = {**os.environ, **remote.askpass(tmp_path, secret)}
+    said = subprocess.run([env["SSH_ASKPASS"], "password:"], env=env, capture_output=True, text=True, **flags)
+    assert said.stdout.splitlines() == [secret]
+
+
+BASH = shutil.which("bash")
+FAKE_DOCKER = '''#!/usr/bin/env bash
+echo "$@" >> "{calls}"
+case "$1" in
+  run) for i in $(seq 300); do [ -e "{stopped}" ] && exit 0; sleep 0.1; done;;
+  stop) touch "{stopped}";;
+esac
+'''
+
+
+@pytest.mark.skipif(BASH is None or "system32" in BASH.lower(), reason="needs a POSIX bash")
+def test_the_container_stops_when_the_client_goes(tmp_path):
+    def posix(p):
+        s = Path(p).as_posix()
+        return f"/{s[0].lower()}{s[2:]}" if s[1:2] == ":" else s
+
+    calls, stopped = tmp_path / "calls.txt", tmp_path / "stopped"
+    docker = tmp_path / "docker"
+    docker.write_text(FAKE_DOCKER.format(calls=posix(calls), stopped=posix(stopped)), encoding="utf-8", newline="\n")
+    docker.chmod(0o755)
+    p = subprocess.Popen([BASH, "-c", f"PATH={shlex.quote(posix(tmp_path))}:$PATH exec bash docker/serve.sh 18000 --backend mock"],
+                         cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    p.stdin.write(b"\n")
+    p.stdin.flush()
+    assert wait_until(lambda: calls.exists() and "run --rm" in calls.read_text(), 20)
+    time.sleep(2.5)
+    p.stdin.write(b"\n")
+    p.stdin.flush()
+    assert p.poll() is None and not stopped.exists(), "it must live while the client is there"
+    p.stdin.close()
+    p.wait(timeout=20)
+    log = calls.read_text()
+    assert stopped.exists() and "stop -t 2 omvr-edge-18000" in log
+    assert "--host 127.0.0.1 --port 18000 --backend mock" in log

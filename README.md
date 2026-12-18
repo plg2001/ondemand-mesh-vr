@@ -282,7 +282,7 @@ FlashAttention kernel: the SDPA shim is used (section 1), with the same results.
 
 The profiler reads the GPU's energy through NVML (if the card provides it); the CPU's (RAPL) only on Linux.
 
-**With the headset**, two ways:
+**With the headset**, three ways:
 
 1. **Headset connected to the lab's PC** (simpler, no network to set up): EdgeControl is used there as it is here
    (Sessione page, «Avvia sessione», measured session). `adb` comes with Unity (Android Build Support module) or with
@@ -291,11 +291,20 @@ The profiler reads the GPU's energy through NVML (if the card provides it); the 
 2. **Headset connected to this laptop, server on the lab's PC**: on the lab's PC, in EdgeControl, Sessione page:
    «Server Edge», «Wi-Fi» (the server answers the network), the model, «Avvia solo il server» and, in «Avanzate», «salva le mesh» (save
    the meshes), then «Avvia server» (start server); the first time Windows asks for firewall permission: allow it on
-   private networks. On the laptop the session is started from a terminal (EdgeControl has no such choice):
+   private networks. On the laptop the session is started from a terminal:
    `python tools\quest\quest.py session wifi --server http://<lab PC address>:8000`. The session starts no server,
    measures the differences between the clocks of headset, laptop and server, and at the end downloads from the server
    its log rows and the meshes of this session (`GET /requests`, `GET /meshes/...`). University networks often isolate
    devices: if the headset cannot reach the server, you need your own router (or way 1).
+3. **Headset and laptop anywhere, server on a Linux PC with Docker, reached with SSH** (also through a VPN): in
+   EdgeControl, Sessione page, «Server Edge», «Server»: «PC remoto», and next to it `user@address:/folder/of/the/repository`.
+   Everything else is as with the server on this PC, the simulator included. The password is asked once per window and
+   never saved (with an SSH key and docker without sudo leave it empty). `python -m edge.remote` takes the place of
+   `edge.server`: one SSH connection runs `docker/serve.sh` there, which starts the server in the container of `docker/`
+   (it listens on that PC's loopback only), and this PC relays it: the headset still asks this PC, over Wi-Fi or the cable,
+   and its loading screen shows the start. The log and the meshes are copied here during the session; when the server is
+   stopped, or the connection is lost, the container stops. From a terminal: `quest.py --edge-ssh user@address:/folder
+   session wifi --server-args "..."`. That PC must hold the repository (with `docker/serve.sh`), the weights and the scene: `docker/README.md`.
 
 ## 8. On-demand prototype: Edge server + Unity client
 
@@ -514,7 +523,7 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   tokens, for MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
   `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
   for MeshPad and MeshInPainting = `--batch N` (on with 8 for MeshInPainting), the method of the classical
-  reconstruction, the mock's wait, and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
+  reconstruction, the mock's wait, «Server» = this PC or another one through SSH (section 7, way 3), and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
   server options, «Copia il comando», «API») and the **forecast**: for each chosen object the time of the last saved
   session with the same model in the same place.
   «Avvia sessione» starts `quest.py session device` (headset: packages the model on this PC if needed, copies what is

@@ -285,6 +285,30 @@ static class SelfTest
                                "--server-args=--backend model --model meshpad --time-budget-s 300" };
             Expect(args.SequenceEqual(want), string.Join(" | ", args));
         });
+        Add("settings_edge_on_another_pc", _ => WithFolder(dir =>
+        {
+            var s = new SessionSettings { Where = "edge", Link = "usb", EdgeBackend = "model", EdgeModel = "meshinpainting", Batch = 12,
+                                          RemoteOn = true, RemoteHost = " me@10.0.0.5:/data/ondemand-mesh-vr " };
+            var line = Cmd.Join(s.SessionCommand());
+            Expect(line == "tools\\quest\\quest.py --port 8000 --edge-ssh me@10.0.0.5:/data/ondemand-mesh-vr session usb " +
+                           "\"--server-args=--backend model --model meshinpainting --time-budget-s 300 --batch 12\" --reserve", line);
+            Expect(s.ServerCommand("m").Args.Take(6).SequenceEqual(new[] { @"tools\quest\quest.py", "--port", "8000", "--edge-ssh", "me@10.0.0.5:/data/ondemand-mesh-vr", "usb" }),
+                   Cmd.Join(s.ServerCommand("m").Args));
+            s.Link = "sim";
+            Expect(s.ServerCommand("m").Args.Take(6).SequenceEqual(new[] { "-m", "edge.remote", "--ssh", "me@10.0.0.5:/data/ondemand-mesh-vr", "--port", "8000" }),
+                   Cmd.Join(s.ServerCommand("m").Args));
+            Expect(s.MadeBy == "remote" && s.RemoteHostValid, s.MadeBy);
+            foreach (var wrong in new[] { "", "10.0.0.5", "me@10.0.0.5", "-oProxyCommand=x@y:/z", "me@10.0.0.5:" })
+                Expect(!new SessionSettings { RemoteHost = wrong }.RemoteHostValid, "accepted: " + wrong);
+            s.Save(new Settings(dir));
+            Expect(!File.ReadAllText(Path.Combine(dir, "EdgeControl.ini")).ToLowerInvariant().Contains("password"), "a password in the settings");
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(again.Remote && again.RemoteHostValid, "the choice was not kept");
+            again.Where = "headset";
+            Expect(!again.Remote && !Cmd.Join(again.SessionCommand()).Contains("--edge-ssh"), "the headset alone has no Edge");
+            Expect(SessionRunner.RefusesPassword("me@10.0.0.5: Permission denied (publickey,password)."), "a wrong password is asked again");
+        }));
         Add("settings_reserve_on_the_headset", _ => WithFolder(dir =>
         {
             var s = new SessionSettings { Where = "edge", Link = "wifi", EdgeBackend = "model", EdgeModel = "meshinpainting" };

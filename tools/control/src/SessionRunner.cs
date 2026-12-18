@@ -3,6 +3,7 @@
 // (quest.py session device), its end (Enter: quest.py copies the results and writes the summary) or its discarding
 // (the processes killed, its folder deleted). Moved here from the old Server page; the messages are the same.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -28,6 +29,8 @@ sealed class SessionRunner
         saved.Load(app.Settings);
         Port = (int)saved.Port;
         app.ConsoleOf(ConsoleKind.Session).Line += OnSessionLine;
+        app.ConsoleOf(ConsoleKind.Session).Line += ForgetRefusedPassword;
+        app.ConsoleOf(ConsoleKind.Server).Line += ForgetRefusedPassword;
     }
 
     /// <summary>Something started, ended or learnt its folder: the pages and the rail look again.</summary>
@@ -108,6 +111,40 @@ sealed class SessionRunner
 
     void OnChanged() => Changed?.Invoke();
 
+    // ------------------------------------------------------------------ the Edge on another PC
+    string password, passwordOf;  // typed once, kept in memory only while the window is open
+
+    /// <summary>What edge.remote needs to reach the other PC: the password, asked the first time. False = not started.</summary>
+    bool RemoteReady(SessionSettings s, out Dictionary<string, string> environment)
+    {
+        environment = null;
+        if (!s.Remote) return true;
+        if (!s.RemoteHostValid)
+        {
+            Info("Scrivi il PC remoto così: utente@indirizzo:/cartella/ondemand-mesh-vr");
+            return false;
+        }
+        var host = s.RemoteHost.Trim();
+        var target = host.Substring(0, host.IndexOf(':'));
+        if (password == null || passwordOf != target)
+        {
+            var typed = PasswordDialog.Ask(app, target);
+            if (typed == null) return false;
+            password = typed;
+            passwordOf = target;
+        }
+        environment = new Dictionary<string, string> { ["EDGE_SSH_PASSWORD"] = password };
+        return true;
+    }
+
+    internal static bool RefusesPassword(string line) =>
+        line.Contains("Permission denied (") || line.StartsWith("[remote] docker cannot be used");
+
+    void ForgetRefusedPassword(string line)
+    {
+        if (RefusesPassword(line)) password = null;
+    }
+
     // ------------------------------------------------------------------ the server alone
     public async Task StartServer(SessionSettings s)
     {
@@ -118,6 +155,7 @@ sealed class SessionRunner
                  "(nel visore: «Consenti debug USB»).");
             return;
         }
+        if (!RemoteReady(s, out var environment)) return;
         Port = (int)s.Port;
         app.Monitors.BaseUrl = BaseUrl;
         if (app.Server.Up || Native.ListeningPid(Port) != 0)
@@ -127,7 +165,7 @@ sealed class SessionRunner
         var (args, title) = s.ServerCommand(Repo.SavedMeshes);
         LoadsModel = s.EdgeBackend == "model";
         Current = s.Clone();
-        app.RunPython(ConsoleKind.Server, title, args);
+        app.RunPython(ConsoleKind.Server, title, args, null, environment);
         OnChanged();
     }
 
@@ -156,7 +194,7 @@ sealed class SessionRunner
         try { name = Process.GetProcessById(pid).ProcessName + ".exe"; } catch (Exception) { /* gone */ }
         var commandLine = await Task.Run(() => CommandLineOf(pid));
         var shortLine = commandLine.Length > 220 ? commandLine.Substring(0, 220) + "…" : commandLine;
-        bool looksLikeServer = commandLine.Contains("edge.server") || commandLine.Contains("quest.py");
+        bool looksLikeServer = commandLine.Contains("edge.server") || commandLine.Contains("edge.remote") || commandLine.Contains("quest.py");
         if (ask && MessageBox.Show(app,
                 $"{reason}\n\nLa porta {port} è usata da un programma avviato fuori da questa app:\n{name} (PID {pid})\n{shortLine}\n\n" +
                 (looksLikeServer ? "Fermarlo?" : "ATTENZIONE: non sembra il server Edge. Fermarlo comunque?"),
@@ -226,6 +264,7 @@ sealed class SessionRunner
             Info("L'app non è installata sul visore: installala dalla pagina Visore.");
             return;
         }
+        if (!RemoteReady(s, out var environment)) return;
         if (s.UsesServer)
         {
             Port = (int)s.Port;
@@ -261,7 +300,8 @@ sealed class SessionRunner
         Fps = "";
         ending = discarding = listening = false;
         LastSessionDir = SessionDir = null;
-        app.RunPython(ConsoleKind.Session, s.OnHeadset ? "Sessione sul visore" : "Sessione di misura", s.SessionCommand(), SessionFinished);
+        app.RunPython(ConsoleKind.Session, s.OnHeadset ? "Sessione sul visore" : "Sessione di misura", s.SessionCommand(), SessionFinished,
+                      environment);
         OnChanged();
     }
 

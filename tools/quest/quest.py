@@ -24,6 +24,8 @@ app, records the headset's frame rate (VrApi lines in logcat, one per second) wh
 press Enter copies everything to benchmarks/results/quest/<timestamp>_<link>/ and writes summary.md
 (benchmarks/quest_report.py). In wifi mode the cable stays plugged in, but only for the fps log: the USB tunnel is
 removed, so the app's requests really travel over the Wi-Fi (the server log records the address they came from).
+`--edge-ssh user@host:path` (before the command) runs the server of usb|wifi --serve and session usb|wifi on another PC
+reached with SSH (edge.remote): the headset still asks this PC.
 `session wifi --server http://<ip>:8000` uses an edge server already running on another PC (e.g. the lab's GPU
 machine, started there with --host 0.0.0.0): it is not started here, and at the end its log rows and saved meshes
 of this session are fetched over HTTP (GET /requests, /meshes). The clocks of headset, this PC and that server are
@@ -85,6 +87,7 @@ GUIDE = "README.md, section 8"
 DEFAULT_SERVER_ARGS = "--mock-delay-s 2"
 SERVER_START_S = 900  # at most: the first start on a PC also writes the model's package (1.6 GB, about a minute here)
 QUEST_RESULTS = ROOT / "benchmarks" / "results" / "quest"
+EDGE_COPY_S = 4.0  # --edge-ssh: the rows and meshes are copied here every 1.5 s (edge.remote.COPY_EVERY_S)
 SERVER_LOG = ROOT / "benchmarks" / "results" / "tmp" / "edge_requests.csv"  # edge.server's default --log-csv
 APK = ROOT / "unity" / "OnDemandMeshVR" / "Builds" / "OnDemandMeshVR.apk"  # written by Unity: Tools > Quest
 
@@ -377,6 +380,13 @@ def use_edge_server(adb: Adb, package: str, restart: bool = True) -> bool:
     return True
 
 
+def server_command(args, host: str, *own: str) -> list[str]:
+    """The edge server's process: on this PC, or with --edge-ssh on another one behind an SSH tunnel (edge.remote listens
+    here in its place, with the same options). ``own``: the options this script adds (log, meshes)."""
+    module = ["edge.remote", "--ssh", args.edge_ssh] if args.edge_ssh else ["edge.server"]
+    return [sys.executable, "-m", *module, "--host", host, "--port", str(args.port), *own, *shlex.split(args.server_args)]
+
+
 def serve(args, host: str, lan_url: Optional[str] = None) -> int:
     local = f"http://127.0.0.1:{args.port}"
     if server_answers(local):
@@ -386,8 +396,7 @@ def serve(args, host: str, lan_url: Optional[str] = None) -> int:
             return 1
         print("An edge server is already running: keeping it.")
         return 0
-    cmd = [sys.executable, "-m", "edge.server", "--host", host, "--port", str(args.port),
-           *shlex.split(args.server_args)]
+    cmd = server_command(args, host)
     print("Starting the edge server: " + " ".join(cmd[2:]))
     print("Ctrl+C (in EdgeControl: «Ferma server») stops it.\n")
     try:
@@ -1308,9 +1317,14 @@ def cmd_session(adb: Adb, args) -> int:
     offset_start = clock_offset(adb)
     if offset_start is not None:
         print(f"headset clock - PC clock: {offset_start:+.2f} s (stored; the summary corrects for it)")
-    server_offset_start = server_clock_offset(remote) if remote else None
-    if server_offset_start is not None:
-        print(f"server clock - PC clock: {server_offset_start:+.2f} s (stored; the summary corrects for it)")
+    def other_clock(when: str) -> Optional[float]:  # a server on another PC stamps its rows with its own clock
+        shift = server_clock_offset(remote or local) if remote or tunnelled else None
+        if shift is not None and when == "start":
+            print(f"server clock - PC clock: {shift:+.2f} s (stored; the summary corrects for it)")
+        return shift
+
+    tunnelled = False  # the session's server runs on another PC, behind edge.remote
+    server_offset_start = other_clock("start")
 
     # 2. server, with a log of its own when this session starts it. The app is restarted now (it reads the server
     # address at start): its loading screen shows what the server is doing (loading the model, encoding the scene's
@@ -1331,9 +1345,7 @@ def cmd_session(adb: Adb, args) -> int:
             return 1
         print("An edge server is already running: keeping it; its rows of this session are copied at the end.")
     else:
-        cmd = [sys.executable, "-m", "edge.server", "--host", host, "--port", str(args.port),
-               "--log-csv", str(server_log), "--save-meshes", str(dest / "meshes"),
-               *shlex.split(args.server_args)]
+        cmd = server_command(args, host, "--log-csv", str(server_log), "--save-meshes", str(dest / "meshes"))
         print("Starting the edge server: " + " ".join(cmd[2:]))
         start_server = lambda: subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.DEVNULL)  # noqa: E731
         outage = EdgeOutage(start_server(), start_server, args.edge_off_after, args.edge_back_after)
@@ -1341,6 +1353,9 @@ def cmd_session(adb: Adb, args) -> int:
             print("The edge server did not start: see the messages above.")
             outage.stop()
             return 1
+        tunnelled = bool(args.edge_ssh)
+        if tunnelled:
+            server_offset_start = other_clock("start")
     if outage is None and args.edge_off_after is not None:
         print("Note: --edge-off-after is ignored, this session did not start the server.")
 
@@ -1419,7 +1434,7 @@ def cmd_session(adb: Adb, args) -> int:
 
     # 5. results
     offset_end = clock_offset(adb)
-    server_offset_end = server_clock_offset(remote) if remote else None
+    server_offset_end = other_clock("end")
     if remote:
         shift = server_offset_start if server_offset_start is not None else 0.0
         try:
@@ -1429,6 +1444,8 @@ def cmd_session(adb: Adb, args) -> int:
         except OSError as e:
             print(f"Could not fetch the server log from {remote}: {e}")
     elif outage:
+        if tunnelled:
+            time.sleep(EDGE_COPY_S)  # edge.remote's last look at the rows and the meshes of the other PC
         outage.stop()
     elif not ondevice:
         print(f"copied {copy_server_rows(SERVER_LOG, server_log, started, ended)} rows of the server log")
@@ -1455,7 +1472,7 @@ def cmd_session(adb: Adb, args) -> int:
     if info:
         session["server"] = {k: info.get(k) for k in ("label", "backend", "model", "variant", "device", "device_name",
                                                       "precision", "budget_s", "objects") if k in info}
-    if remote:
+    if remote or tunnelled:
         session.update(server_remote=True, server_clock_offset_s={"start": server_offset_start,
                                                                    "end": server_offset_end})
     (dest / "session.json").write_text(json.dumps(session, indent=2), encoding="utf-8")
@@ -1510,6 +1527,9 @@ def add_ondevice_options(p) -> None:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8000, help="edge server port (default 8000)")
+    ap.add_argument("--edge-ssh", default=None, metavar="USER@HOST:PATH",
+                    help="usb|wifi --serve and session usb|wifi: the edge server runs on that PC (Linux, Docker), in the "
+                         "repository at PATH, and this PC relays it through SSH; password in EDGE_SSH_PASSWORD, or asked")
     sub = ap.add_subparsers(dest="command", required=True)
     sub.add_parser("check", help="is the headset ready?")
     p = sub.add_parser("install", help="install the .apk built by Unity")

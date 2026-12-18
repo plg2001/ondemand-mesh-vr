@@ -96,6 +96,7 @@ sealed class ReportObject
 
 sealed class SessionReport
 {
+    public bool Remote;  // its Edge was another PC
     public string Dir = "", Link = "", Where = "", Model = "", Backend = "", Precision = "";
     public string Label = "", Headset = "";
     public DateTime? Started;
@@ -145,6 +146,7 @@ sealed class SessionReport
         r.Link = Json.Str(session, "link") ?? (name.EndsWith("_device") ? "device" : name.EndsWith("_usb") ? "usb" : name.EndsWith("_wifi") ? "wifi" : "");
         r.Where = r.Link == "device" ? "headset" : "edge";
         r.Label = Json.Str(session, "label") ?? "";
+        r.Remote = string.Equals(Json.Str(session, "server_remote"), "true", StringComparison.OrdinalIgnoreCase);
         r.Split = session != null && session.TryGetValue("reserve", out var kept) && kept is Dictionary<string, object> reserve &&
                   string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase);
         r.Headset = Json.Str(session, "headset") ?? "";

@@ -1,0 +1,274 @@
+"""The edge server on another PC (Linux, Docker, reached with SSH), used as if it ran here.
+
+    python -m edge.remote --ssh user@host:/path/of/the/repository --host 0.0.0.0 --port 8000 \
+        --backend model --model meshinpainting --batch 12
+
+The options are edge.server's: this module takes its place in the commands that start it (quest.py --edge-ssh,
+EdgeControl's «PC remoto»). One ssh process does everything: it updates the repository there (git pull, if it can),
+runs docker/serve.sh, which starts edge.server in the container, and carries the tunnel to its port. Only this PC needs
+to reach the other one (a VPN is enough): the headset asks this PC, over Wi-Fi or the cable, as always.
+
+This PC's port is taken at once by StartupStatus (/health 503 "starting"), so that the headset shows what is going on
+while ssh connects; when the server there answers, the same listening socket relays every connection to the tunnel. It
+is Python that listens, not ssh.exe: the firewall rule of the local server also serves this one.
+
+--log-csv and --save-meshes stay on this PC: the rows and the meshes are copied over HTTP while the server runs, so they
+are here also when the connection is lost. When this process ends, ssh loses its input and the container stops.
+
+The password (SSH's, and sudo's where docker needs it) comes from the environment variable EDGE_SSH_PASSWORD, set by
+EdgeControl, or is asked in the terminal. It is handed to ssh with SSH_ASKPASS and to serve.sh through the encrypted
+connection: never on a command line, never in a file. With an SSH key and docker without sudo none is needed."""
+from __future__ import annotations
+
+import argparse
+import csv
+import getpass
+import io
+import os
+import shlex
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Optional
+
+from edge.startup import StartupStatus
+
+PASSWORD = "EDGE_SSH_PASSWORD"
+REMOTE_PORT_SHIFT = 10000  # 8000 here is 18000 there: another server of that PC on 8000 is left alone
+REMOTE_MESHES = "benchmarks/results/tmp/remote_meshes"  # there, git-ignored; GET /meshes/<file> serves them
+HEARTBEAT_S = 5.0
+COPY_EVERY_S = 1.5
+
+
+def split_target(text: str) -> tuple[str, str]:
+    """"user@host:/path" -> ("user@host", "/path")."""
+    target, sep, folder = text.strip().partition(":")
+    if not sep or not target or not folder or target.startswith("-") or any(c.isspace() for c in target):
+        raise argparse.ArgumentTypeError("user@host:/path/of/ondemand-mesh-vr")
+    return target, folder
+
+
+def parse_args(argv=None) -> tuple[argparse.Namespace, list[str]]:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter, allow_abbrev=False)
+    p.add_argument("--ssh", required=True, type=split_target, metavar="USER@HOST:PATH", help="the other PC and the repository there")
+    p.add_argument("--host", default="127.0.0.1", help="where this PC listens: 127.0.0.1, or 0.0.0.0 for the headset")
+    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--log-csv", type=Path, default=None, help="the server's request log, copied here")
+    p.add_argument("--save-meshes", type=Path, default=None, help="the meshes, copied here")
+    return p.parse_known_args(argv)
+
+
+def ssh_program() -> str:
+    """Windows' own OpenSSH first: Git's ssh does not read SSH_ASKPASS the same way."""
+    own = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "OpenSSH" / "ssh.exe"
+    found = str(own) if os.name == "nt" and own.is_file() else shutil.which("ssh")
+    if not found:
+        raise SystemExit("[edge] ssh not found on this PC")
+    return found
+
+
+def remote_command(folder: str, port: int, server_args: list[str]) -> str:
+    """What the shell there runs; the pull may fail (no network, local changes): the files are used as they are."""
+    return (f"cd {shlex.quote(folder)} && {{ timeout 20 git pull -q --ff-only </dev/null || "
+            f"echo '[remote] git pull skipped: the files there are used as they are'; }} && "
+            f"exec bash docker/serve.sh {port} " + " ".join(shlex.quote(a) for a in server_args))
+
+
+def ssh_command(target: str, local_port: int, remote_port: int, command: str, password: bool) -> list[str]:
+    options = ["ExitOnForwardFailure=yes", "ConnectTimeout=15", "ServerAliveInterval=5", "ServerAliveCountMax=3",
+               "StrictHostKeyChecking=accept-new", "NumberOfPasswordPrompts=1"]
+    if not password:
+        options.append("BatchMode=yes")  # a key, or an error: never a question nobody can answer
+    return [ssh_program(), "-T", *[x for o in options for x in ("-o", o)],
+            "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}", target, command]
+
+
+def askpass(folder: Path, password: str) -> dict:
+    """The environment with which ssh asks a program for the password: the program prints the variable only ssh (and
+    its child) inherits."""
+    code = f"import os; print(os.environ['{PASSWORD}'])"
+    if os.name == "nt":
+        program = folder / "askpass.cmd"
+        program.write_text(f'@"{sys.executable}" -I -c "{code}"\r\n', encoding="mbcs", newline="")
+    else:
+        program = folder / "askpass.sh"
+        program.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -I -c "{code}"\n', encoding="utf-8")
+        program.chmod(0o700)
+    return {PASSWORD: password, "SSH_ASKPASS": str(program), "SSH_ASKPASS_REQUIRE": "force", "PYTHONUTF8": "1",
+            "DISPLAY": os.environ.get("DISPLAY") or ":0"}
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def answers(base: str) -> bool:
+    """Something speaks HTTP at the other end: the server, or its "starting" (503)."""
+    try:
+        with urllib.request.urlopen(f"{base}/health", timeout=3):
+            return True
+    except urllib.error.HTTPError:
+        return True
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
+# ------------------------------------------------------------------ the relay
+def _pump(source: socket.socket, dest: socket.socket) -> None:
+    try:
+        while data := source.recv(65536):
+            dest.sendall(data)
+        dest.shutdown(socket.SHUT_WR)  # this direction is over, the other may still carry the answer
+    except OSError:
+        for s in (source, dest):  # one side lost: the other must not wait for it
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+
+def _serve_one(client: socket.socket, port: int) -> None:
+    with client:
+        try:
+            tunnel = socket.create_connection(("127.0.0.1", port), timeout=10)
+        except OSError:
+            return
+        with tunnel:
+            tunnel.settimeout(None)
+            for s in (client, tunnel):
+                s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # the tokens of a pass at once
+            back = threading.Thread(target=_pump, args=(tunnel, client), daemon=True)
+            back.start()
+            _pump(client, tunnel)
+            back.join()
+
+
+def relay(listener: socket.socket, port: int) -> None:
+    """Every connection to the listening socket goes to 127.0.0.1:port; ends when the socket is closed."""
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        client.settimeout(None)
+        threading.Thread(target=_serve_one, args=(client, port), daemon=True).start()
+
+
+# ------------------------------------------------------------------ the log and the meshes
+class Copier:
+    """The server's rows and meshes written here while it runs."""
+
+    def __init__(self, base: str, log_csv: Optional[Path], meshes: Optional[Path]):
+        self.base, self.log_csv, self.meshes = base, log_csv, meshes
+        self._text, self._have = "", set()
+
+    def copy(self) -> None:
+        with urllib.request.urlopen(f"{self.base}/requests?since=0", timeout=10) as r:
+            text = r.read().decode("utf-8")
+        if text == self._text:
+            return
+        if self.meshes is not None:
+            for row in csv.DictReader(io.StringIO(text)):
+                name = row.get("mesh_file")
+                if not name or name in self._have or Path(name).name != name:
+                    continue
+                with urllib.request.urlopen(f"{self.base}/meshes/{name}", timeout=30) as r:
+                    data = r.read()
+                self.meshes.mkdir(parents=True, exist_ok=True)
+                (self.meshes / name).write_bytes(data)
+                self._have.add(name)
+        if self.log_csv is not None:
+            self.log_csv.parent.mkdir(parents=True, exist_ok=True)
+            part = self.log_csv.with_name(self.log_csv.name + ".part")
+            part.write_text(text, encoding="utf-8", newline="")
+            os.replace(part, self.log_csv)
+        self._text = text
+
+    def run(self) -> None:
+        while True:
+            try:
+                self.copy()
+            except (OSError, ValueError):
+                pass  # the server is still starting, or the file is being read: next time
+            time.sleep(COPY_EVERY_S)
+
+
+# ------------------------------------------------------------------ the whole
+def heartbeat(pipe) -> None:
+    try:
+        while True:
+            time.sleep(HEARTBEAT_S)
+            pipe.write(b"\n")
+            pipe.flush()
+    except (OSError, ValueError):
+        pass  # ssh has ended
+
+
+def main(argv=None) -> int:
+    args, server_args = parse_args(argv)
+    target, folder = args.ssh
+    password = os.environ.pop(PASSWORD, None)
+    if password is None and sys.stdin is not None and sys.stdin.isatty():
+        password = getpass.getpass(f"password of {target} (empty: SSH key): ")
+    password = password or ""
+
+    model = server_args[server_args.index("--model") + 1] if "--model" in server_args[:-1] else ""
+    backend = server_args[server_args.index("--backend") + 1] if "--backend" in server_args[:-1] else "mock"
+    try:
+        status = StartupStatus(args.host, args.port, backend=backend, model=model).start()
+    except OSError as e:
+        print(f"[edge] cannot start: port {args.port} on {args.host} is not free ({e}): is another edge server "
+              f"running?", file=sys.stderr)
+        return 1
+    status.begin("ssh", f"SSH {target}")
+    local, remote = free_port(), args.port + REMOTE_PORT_SHIFT if args.port + REMOTE_PORT_SHIFT < 65536 else args.port
+    if args.save_meshes is not None:
+        server_args = [*server_args, "--save-meshes", REMOTE_MESHES]
+    base = f"http://127.0.0.1:{local}"
+    print(f"[edge] SSH to {target}: edge.server in Docker there, {args.host}:{args.port} here", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="edge_remote_") as tmp:
+        env = {**os.environ, **(askpass(Path(tmp), password) if password else {})}
+        flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        ssh = subprocess.Popen(ssh_command(target, local, remote, remote_command(folder, remote, server_args), bool(password)),
+                               stdin=subprocess.PIPE, env=env, **flags)
+        try:
+            ssh.stdin.write(password.encode("utf-8") + b"\n")  # serve.sh reads it, for sudo
+            ssh.stdin.flush()
+            threading.Thread(target=heartbeat, args=(ssh.stdin,), daemon=True).start()
+            while ssh.poll() is None and not answers(base):
+                time.sleep(0.5)
+            if ssh.poll() is None:
+                print("[edge] the server there answers: its start follows", flush=True)
+                listener = status.handover()
+                threading.Thread(target=relay, args=(listener, local), daemon=True).start()
+                if args.log_csv is not None or args.save_meshes is not None:
+                    threading.Thread(target=Copier(base, args.log_csv, args.save_meshes).run, daemon=True).start()
+            code = ssh.wait()
+            print(f"[edge] the connection to {target} has ended (ssh exit code {code})", file=sys.stderr, flush=True)
+            return code or 1
+        except KeyboardInterrupt:
+            return 0
+        except OSError as e:  # ssh ended before the password was written
+            print(f"[edge] ssh: {e} (exit code {ssh.wait(timeout=20)})", file=sys.stderr, flush=True)
+            return 1
+        finally:
+            status.close()
+            try:
+                ssh.stdin.close()  # the container stops, and ssh ends with it
+                ssh.wait(timeout=10)
+            except (OSError, subprocess.TimeoutExpired):
+                ssh.kill()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

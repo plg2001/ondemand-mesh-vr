@@ -37,6 +37,7 @@ sealed class SessionPage : Page
         new Choice("hull", "Involucro convesso"),
     };
     static readonly Choice[] Links = { new Choice("wifi", "Wi-Fi"), new Choice("usb", "Cavo USB"), new Choice("sim", "Simulatore") };
+    static readonly Choice[] EdgePcs = { new Choice("here", "Questo PC"), new Choice("remote", "PC remoto") };
     static readonly Choice[] Backends = { new Choice("cpu", "CPU"), new Choice("gpu", "GPU") };
     static readonly Choice[] Precisions = { new Choice("fp32", "fp32"), new Choice("fp16", "fp16") };
     static readonly Choice[] Encoders = { new Choice("start", "all'avvio"), new Choice("demand", "a ogni richiesta") };
@@ -52,7 +53,7 @@ sealed class SessionPage : Page
     public static string Describe(SessionSettings s) =>
         s == null ? "" : s.OnHeadset ? $"{ModelName(s.HeadsetModel)} sul visore"
         : s.EdgeBackend == "classical" ? $"{Methods.FirstOrDefault(m => m.Value == s.Method)?.Text ?? s.Method} sull'Edge"
-        : $"{ModelName(s.Model)} sull'Edge";
+        : $"{ModelName(s.Model)} sull'Edge" + (s.Remote ? " remoto" : "");
 
     /// <summary>"CPU fp32" on the headset, the link with the Edge.</summary>
     public static string HowText(SessionSettings s) =>
@@ -89,11 +90,11 @@ sealed class SessionPage : Page
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
     NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
-    KeySwitch keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink;
+    KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink;
     Label lblEncoder, lblPackage, lblServer;
     CheckBox chkSpeculator, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
-    TextBox tbExtra, tbLabel;
+    TextBox tbExtra, tbLabel, tbRemote;
     Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowEncoding, rowSplitLink, rowEncoder;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
@@ -351,9 +352,15 @@ sealed class SessionPage : Page
         nTokens = Make.Number(0, 100000, 0, 66);
         chkBatch = Make.Check("fino a");
         chkBatch.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
-        nBatch = Make.Number(1, 8, 3, 46);
+        nBatch = Make.Number(1, 12, 3, 46);
         lblServer = Make.Label("", Theme.Ui, Theme.Go, 420);
         lblServer.Margin = new Padding(0, 0, 0, Theme.S(6));
+        keyEdgePc = new KeySwitch(EdgePcs) { Compact = true };
+        tbRemote = Make.Text(230, "", "utente@indirizzo:/cartella");
+        tbRemote.Margin = new Padding(Theme.S(8), Theme.S(3), 0, 0);
+        var rowEdgePc = OptionRow("Server", keyEdgePc, tbRemote);
+        tips.SetToolTip(keyEdgePc, "Dove gira il server Edge: qui, oppure in Docker su un altro PC raggiunto con SSH (python -m edge.remote).");
+        tips.SetToolTip(tbRemote, "L'altro PC e la cartella del progetto là, per esempio utente@10.0.0.5:/home/utente/ondemand-mesh-vr.");
         rowOther = OptionRow("Altro", keyOther);
         rowMethod = OptionRow("Metodo", keyMethod);
         rowFaces = OptionRow("", chkFaces, nFaces, Unit("triangoli"));
@@ -397,8 +404,10 @@ sealed class SessionPage : Page
             OptionRow("", chkQuality, chkSave),
             OptionRow("", tbExtra, copy, docs));
         advanced.Visible = false;
-        optEdge = Make.Stack(lblServer, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, lnkAdvanced, advanced);
+        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, lnkAdvanced, advanced);
 
+        keyEdgePc.Changed += v => Choose(() => choices.RemoteOn = v == "remote");
+        tbRemote.TextChanged += (s, e) => Choose(() => choices.RemoteHost = tbRemote.Text);
         keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
         keyMethod.Changed += v => Choose(() => choices.Method = v);
         chkFaces.CheckedChanged += (s, e) => Choose(() => choices.FacesOn = chkFaces.Checked);
@@ -524,6 +533,8 @@ sealed class SessionPage : Page
             keyEncoder.Value = choices.Encoder;
             chkSpeculator.Checked = choices.Speculator;
             chkUnseen.Checked = choices.AllObjects;
+            keyEdgePc.Value = choices.RemoteOn ? "remote" : "here";
+            tbRemote.Text = choices.RemoteHost;
             keyOther.Value = lastOther;
             keyMethod.Value = choices.Method;
             chkFaces.Checked = choices.FacesOn;
@@ -771,6 +782,7 @@ sealed class SessionPage : Page
         lblEncoder.Text = sketches ? "Schizzi" : "Nuvole";
         chkSpeculator.Visible = choices.HeadsetModel == "meshpad";  // MeshInPainting's is always on
         rowOther.Visible = !headset && other != null;
+        tbRemote.Visible = choices.RemoteOn;
         rowMethod.Visible = rowFaces.Visible = choices.EdgeBackend == "classical";
         rowDelay.Visible = choices.EdgeBackend == "mock";
         rowLimits.Visible = choices.EdgeBackend == "model";
@@ -1190,7 +1202,7 @@ sealed class SessionPage : Page
             chart.Add(penGpu, f.Epoch, f.Gpu * 100);
             lastFpsAdded = f.Epoch;
         }
-        if (!replaying && !s.OnHeadset && App.Pc.HasGpu && o.Now - lastPcAdded >= 2)
+        if (!replaying && !s.OnHeadset && !s.Remote && App.Pc.HasGpu && o.Now - lastPcAdded >= 2)
         {
             chart.Add(penPc, o.Now, App.Pc.GpuUtil);
             lastPcAdded = o.Now;

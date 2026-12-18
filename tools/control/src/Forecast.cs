@@ -36,6 +36,8 @@ static class Forecast
         if (session == null) return null;
         bool onHeadset = Json.Str(session, "link") == "device";
         if (onHeadset != (where == "headset")) return null;
+        bool remote = string.Equals(Json.Str(session, "server_remote"), "true", StringComparison.OrdinalIgnoreCase);
+        if (where == "edge" && remote || where == "remote" && !remote) return null;  // another GPU: other times
         bool split = session.TryGetValue("reserve", out var kept) && kept is Dictionary<string, object> reserve &&
                      string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase);
         if (split != (where == "split")) return null;  // the Edge encoded and the headset generated: other times

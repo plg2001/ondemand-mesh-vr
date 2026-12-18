@@ -36,5 +36,11 @@ per-object time / F-score / tokens per second / triangles, MeshInPainting agains
 one table per model with the objects on the rows), `steps.json`, one `<step>.log` and one folder per step. Rebuild the
 tables alone with `python -m benchmarks.ubuntu_tables <folder>` (on the host or in the container).
 
+## Edge server
+
+`docker/serve.sh PORT [edge.server options]` runs the edge server in the same image, for a PC on the other end of an SSH
+connection: `python -m edge.remote --ssh user@host:/this/repository ...` (EdgeControl: «PC remoto») starts it and stops it.
+It needs the weights and the scene made by `run.sh --only setup data scene`. Container `omvr-edge-<port>`, loopback only.
+
 Weights that Google Drive refuses (download quota) can be copied from another PC into `checkpoints/` with the same
 layout; `setup` then only fetches what is missing.

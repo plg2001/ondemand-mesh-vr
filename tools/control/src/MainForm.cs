@@ -499,7 +499,7 @@ sealed class MainForm : Form
 
     /// <summary>Starts a process in a console tab; null (with the reason shown) if it cannot start now.</summary>
     public RunningTask Run(ConsoleKind kind, string title, string exe, IEnumerable<string> args, bool venv = true,
-                           Action<RunningTask> exited = null)
+                           Action<RunningTask> exited = null, IDictionary<string, string> environment = null)
     {
         var tab = consoles[kind];
         if (tab.Running)
@@ -518,7 +518,9 @@ sealed class MainForm : Form
         ShowConsole(kind);
         try
         {
-            var task = RunningTask.Start(tab, title, exe, Cmd.Join(argList), Repo.Root, ChildEnvironment(venv), this);
+            var env = ChildEnvironment(venv);
+            if (environment != null) foreach (var kv in environment) env[kv.Key] = kv.Value;
+            var task = RunningTask.Start(tab, title, exe, Cmd.Join(argList), Repo.Root, env, this);
             task.Exited = done =>
             {
                 UpdateConsoleBar();
@@ -540,7 +542,8 @@ sealed class MainForm : Form
     }
 
     /// <summary>A script of the project with the project's Python (.venv).</summary>
-    public RunningTask RunPython(ConsoleKind kind, string title, IEnumerable<string> args, Action<RunningTask> exited = null)
+    public RunningTask RunPython(ConsoleKind kind, string title, IEnumerable<string> args, Action<RunningTask> exited = null,
+                                 IDictionary<string, string> environment = null)
     {
         if (!Repo.HasVenv)
         {
@@ -550,7 +553,7 @@ sealed class MainForm : Form
             ShowPage(toolsPage);
             return null;
         }
-        return Run(kind, title, Repo.VenvPython, args, true, exited);
+        return Run(kind, title, Repo.VenvPython, args, true, exited, environment);
     }
 
     /// <summary>A path as the console shows it: relative to the project when inside it.</summary>
