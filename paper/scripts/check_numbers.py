@@ -321,7 +321,7 @@ check("another Edge", "meshes equal to the reference, triangle by triangle", "36
 G = lambda s: f"quest/{s} (fps.csv, ondevice_timings.csv)"  # noqa: E731
 old, _ = f.generating(f.BEFORE)
 new, objects = f.generating(f.STEADY)
-check("introduction", "frames/s on the headset's CPU, before", "19", st.median(x[1] for x in old), G(f.BEFORE))
+check("headset alone", "frames/s on the headset's CPU, before", "19", st.median(x[1] for x in old), G(f.BEFORE))
 check("headset alone", "frames/s, after", "72", st.median(x[1] for x in new), G(f.STEADY))
 check("headset alone", "seconds of generation, 12 objects", "336", sum(e - s for s, e, _ in objects), G(f.STEADY))
 check("headset alone", "median pass, ms", "125", st.median(float(r["step_ms_p50"]) for _, _, r in objects), G(f.STEADY))
@@ -355,6 +355,19 @@ first_split = [t + wait_first.get(o, st.median(wait_first.values())) for o, t in
 five = lambda x: 5 * round(x / 5)  # noqa: E731
 check("table 6", "fixed split, first piece, median, s (to the nearest five)", "175", five(st.median(first_split)), f"{SPLIT} and {f.STEADY}", "$\\sim$175")
 check("table 6", "fixed split, room, s (to the nearest five)", "335", five(clock), f"{SPLIT} and {f.STEADY}", "$\\sim$335")
+
+# what the Edge is worth: the headset alone against the other three
+last = max(float(r["visible_to_mesh_ms"]) for r in alone) / 1e3
+edge_room, edge_before = f.mean("rows8", "all", "room_s"), f.mean("before", "all", "room_s")
+decoding = sum(e - s for s, e, _ in objects)
+W = f"quest/{f.STEADY} and {E}"
+check("what the Edge is worth", "the headset alone against our system, times", "18", last / edge_room, W, "18 times sooner")
+check("what the Edge is worth", "the same without the preparation of either, times", "13", decoding / edge_room, W, "13 times as long")
+check("what the Edge is worth", "the same with the preparation of both (nine), times", "9", last / (edge_room + st.mean(ready_in)), W, "nine times as long")
+check("table 6", "gain of the Edge, one at a time", "2.2", last / edge_before, W, "& 2.2 &")
+check("table 6", "gain of the fixed split", "1.4", last / five(clock), f"{SPLIT} and {f.STEADY}", "& 1.4 &")
+check("limitations", "passes of the Quest 3S against the Quest 2's, % shorter", "11",
+      100 * (1 - st.median(split_passes(SPLIT3S)) / st.median(split_passes(SPLIT2))), f"quest/{SPLIT3S} and {SPLIT2}", "11\\% shorter")
 for session, n in (("20261214_110459_wifi", 6), (f.STEADY, 12), (SPLIT, 11)):
     same, compared, _ = check_meshes.compare(session)
     CHECKS.append(("same tokens", f"{session}: meshes equal to the Edge's, triangle by triangle", str(n), f"{same} of {compared}",

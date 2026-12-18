@@ -45,13 +45,13 @@
 \markboth{Feature Article}{Feature Article}
 
 \begin{abstract}
-Autoregressive transformers turn a sketch into a compact triangle mesh, but they write it a few tokens at a time: around a
-standalone headset, one object takes seconds and a room takes minutes. We show that the cost is paid per decoder pass, almost
-regardless of what the pass carries, and that all a generation must remember between passes is its list of tokens, less than
-1~KB. Our system follows from these facts. An Edge computer fills every pass with the objects in view, the headset shows each
-mesh while it grows, and, if the Edge disappears, the headset moves the generation to its own processor. With the same model
-and 2-GB GPU, a room of 12 objects is ready in \RoomOurs~s instead of \RoomBefore. On a Quest~2, an object's first triangles appear after
-0.13~s, and the display holds 72~\fps{} even while the headset generates.
+Autoregressive transformers turn a sketch into a compact triangle mesh a few tokens at a time, and a standalone headset is a
+poor place to run them: alone, a Quest~2 needs 466~s for a room of 12 objects. With an Edge computer beside it, even with a 2-GB
+GPU, the same model makes the same meshes in \RoomOurs~s, 18 times sooner. The Edge must be used well: one object at a
+time, it needs \RoomBefore~s. We show that the cost is paid per decoder pass, almost whatever it carries, and that
+the state of a generation is its list of tokens. The Edge therefore fills every pass with the objects in view;
+the headset shows each mesh while it grows, from 0.13~s on, at 72~\fps; and, if the Edge disappears, the headset finishes the
+work, more slowly but with the same tokens.
 \end{abstract}
 
 \maketitle
@@ -79,9 +79,15 @@ and server shared one computer here, which delayed the first pieces to about 0.6
 \label{fig:app}
 \end{figure*}
 
-They are also slow. The model we use, run by the small desktop GPU next to the headset (the \emph{Edge} \cite{edgecomputing}, with a capital
-letter to keep it apart from the edges of a mesh), takes between \ObjectShort{} and \ObjectLong~s for each object of our test room,
-and \RoomBefore~s for all 12. Run by the headset itself, it used to bring the display down from 72 to 19~\fps. Two remedies are common. One makes
+They are also slow, and slowest on the device that needs them. A Quest~2 that does everything by itself has the 12 objects of
+our test room ready after 466~s, almost eight minutes, and while it encodes the sketches its display falls to 24~\fps. A small
+desktop GPU next to the headset (the \emph{Edge} \cite{edgecomputing}, with a capital letter to keep it apart from the edges of
+a mesh) makes the same meshes with the same model in \RoomOurs~s, and the display stays at 72~\fps. This difference, 18 times with a
+2-GB card of 2017, is the central point of this article: a standalone headset can generate meshes without an Edge, but it is
+hardly worth it when an Edge is within reach.
+
+Having an Edge is not enough. Used in the obvious way, one object at a time, ours takes between \ObjectShort{} and
+\ObjectLong~s for each object and \RoomBefore~s for all 12: it gives back most of its advantage. Two remedies are common. One makes
 the model faster, with shorter sequences \cite{meshanything2} or several tokens per step \cite{flashmesh}. The other splits the
 network between the two devices, at the layer that best balances computing and sending \cite{neurosurgeon,splitsurvey}. Both
 are settled once, before the user puts the headset on.
@@ -104,6 +110,9 @@ headset goes on from the tokens it has received. It already has them, because it
 this article are the following:
 
 \begin{itemize}
+\item We measure what an Edge is worth to a standalone headset, by placing the encoder and the decoder of the same model on one
+device or the other: the room takes 466~s on the headset alone, about 335 with the encoder on the Edge, and \RoomOurs{} with
+both there and our system around them.
 \item We characterize sketch-to-mesh generation on an Edge GPU and on the CPU and GPU of a Meta Quest~2, and show that the
 unit of cost is the decoder pass, not the token, the object, or the network.
 \item We present a \emph{pass engine} that generates the objects in view together and gives each one exactly the tokens it
@@ -530,7 +539,7 @@ round table from nothing; the three meshes are again the expected ones. Going ba
 with 42, and 9.7~s with 775, which is where Equation~\eqref{eq:resume} comes from. While generating,
 the headset kept a median of 72~\fps{} (lowest 57).
 
-\subsection{The headset alone}
+\subsection{With and without an Edge}
 
 \begin{figure*}
 \centering
@@ -541,7 +550,8 @@ smooth version follow the CPU level that the system chooses, and asking for a hi
 \label{fig:frames}
 \end{figure*}
 
-The same code can do without an Edge altogether, if the headset also encodes the sketches. It is the hardest test for the
+What does the Edge give, compared with a headset that does everything by itself? To be fair to the headset, we first made it as
+good as we could. The same code can do without an Edge altogether, if the headset also encodes the sketches. It is the hardest test for the
 display, and \autoref{fig:frames}(a) shows the effect of the two rules: the median frame rate while generating goes from 19 to
 72~\fps{} and stays there for the 336~s that the 12 objects take. Smoothness has a price. A pass now ends between
 two frames, so it lasts a whole number of them, usually nine: 125~ms instead of 110.
@@ -552,35 +562,49 @@ running underneath. In our first smooth version the level dropped from 5 to 3 an
 166~ms (\autoref{fig:frames}(b)). Asking for a high level while the model works keeps the level at 5 and the passes
 at 125~ms, in a second session too.
 
-Why have an Edge, then? Before its first pass the headset spends 130~s loading the models and encoding the 12 sketches, with
-the display at 24~\fps, and the last mesh is ready after 466~s. Keeping the encoder's output avoids this wait only for
-sketches already seen. A fixed split, with the encoder on the Edge and the decoder on the headset, avoids it for the others
-too, and we measured it: with the sketches encoded in advance, the headset was ready after 6~s, its display stayed at
+\subsubsection{Three places for the work.} \autoref{tab:strategies} compares the ways of dividing encoder and decoder between
+the two devices. With \emph{both on the headset}, 130~s go by before the first pass, to load the models and encode the 12
+sketches, with the display at 24~\fps, and the last mesh is ready after 466~s. Keeping the encoder's output avoids this wait
+only for sketches already seen. With \emph{the encoder on the Edge and the decoder on the headset}, a fixed split, it is avoided
+for the others too: with the sketches encoded in advance, the headset was ready after 6~s, its display stayed at
 72~\fps, and the meshes were again those of the Edge. But the decoding had not become any shorter: 11 objects took 301~s, one after the other, against
-306 when the headset encoded them too. \autoref{tab:strategies} puts the alternatives side by side. Dividing the network
-removes the first wait; only moving the passes to where they are short and can be shared removes the second. This is why the
-headset is our reserve and not our plan. Its GPU would be no better: it takes between 3.5 and 5.6 times as
-long per object as the CPU.
+306 when the headset encoded them too. With \emph{both on the Edge}, the encoder on its CPU and the decoder on its GPU, the passes are short and
+can be shared, and the room is ready in \RoomOurs~s. We did not measure the remaining combination, the encoder on the headset and the decoder
+on the Edge: it would keep the 8.5 to 10.3~s per sketch that the split removes, and send 306~KB instead of about one.
 
-\begin{table}
-\caption{Four ways to serve the same room with the same model, all 12 objects requested at once. The display is in \fps.}
+\begin{table*}
+\caption{Where the encoder and the decoder run: the same room with the same model, all 12 objects requested at once. \emph{Gain}:
+how many times sooner the room is ready than with the headset alone. The display is in \fps.}
 \label{tab:strategies}
 \centering\fontsize{8}{10.4}\selectfont
-\setlength{\tabcolsep}{3pt}
-\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrl@{}}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lllrrrrl@{}}
 \toprule
- & First & Room & & If the Edge \\
- & piece & ready & Display & is lost \\
+ & Encoder & Decoder & First piece & Room ready & Gain & Display & If the Edge is lost \\
 \midrule
-Headset alone & 299 s & 466 s & 24--72 & no change \\
-Fixed split\textsuperscript{a} & $\sim$175 s & $\sim$335 s & 72 & no new sketch \\
-Edge, one at a time & \WaitBefore{} s & \RoomBefore{} s & 72 & all stops \\
-Our system & \FirstOurs{} s & \RoomOurs{} s & 72 & it goes on \\
+Headset alone & headset's CPU & headset's CPU & 299 s & 466 s & 1 & 24--72 & no change \\
+Fixed split\textsuperscript{a} & Edge's CPU & headset's CPU & $\sim$175 s & $\sim$335 s & 1.4 & 72 & no new sketch \\
+Edge, one at a time\textsuperscript{b} & Edge's CPU & Edge's GPU & \WaitBefore{} s & \RoomBefore{} s & 2.2 & 72 & all stops \\
+Our system\textsuperscript{b} & Edge's CPU & Edge's GPU, & \textbf{\FirstOurs{} s} & \textbf{\RoomOurs{} s} & \textbf{18} & 72 & the headset goes on \\
+ & & then headset's CPU & & & & & \\
 \bottomrule
 \end{tabular*}\\[2pt]
-{\fontsize{7}{8.6}\selectfont\raggedright\textsuperscript{a} Composed from the time of each object in the session with the fixed split, where
-the person looked around; the bench, never in view, has its time with the headset alone. First piece: median over the objects.\par}
-\end{table}
+{\fontsize{7}{8.6}\selectfont\raggedright\textsuperscript{a}Composed from the time of each object in the session with the fixed split, where
+the person looked around; the bench, never in view, has its time with the headset alone. \textsuperscript{b}Times measured on
+the PC (\autoref{tab:edge}); the display is that of the sessions in \autoref{tab:quest}. First piece: median over the objects.\par}
+\end{table*}
+
+\subsubsection{What the Edge is worth.} Without an Edge the user waits 18 times longer for the room, and five minutes, instead of a
+fraction of a second, for half of the objects to show a first piece. The conclusion does not depend on how the preparation is counted. Leaving it out on both sides, the
+headset still needs 336~s of decoding, 13 times as long; counting also the 26~s in which our Edge prepares the sketches, the
+headset takes nine times as long. Nor does it depend on a powerful Edge: ours has about the weakest GPU one could propose, and an RTX~3090
+brings the room to \RoomTwelveBig~s. In a real session over Wi-Fi, with the person free to look around, the room took 34.0~s
+(\autoref{tab:quest}). Our system and the headset alone make the same meshes, so the
+headset alone gives no better quality in exchange for the wait. Its GPU would be no better: it takes between 3.5 and 5.6 times as
+long per object as the CPU.
+
+The table also says where the gain comes from. Dividing the network removes the first wait; only moving the passes to where they
+are short and can be shared removes the second. This is why the headset is our reserve and not our plan: generating on the
+headset makes sense when there is no Edge, or no Edge any more, and then a slow mesh is better than none.
 
 \subsection{Fidelity}
 
@@ -663,7 +687,8 @@ new object enters the view every 2~s. Our first engine, which computed every sta
 described here, which prepares the starts in advance, gives \RoomOurs{} and \WaitTwo~s. The prediction is a little optimistic,
 since it ignores everything around the passes, but it is close enough to size a system of this kind by measuring a single pass.
 
-\subsubsection{Limitations.} We have not measured the energy that the headset saves or spends. On a small GPU the number of
+\subsubsection{Limitations.} We have not measured the energy that the headset saves or spends, and the headset alone was measured
+on the Quest~2 only; on the Quest~3S, whose passes are 11\% shorter, we measured the split. On a small GPU the number of
 places is the remaining bottleneck: with 12 objects requested at once, the last four wait up to \FirstLast~s for their first
 piece on the GT~1030, while the RTX~3090 has room for all of them. The prepared starts need to know the sketches in advance; a drawing made on the spot would add the time of the encoder,
 2 to 4~s on our Edge. The equality of the tokens, verified so far on three GPUs and two headsets, has to be verified again for every new processor or library; if it failed, the
@@ -674,9 +699,10 @@ geometry only, without colors.
 \section{Conclusion}
 
 Generating a mesh on demand for a standalone headset looked like a matter of faster models or stronger processors. Measuring
-where the time goes pointed elsewhere. A decoder pass costs almost the same whatever it carries, so it should be full; the
+where the time goes pointed elsewhere. The first answer is where to generate: without an Edge a headset can do it, but the room takes
+466~s instead of \RoomOurs, for the same meshes, and even a 2-GB GPU is enough to make the difference. The others say how to use that Edge. A decoder pass costs almost the same whatever it carries, so it should be full; the
 beginning of a mesh is already a piece of it, so it should be shown; and the tokens are all there is to remember, so the work
-can move to whoever is left. With these three moves, the same model on the same GPU serves a room \RoomTimes{} times sooner, the user
+can move to whoever is left. With these three moves, the same model on the same GPU serves a room \RoomTimes{} times sooner than one object at a time, the user
 sees the first triangles at once, and losing the Edge slows the work down instead of ending it.
 
 None of this is specific to our model. Any autoregressive generator has room for more objects in its passes, and any of them

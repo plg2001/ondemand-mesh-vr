@@ -50,6 +50,10 @@ Liu et al. and vLLM. Citations in a sidebar do not count toward the limit.
 1. Authors, their order, affiliations, biographies, and contacts (`% TO CONFIRM` in `main.tex`).
 2. The AI disclosure in the acknowledgments, after the authors have reviewed the text.
 
+The central point, decided on 18 Dec: **a standalone headset without an Edge is hardly worth it when an Edge is within reach**
+(466 s against 25.5 for the room, same meshes). It opens the abstract and the introduction, it is the first contribution, and
+Table 6 (where encoder and decoder run) and the section "With and without an Edge" carry the evidence.
+
 Decided on 18 Dec: no funding is acknowledged; our code and measurements are public (footnote with the repository's
 link in Implementation Details); nothing is said about the availability of MeshInPainting's weights, which are Claudia's.
 

@@ -134,7 +134,7 @@ Made by `py -3 paper/scripts/check_numbers.py`; sources are under `benchmarks/re
 | another Edge | Quest 3S, split: median frames/s | 72 | 72 | `quest/20261216_102209_wifi/fps.csv` | ok |
 | another Edge | Quest 3S: free memory, at least, GB | 3.0 | 3.019 | `quest/20261216_102209_wifi/fps.csv` | ok |
 | another Edge | meshes equal to the reference, triangle by triangle | 36 | 36 | `the three sessions' meshes/` | ok |
-| introduction | frames/s on the headset's CPU, before | 19 | 19 | `quest/20261204_152416_device (fps.csv, ondevice_timings.csv)` | ok |
+| headset alone | frames/s on the headset's CPU, before | 19 | 19 | `quest/20261204_152416_device (fps.csv, ondevice_timings.csv)` | ok |
 | headset alone | frames/s, after | 72 | 72 | `quest/20261214_124446_device (fps.csv, ondevice_timings.csv)` | ok |
 | headset alone | seconds of generation, 12 objects | 336 | 335.57 | `quest/20261214_124446_device (fps.csv, ondevice_timings.csv)` | ok |
 | headset alone | median pass, ms | 125 | 125.3 | `quest/20261214_124446_device (fps.csv, ondevice_timings.csv)` | ok |
@@ -150,6 +150,12 @@ Made by `py -3 paper/scripts/check_numbers.py`; sources are under `benchmarks/re
 | where the time goes | the encoder's output over the Wi-Fi, median, s | 0.04 | 0.035 | `quest/20261214_161942_wifi/ondevice_load.csv` | ok |
 | table 6 | fixed split, first piece, median, s (to the nearest five) | 175 | 175 | `20261214_161942_wifi and 20261214_124446_device` | ok |
 | table 6 | fixed split, room, s (to the nearest five) | 335 | 335 | `20261214_161942_wifi and 20261214_124446_device` | ok |
+| what the Edge is worth | the headset alone against our system, times | 18 | 18.26 | `quest/20261214_124446_device and paper_edge_20261214` | ok |
+| what the Edge is worth | the same without the preparation of either, times | 13 | 13.16 | `quest/20261214_124446_device and paper_edge_20261214` | ok |
+| what the Edge is worth | the same with the preparation of both (nine), times | 9 | 9.1 | `quest/20261214_124446_device and paper_edge_20261214` | ok |
+| table 6 | gain of the Edge, one at a time | 2.2 | 2.188 | `quest/20261214_124446_device and paper_edge_20261214` | ok |
+| table 6 | gain of the fixed split | 1.4 | 1.39 | `20261214_161942_wifi and 20261214_124446_device` | ok |
+| limitations | passes of the Quest 3S against the Quest 2's, % shorter | 11 | 11.22 | `quest/20261216_102209_wifi and 20261216_104128_usb` | ok |
 | same tokens | 20261214_110459_wifi: meshes equal to the Edge's, triangle by triangle | 6 | 6 of 6 | `quest/20261214_110459_wifi/meshes against quest/20261214_162646_wifi/meshes` | ok |
 | same tokens | 20261214_124446_device: meshes equal to the Edge's, triangle by triangle | 12 | 12 of 12 | `quest/20261214_124446_device/meshes against quest/20261214_162646_wifi/meshes` | ok |
 | same tokens | 20261214_161942_wifi: meshes equal to the Edge's, triangle by triangle | 11 | 11 of 11 | `quest/20261214_161942_wifi/meshes against quest/20261214_162646_wifi/meshes` | ok |
