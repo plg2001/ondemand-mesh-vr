@@ -540,7 +540,8 @@ def make_backend(args: argparse.Namespace, log=print, progress=None):
         log(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...")
         if progress is not None:
             progress.begin("weights", f"MeshPad package · batch {args.batch} · {args.device} fp16")
-        return BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log)
+        return BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log,
+                                    encoder_device=args.encoder_device)
     log(f"[edge] loading {args.model} on {args.device} (this takes a while)...")
     if progress is not None:
         progress.begin("weights", f"{args.model}{' ' + args.variant if args.variant else ''} weights · "

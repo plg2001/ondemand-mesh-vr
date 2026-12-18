@@ -219,3 +219,15 @@ def hf_file(repo: str, filename: str, local_only: bool = False) -> Optional[str]
         if local_only:
             return None
         raise
+
+
+def radio_device(device: str, wanted: str = "auto") -> str:
+    """Where the RADIO image encoder runs: ``wanted``, or (auto) with the decoder when the GPU has room for both, else on
+    the CPU. RADIO + decoder need ~2.1 GB in fp16 plus the activations."""
+    if wanted != "auto":
+        return wanted
+    if device.startswith("cuda"):
+        import torch
+
+        return device if torch.cuda.get_device_properties(torch.device(device)).total_memory >= 6 * 2**30 else "cpu"
+    return device

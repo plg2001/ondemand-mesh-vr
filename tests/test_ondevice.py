@@ -466,6 +466,21 @@ def test_server_generates_sketch_requests_together(tmp_path, monkeypatch):
         backend.close()
 
 
+def test_sketches_are_encoded_on_the_gpu_only_when_it_has_room(monkeypatch):
+    """The GT 1030 (2 GB) keeps RADIO on the CPU, the lab's RTX 3090 runs it on the GPU; a chosen device is kept."""
+    import types
+
+    import torch
+
+    from mesh_wrappers.loading import radio_device
+
+    for gb, want in ((2, "cpu"), (24, "cuda")):
+        monkeypatch.setattr(torch.cuda, "get_device_properties", lambda d, gb=gb: types.SimpleNamespace(total_memory=gb * 2**30))
+        assert radio_device("cuda") == want
+        assert radio_device("cuda", "cpu") == "cpu" and radio_device("cuda", "cuda") == "cuda"
+    assert radio_device("cpu") == "cpu"
+
+
 def test_strip_decoder_matches_loop_detokenize():
     """StripDecoder (the growing mesh: triangles as their tokens arrive) against detokenize on whole sequences and on
     prefixes, broken strips and specials included: a break that stops loop_detokenize stops it for good."""

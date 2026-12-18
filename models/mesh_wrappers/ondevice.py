@@ -836,13 +836,21 @@ class DecoderReference:
 class MeshPadReference(DecoderReference):
     """MeshPad's on-device algorithm: RADIO on the sketch, then the shared decoder with the speculator."""
 
-    def __init__(self, folder: Path = PACKAGES / "meshpad", parts: Sequence[str] = ("encoder", "decoder", "speculator")):
+    def __init__(self, folder: Path = PACKAGES / "meshpad", parts: Sequence[str] = ("encoder", "decoder", "speculator"),
+                 encoder_device: str = "cpu"):
+        """encoder_device: a CUDA device keeps the encoder's weights there (fp16 as stored, 1.3 GB; computed in fp32
+        as on the CPU)."""
         super().__init__(folder, parts)
+        self.encoder_device = encoder_device
+        self._on_gpu = {} if encoder_device == "cpu" or "encoder" not in self.files else {
+            n: self.files["encoder"].tensor(n).to(encoder_device) for n in self.files["encoder"].names()}
 
     def encode(self, image) -> "torch.Tensor":
         """image (3, 224, 224) in [0, 1], white = 1 -> (199, 1024) condition embeddings (MeshPad's process_image)."""
         torch, F = self.torch, self.torch.nn.functional
-        e, m = (lambda n: self.w("encoder", n)), self.files["encoder"]
+        gpu, m = self._on_gpu, self.files["encoder"]
+        e = (lambda n: gpu[n].float()) if gpu else (lambda n: self.w("encoder", n))
+        image = image.to(self.encoder_device)
         dim, heads, depth = m.meta_int("dim"), m.meta_int("heads"), m.meta_int("depth")
         eps, grid, patch = m.meta_float("ln_eps"), m.meta_int("grid"), m.meta_int("patch")
         with torch.no_grad():

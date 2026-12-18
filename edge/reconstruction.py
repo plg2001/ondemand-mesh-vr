@@ -379,9 +379,9 @@ class BatchedSketchBackend:
     """MeshPad generating the sketches of several requests together (``--batch N``): a request that arrives while others
     are generating joins them between two decoder passes (mesh_wrappers.meshpad_batch), up to N at a time, the others
     wait for a free place. The on-device package's weights (models/export_ondevice.py, exported here the first time),
-    the image encoder on the CPU one sketch at a time (while the GPU goes on with the others), the decoder on the GPU in
-    fp16. Each object gets the tokens it would get alone with the same seed: the meshes are the same, only ready sooner
-    when several objects are in view."""
+    the image encoder one sketch at a time (on the GPU when it has room, loading.radio_device, else on the CPU while the
+    GPU goes on with the others), the decoder on the GPU in fp16. Each object gets the tokens it would get alone with the
+    same seed: the meshes are the same, only ready sooner when several objects are in view."""
 
     input_kind = "sketch"
     batching = True
@@ -389,15 +389,17 @@ class BatchedSketchBackend:
     SKETCH_ATTEMPTS = ModelBackend.SKETCH_ATTEMPTS
 
     def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
-                 max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print):
+                 max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print,
+                 encoder_device: str = "auto"):
         """encode: strokes (224, 224) bool -> condition embeddings (cond_length, hidden); default = the package's RADIO
-        encoder on the CPU (tests pass their own with a tiny package that has none)."""
+        encoder on encoder_device (tests pass their own with a tiny package that has none)."""
         import threading
         from pathlib import Path
 
         import torch
 
         from mesh_wrappers import ondevice
+        from mesh_wrappers.loading import radio_device
         from mesh_wrappers.meshpad_batch import BatchedMeshPad, BatchWorker
 
         self._torch = torch
@@ -407,6 +409,7 @@ class BatchedSketchBackend:
             raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
         self.device, self.precision = device, ("fp16" if device.startswith("cuda") else "fp32")
         self.max_batch, self.time_budget_s, self.max_new_tokens = int(max_batch), time_budget_s, max_new_tokens
+        self.encoder_device = "cpu"
         folder = Path(folder) if folder is not None else ondevice.PACKAGES / "meshpad"
         t0 = time.perf_counter()
         if not (folder / ondevice.MANIFEST).exists():
@@ -418,10 +421,12 @@ class BatchedSketchBackend:
         if encode is None:
             from mesh_wrappers.sketch import sketch_tensor
 
-            reference = ondevice.MeshPadReference(folder, parts=("encoder",))
-            encode = lambda strokes: reference.encode(sketch_tensor(strokes)[0])  # noqa: E731
+            self.encoder_device = radio_device(device, encoder_device)
+            reference = ondevice.MeshPadReference(folder, parts=("encoder",), encoder_device=self.encoder_device)
+            # .cpu(): waits for the GPU, so encoder_ms is the encoding and not its submission
+            encode = lambda strokes: reference.encode(sketch_tensor(strokes)[0]).cpu()  # noqa: E731
         self._encode = encode
-        self._encoder_lock = threading.Lock()  # one sketch at a time: the encoder uses every CPU core
+        self._encoder_lock = threading.Lock()  # one sketch at a time: on the CPU the encoder uses every core
         self.decoder = BatchedMeshPad(folder, device, self.precision)
         self.worker = BatchWorker(self.decoder, self.max_batch)
         if warm_up:  # encoder pages and CUDA kernels now, not in the first request
@@ -438,7 +443,7 @@ class BatchedSketchBackend:
         return {"backend": "model", "model": "meshpad", "model_display": "MeshPad", "variant": None,
                 "device": self.device, "device_name": name, "precision": self.precision, "attn": "sdpa",
                 "load_s": round(self.load_s, 2), "time_budget_s": self.time_budget_s, "input": self.input_kind,
-                "encoder_device": "cpu", "max_batch": self.max_batch}
+                "encoder_device": self.encoder_device, "max_batch": self.max_batch}
 
     def state(self) -> dict:
         """For /health: sequences being generated now and requests waiting for a place."""

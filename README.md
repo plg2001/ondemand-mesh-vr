@@ -754,7 +754,7 @@ way (the bookcase at token 11): from there on it is another sample of the same m
 - **Server**: `python -m edge.server --backend model --model meshpad --batch 3` (EdgeControl: Server, «Modello
   generativo» MeshPad, «insieme, fino a 3 oggetti»). A request that arrives while others are being generated joins
   them at the next pass, up to N; the others wait for a place. It uses the package of `export_ondevice.py` (if missing
-  it writes it at start), the encoder on the CPU one sketch at a time (meanwhile the GPU carries on with the others)
+  it writes it at start), the encoder one sketch at a time, on the GPU when it has 6 GB or more (`--encoder-device auto`), else on the CPU (meanwhile the GPU carries on with the others)
   and the decoder on the GPU in fp16. `/health` says `max_batch`; the `X-Batch-Mean` / `X-Batch-Max` headers and the
   `batch_mean` / `batch_max` log columns say how many objects each one was generated with (itself included). Without
   `--batch` the server stays as before (one object at a time). With the mock, `--batch N` accepts N requests at once

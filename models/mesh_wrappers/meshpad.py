@@ -37,7 +37,7 @@ import torch
 import yaml
 
 from .base import GenerationResult, MeshModelWrapper
-from .loading import CHECKPOINTS, THIRD_PARTY, bare_package, count_parameters, hf_file, put_upstream_on_path
+from .loading import CHECKPOINTS, THIRD_PARTY, bare_package, count_parameters, hf_file, put_upstream_on_path, radio_device
 from .sketch import sketch_tensor
 
 WEIGHTS = CHECKPOINTS / "meshpad" / "addition"
@@ -139,12 +139,7 @@ class MeshPadWrapper(MeshModelWrapper):
         raise NotImplementedError("MeshPad is conditioned on a sketch image: use generate_sketch()")
 
     def resolved_encoder_device(self) -> str:
-        if self.encoder_device != "auto":
-            return self.encoder_device
-        if self.device.startswith("cuda"):  # RADIO + decoder need ~2.1 GB in fp16 plus the activations
-            total = torch.cuda.get_device_properties(torch.device(self.device)).total_memory
-            return self.device if total >= 6 * 2**30 else "cpu"
-        return self.device
+        return radio_device(self.device, self.encoder_device)
 
     # ------------------------------------------------------------------ upstream code
     def _import_upstream(self):
