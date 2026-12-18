@@ -1,0 +1,48 @@
+{"t": 1797607987.046, "object": "lamp_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.049, "object": "monitor_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.049, "object": "bookcase_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.05, "object": "laptop_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.05, "object": "bench_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.051, "object": "trashcan_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.051, "object": "table_01", "event": "requested", "where": "edge"}
+{"t": 1797607987.135, "object": "lamp_01", "event": "first", "first_s": 0.09}
+{"t": 1797607987.149, "object": "table_01", "event": "first", "first_s": 0.1}
+{"t": 1797607987.15, "object": "bookcase_01", "event": "first", "first_s": 0.1}
+{"t": 1797607987.15, "object": "bench_01", "event": "first", "first_s": 0.1}
+{"t": 1797607987.15, "object": "trashcan_01", "event": "first", "first_s": 0.1}
+{"t": 1797607987.151, "object": "monitor_01", "event": "first", "first_s": 0.1}
+{"t": 1797607987.151, "object": "laptop_01", "event": "first", "first_s": 0.1}
+{"t": 1797607987.811, "object": "lamp_01", "event": "done", "seconds": 0.8, "triangles": 44, "view_s": 0.8}
+{"t": 1797607987.811, "object": "lamp_01", "event": "done", "view_s": 0.764}
+{"t": 1797607988.293, "object": "table_01", "event": "done", "seconds": 1.2, "triangles": 70, "view_s": 1.2}
+{"t": 1797607988.293, "object": "table_01", "event": "done", "view_s": 1.246}
+{"t": 1797607989.14, "object": "bench_01", "event": "done", "seconds": 2.1, "triangles": 113, "view_s": 2.1}
+{"t": 1797607989.14, "object": "bench_01", "event": "done", "view_s": 2.093}
+{"t": 1797607990.214, "object": "bookcase_01", "event": "done", "seconds": 3.2, "triangles": 38, "view_s": 3.2}
+{"t": 1797607990.215, "object": "bookcase_01", "event": "done", "view_s": 3.168}
+{"t": 1797607990.217, "object": "trashcan_01", "event": "done", "seconds": 3.2, "triangles": 63, "view_s": 3.2}
+{"t": 1797607990.217, "object": "trashcan_01", "event": "done", "view_s": 3.17}
+{"t": 1797607990.267, "object": "roundtable_01", "event": "requested", "where": "edge"}
+{"t": 1797607990.267, "object": "box_01", "event": "requested", "where": "edge"}
+{"t": 1797607990.296, "object": "monitor_01", "event": "done", "seconds": 3.2, "triangles": 78, "view_s": 3.3}
+{"t": 1797607990.297, "object": "monitor_01", "event": "done", "view_s": 3.25}
+{"t": 1797607990.322, "object": "roundtable_01", "event": "first", "first_s": 0.06}
+{"t": 1797607990.351, "object": "box_01", "event": "first", "first_s": 0.08}
+{"t": 1797607990.507, "object": "box_01", "event": "done", "seconds": 0.2, "triangles": 12, "view_s": 0.2}
+{"t": 1797607990.507, "object": "box_01", "event": "done", "view_s": 0.24}
+{"t": 1797607990.632, "object": "laptop_01", "event": "done", "seconds": 3.6, "triangles": 20, "view_s": 3.6}
+{"t": 1797607990.633, "object": "laptop_01", "event": "done", "view_s": 3.586}
+{"t": 1797607991.035, "object": "cylinder_01", "event": "requested", "where": "edge"}
+{"t": 1797607991.077, "object": "cylinder_01", "event": "first", "first_s": 0.04}
+{"t": 1797607991.358, "object": "roundtable_01", "event": "done", "seconds": 1.1, "triangles": 76, "view_s": 1.1}
+{"t": 1797607991.359, "object": "roundtable_01", "event": "done", "view_s": 1.092}
+{"t": 1797607992.178, "object": "cylinder_01", "event": "done", "seconds": 1.1, "triangles": 92, "view_s": 1.1}
+{"t": 1797607992.179, "object": "cylinder_01", "event": "done", "view_s": 1.143}
+{"t": 1797607993.709, "object": "microwave_01", "event": "requested", "where": "edge"}
+{"t": 1797607993.709, "object": "chair_01", "event": "requested", "where": "edge"}
+{"t": 1797607993.75, "object": "microwave_01", "event": "first", "first_s": 0.04}
+{"t": 1797607993.764, "object": "chair_01", "event": "first", "first_s": 0.05}
+{"t": 1797607995.216, "object": "microwave_01", "event": "done", "seconds": 1.5, "triangles": 110, "view_s": 1.5}
+{"t": 1797607995.217, "object": "microwave_01", "event": "done", "view_s": 1.507}
+{"t": 1797607996.731, "object": "chair_01", "event": "done", "seconds": 3.0, "triangles": 184, "view_s": 3.0}
+{"t": 1797607996.732, "object": "chair_01", "event": "done", "view_s": 3.023}
