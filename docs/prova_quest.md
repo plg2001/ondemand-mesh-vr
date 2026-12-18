@@ -50,7 +50,7 @@ Alla fine: **Termina e salva**, poi **Risultati**, **Esporta misure** (`benchmar
 - **Windows chiede del firewall** per Python: consentire sulle reti private.
 - **Installazione rifiutata per la firma**: sul visore c'è una copia dell'app compilata altrove; disinstallarla dalla
   libreria e ripetere.
-- **L'app nuova dà problemi**: in `unity/OnDemandMeshVR/Builds/` c'è quella del 14 dicembre mattina,
-  `OnDemandMeshVR_14dic_mattina.apk` (senza encoding sull'Edge): rinominarla `OnDemandMeshVR.apk` e installarla.
+- **L'app nuova dà problemi**: in `unity/OnDemandMeshVR/Builds/` c'è solo l'ultimo APK. Una versione precedente si
+  ricostruisce dal suo commit, in Unity con Tools > Quest > Prepare and build APK.
 
 `git pull` non porta l'APK né i modelli per il visore (sono file ignorati): stanno nella copia sul disco esterno.
