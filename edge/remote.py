@@ -78,6 +78,8 @@ def remote_command(folder: str, port: int, server_args: list[str]) -> str:
     """What the shell there runs; the pull may fail (no network, local changes): the files are used as they are."""
     return (f"cd {shlex.quote(folder)} && {{ timeout 20 git pull -q --ff-only </dev/null || "
             f"echo '[remote] git pull skipped: the files there are used as they are'; }} && "
+            f"{{ [ -f docker/serve.sh ] || {{ echo '[remote] docker/serve.sh is missing there: that repository is older than "
+            f"this one (push from this PC, git pull there)' >&2; exit 5; }}; }} && "
             f"exec bash docker/serve.sh {port} " + " ".join(shlex.quote(a) for a in server_args))
 
 

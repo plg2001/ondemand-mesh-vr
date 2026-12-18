@@ -26,7 +26,7 @@ local = args[args.index("-L") + 1].split(":")[1]
 command = args[-1]
 line = sys.stdin.readline().rstrip("\\n")
 open(r"{seen}", "w").write(line + "\\n" + command + "\\n" + " ".join(args[:-1]))
-server = shlex.split(command.split("docker/serve.sh ")[1])[1:]
+server = shlex.split(command.split("exec bash docker/serve.sh ")[1])[1:]
 server[server.index("--save-meshes") + 1] = r"{there}"
 p = subprocess.Popen([sys.executable, "-m", "edge.server", "--port", local, "--no-log", *server], cwd=r"{root}")
 while sys.stdin.readline():
@@ -151,6 +151,13 @@ case "$1" in
   stop) touch "{stopped}";;
 esac
 '''
+
+
+@pytest.mark.skipif(BASH is None or "system32" in BASH.lower(), reason="needs a POSIX bash")
+def test_an_older_repository_there_says_so(tmp_path):
+    folder = tmp_path.as_posix()
+    r = subprocess.run([BASH, "-c", remote.remote_command(folder, 18000, [])], capture_output=True, text=True, stdin=subprocess.DEVNULL)
+    assert r.returncode == 5 and "docker/serve.sh is missing" in r.stderr, r.stdout + r.stderr
 
 
 @pytest.mark.skipif(BASH is None or "system32" in BASH.lower(), reason="needs a POSIX bash")
