@@ -135,6 +135,40 @@ namespace OnDevice
         public long WeightBytes => _rt == null ? 0 : _rt.EncoderBytes + _rt.DecoderBytes;
         public long CacheBytes => _rt?.CacheBytes ?? 0;
 
+        /// <summary>A finished step of the load, for the loading screen: what was loaded and how long it took.</summary>
+        public struct LoadStep
+        {
+            public string Text;     // file, size, parameters, device, precision
+            public double Seconds;  // < 0: not timed (a summary line)
+        }
+
+        readonly List<LoadStep> _loadSteps = new List<LoadStep>();
+        readonly Stopwatch _step = new Stopwatch();
+        public IReadOnlyList<LoadStep> LoadSteps => _loadSteps;
+        public string StepText { get; private set; } = "";  // the step in progress ("" = none)
+        public int StepDone { get; private set; }
+        public int StepTotal { get; private set; }  // 0 = not counted
+        public double StepSeconds => _step.Elapsed.TotalSeconds;
+
+        void BeginStep(string text, int total = 0)
+        {
+            EndStep();
+            StepText = text;
+            StepDone = 0;
+            StepTotal = total;
+            _step.Restart();
+        }
+
+        void EndStep()
+        {
+            if (StepText.Length > 0)
+                _loadSteps.Add(new LoadStep { Text = StepText, Seconds = _step.Elapsed.TotalSeconds });
+            StepText = "";
+            StepTotal = 0;
+        }
+
+        string Where => $"{Settings.backend.ToUpperInvariant()} {Settings.precision}";
+
         readonly Dictionary<string, Conditions> _conds = new Dictionary<string, Conditions>();
         readonly Dictionary<string, (float[] center, double scale)> _frames = new Dictionary<string, (float[], double)>();
         readonly CancellationTokenSource _cancel = new CancellationTokenSource();
@@ -193,9 +227,13 @@ namespace OnDevice
                     throw new FileNotFoundException($"no model in {dir}: EdgeControl, Sul visore, «Copia e attiva»");
                 if (s.model != "meshpad" && s.model != "meshanything" && s.model != "fastmesh" && s.model != "meshinpainting")
                     throw new NotSupportedException($"model '{s.model}' has no on-device version");
+                BeginStep($"package {Path.GetFileName(dir)} · manifest.json");
                 _rt = new MeshPadRuntime(dir, s.Backend, s.precision == "fp32");
                 if (_rt.Input != s.InputKind || _rt.Kind != s.model)
                     throw new InvalidDataException($"{dir} holds {_rt.Kind}, not {s.model}");
+                var id = _rt.PackageId.Length > 8 ? _rt.PackageId.Substring(0, 8) : _rt.PackageId;
+                StepText = $"package {_rt.Kind} {id} · {_rt.FilesText()} · {Where}";
+                EndStep();
                 ReadGeneration();
                 foreach (var o in wanted)  // where a points model's output goes back: the cloud's normalisation
                     if (Points)
@@ -203,6 +241,7 @@ namespace OnDevice
                 if (s.encoder == "pc")
                 {
                     var t = Stopwatch.StartNew();
+                    BeginStep($"{s.conditions} · conditions computed on the PC");
                     using var f = new SafetensorsFile(Path.Combine(dir, s.conditions));
                     foreach (var o in wanted)
                         if (f.Has(o.Id))
@@ -213,19 +252,33 @@ namespace OnDevice
                                 Face = f.Has(o.Id + ".face") ? f.ReadFloats(o.Id + ".face") : null
                             };
                     OnDeviceLog.AppendLoad(s, "conditions", t.Elapsed.TotalSeconds, f.DataBytes, "", $"{_conds.Count} objects");
+                    StepText = $"{s.conditions} {LoadingScreen.Size(f.DataBytes)} · encoder output of {_conds.Count} of {wanted.Count} objects (PC)";
+                    EndStep();
                 }
                 else if (s.encoder == "start" && !Points && !s.encode_again && TakeKept(wanted) == wanted.Count)
                 {
                     // every sketch was encoded in an earlier run: the encoder (1.2 GB) is not even loaded
+                    _loadSteps.Add(new LoadStep
+                    {
+                        Text = $"conditions · {wanted.Count} kept from an earlier run (ondevice/conditions) · encoder not loaded",
+                        Seconds = -1
+                    });
                 }
                 else if (s.encoder != "edge")
                 {
                     Info = "loading the encoder";
                     var t = Stopwatch.StartNew();
+                    BeginStep($"encoder {LoadingScreen.Size(_rt.FileBytes("encoder"))} · {_rt.ParamsText("encoder")} · {Where}");
                     await _rt.LoadEncoderAsync(ct);
                     OnDeviceLog.AppendLoad(s, "encoder", t.Elapsed.TotalSeconds, _rt.EncoderBytes, "", "");
+                    EndStep();
                     if (s.encoder == "start")
                     {
+                        var missing = 0;
+                        foreach (var o in wanted)
+                            if (!_conds.ContainsKey(o.Id))
+                                missing++;
+                        BeginStep($"encode {missing} {(Points ? "point clouds" : "sketches")} · {Where}", missing);
                         foreach (var o in wanted)
                         {
                             if (_conds.ContainsKey(o.Id))
@@ -238,27 +291,44 @@ namespace OnDevice
                                 ConditionStore.SaveOwn(_rt.PackageId, s.backend, o.Sketch, cond.Cond);
                             OnDeviceLog.AppendLoad(s, "encode", e.Elapsed.TotalSeconds, 0, o.Id,
                                                    prepare == null ? "" : PrepareDetail(prepare));
+                            StepDone++;
                             ct.ThrowIfCancellationRequested();
                         }
+                        EndStep();
                         _rt.UnloadEncoder();
                         GC.Collect();
                     }
                 }
                 Info = "loading the decoder";
                 var d = Stopwatch.StartNew();
+                var speculator = _rt.FileBytes("speculator");
+                BeginStep($"decoder {LoadingScreen.Size(_rt.FileBytes("decoder"))}" +
+                          (speculator > 0 ? $" + speculator {LoadingScreen.Size(speculator)}" : "") +
+                          $" · {_rt.ParamsText("decoder", "speculator")} · {Where}");
                 await _rt.LoadDecoderAsync(ct);
                 OnDeviceLog.AppendLoad(s, "decoder", d.Elapsed.TotalSeconds, _rt.DecoderBytes, "", "");
+                EndStep();
                 if (s.reserve)  // the memory and the first run of every part now, not when the server has just been lost
                 {
                     d.Restart();
+                    BeginStep($"warm-up · 6 tokens greedy + speculator · {Where}");
                     var g = await _rt.GenerateAsync(new float[_rt.CondLength * _rt.Hidden], new GenerateOptions
                     {
                         Greedy = true, MaxNewTokens = 6, Speculator = true, FrameMs = s.frame_ms
                     }, null, ct);
                     OnDeviceLog.AppendLoad(s, "warm-up", d.Elapsed.TotalSeconds, 0, "",
                         FormattableString.Invariant($"main thread held {g.LongestHoldMs:F0} ms at most"));
+                    EndStep();
                 }
                 ReadySeconds = _sinceStart.Elapsed.TotalSeconds;
+                var rss = OnDeviceLog.RssMb();
+                _loadSteps.Add(new LoadStep
+                {
+                    Text = $"in memory · weights {LoadingScreen.Size(WeightBytes)}" +
+                           (CacheBytes > 0 ? $" · KV cache {LoadingScreen.Size(CacheBytes)}" : "") +  // made by the first mesh otherwise
+                           (double.IsNaN(rss) ? "" : $" · RSS {rss:F0} MB"),
+                    Seconds = -1
+                });
                 OnDeviceLog.AppendLoad(s, "ready", ReadySeconds, WeightBytes, "",
                                        double.IsNaN(OnDeviceLog.RssMb()) ? "" : $"rss {OnDeviceLog.RssMb():F0} MB");
                 State = Status.Ready;

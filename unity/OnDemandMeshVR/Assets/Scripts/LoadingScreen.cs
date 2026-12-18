@@ -5,55 +5,62 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// What the app is waiting for at start, in front of the user until the objects can be served: the steps (the room read
-/// on the headset, the edge server reached, its model loaded, the room's sketches prepared on it; or the model loaded on
-/// the headset), the one in progress with what it is doing, why it takes time, for how long, and a bar (its progress
-/// when known, a moving segment otherwise). PointCloudScene fills it (Show) and ends it (Finish: the last message for a
-/// moment, then the panel goes away). The panel stays in the world and follows the view lazily: a panel nailed to
-/// the head is uncomfortable to read.
+/// The start's log in front of the user, in the loading space (LoadingSpace) until the room can be served: one line per
+/// thing loaded (file, size, parameters, device, precision) with its time, grouped by where it happens (the headset, the
+/// edge server); the line in progress with its count (decoder layers, CUDA graphs, sketches) and a bar (its progress when
+/// counted, a moving segment otherwise). PointCloudScene fills it (Show) and ends it (Finish: the total, a green bar;
+/// Close when the room appears). The panel stays in the world and follows the view lazily: a panel nailed to the head
+/// is uncomfortable to read.
 /// </summary>
 public class LoadingScreen : MonoBehaviour
 {
     public enum StepState { Pending, Current, Done, Failed }
 
-    public struct Step
+    /// <summary>One thing loaded.</summary>
+    public struct Line
     {
-        public string Title;
+        public string Text;      // what: file, size, parameters, device, precision
         public StepState State;
-        public string Detail;   // Current/Failed: what it is doing now (or the error)
-        public string Note;     // Current: a log line of the server, small and grey
-        public string Why;      // Current: why the user waits for it
-        public double Seconds;  // Current: since it started; Done: how long it took; < 0: not shown
-        public float Progress;  // Current: 0..1; < 0: unknown
+        public double Seconds;   // Done: how long it took; Current: so far; < 0: not shown
+        public int Done, Total;  // Current: counted progress (layers, graphs, sketches); Total 0 = not counted
+        public string Note;      // Current or Failed: one more short line (a rate, an error)
     }
 
-    const float Width = 0.84f, MinHeight = 0.30f, Distance = 1.25f, BarHeight = 0.012f, Margin = 0.04f;
+    /// <summary>Where it happens: the headset, the edge server.</summary>
+    public struct Section
+    {
+        public string Title;
+        public List<Line> Lines;
+    }
+
+    const float Width = 1.22f, MinHeight = 0.30f, Distance = 1.5f, BarHeight = 0.010f, Margin = 0.05f;
     static readonly Color Amber = new Color(1f, 0.84f, 0.38f), Green = new Color(0.45f, 0.86f, 0.45f);
+    static readonly CultureInfo En = CultureInfo.InvariantCulture;
 
     Transform _head, _background, _barBack, _barFill;
     Material _fillMaterial;
     TextMeshPro _text;
-    float _progress = -1f, _closeAt = -1f;
+    float _progress = -2f;
     bool _finished;
 
-    /// <summary>A panel 1.25 m in front of this camera.</summary>
-    public static LoadingScreen Create(Camera camera)
+    /// <summary>A panel in front of this camera, every part of it on this layer (the loading space draws only it).</summary>
+    public static LoadingScreen Create(Camera camera, int layer)
     {
-        var root = new GameObject("Loading Screen");
+        var root = new GameObject("Loading Screen") { layer = layer };
         var screen = root.AddComponent<LoadingScreen>();
         screen._head = camera.transform;
         var template = Resources.Load<Material>("StatusPanelBackground");  // URP Unlit, always in the build
-        screen._background = Quad(root.transform, "Background", template, new Color(0.05f, 0.06f, 0.09f), 0f);
-        screen._barBack = Quad(root.transform, "Bar", template, new Color(0.22f, 0.24f, 0.28f), -0.002f);
-        screen._barFill = Quad(root.transform, "Bar fill", template, Amber, -0.004f);
+        screen._background = Quad(root.transform, "Background", template, new Color(0.045f, 0.052f, 0.066f), 0f, layer);
+        screen._barBack = Quad(root.transform, "Bar", template, new Color(0.20f, 0.22f, 0.26f), -0.002f, layer);
+        screen._barFill = Quad(root.transform, "Bar fill", template, Amber, -0.004f, layer);
         screen._fillMaterial = screen._barFill.GetComponent<MeshRenderer>().sharedMaterial;
 
-        var textGo = new GameObject("Text");
+        var textGo = new GameObject("Text") { layer = layer };
         textGo.transform.SetParent(root.transform, false);
         textGo.transform.localPosition = new Vector3(0f, 0f, -0.006f);
         var text = screen._text = textGo.AddComponent<TextMeshPro>();
         text.rectTransform.sizeDelta = new Vector2(Width, MinHeight);
-        text.fontSize = 0.26f;  // 3D TextMeshPro: 1 = 0.1 m em height
+        text.fontSize = 0.26f;  // 3D TextMeshPro: 1 = 0.1 m em height (about 1 degree at 1.5 m)
         text.alignment = TextAlignmentOptions.TopLeft;
         text.textWrappingMode = TextWrappingModes.Normal;
         text.overflowMode = TextOverflowModes.Overflow;
@@ -64,10 +71,11 @@ public class LoadingScreen : MonoBehaviour
         return screen;
     }
 
-    static Transform Quad(Transform parent, string name, Material template, Color color, float z)
+    static Transform Quad(Transform parent, string name, Material template, Color color, float z, int layer)
     {
         var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
         quad.name = name;
+        quad.layer = layer;
         Destroy(quad.GetComponent<Collider>());
         quad.transform.SetParent(parent, false);
         quad.transform.localPosition = new Vector3(0f, 0f, z);
@@ -84,67 +92,93 @@ public class LoadingScreen : MonoBehaviour
         return quad.transform;
     }
 
-    /// <summary>The title line (with the seconds since the app started) and the steps.</summary>
-    public void Show(string title, double seconds, IReadOnlyList<Step> steps, string footer = "")
+    /// <summary>The title (with the seconds since the app started), the configuration line and the sections.</summary>
+    public void Show(string title, string subtitle, double seconds, IReadOnlyList<Section> sections)
     {
         if (_finished || _text == null)
             return;
-        var blink = Mathf.Repeat(Time.unscaledTime, 1f) < 0.6f;  // the step in progress, called 4 times a second
-        var sb = new StringBuilder();
-        sb.Append("<size=125%><b>").Append(title).Append("</b></size>");
-        if (seconds >= 0)
-            sb.Append("<pos=86%><color=#9aa3ad>").Append(Seconds(seconds)).Append("</color>");
-        sb.Append("\n<size=40%> </size>\n");
-        _progress = -2f;  // no bar unless a step is in progress
-        foreach (var step in steps)
-        {
-            var (mark, colour) = step.State switch
-            {
-                StepState.Done => ("#73db73", "#c8ced4"),
-                StepState.Current => (blink ? "#ffd760" : "#7a6a3a", "#ffffff"),
-                StepState.Failed => ("#ff6060", "#ff8a8a"),
-                _ => ("#4a5058", "#6f7780")
-            };
-            sb.Append("<color=").Append(mark).Append(">•</color>  <color=").Append(colour).Append('>')
-              .Append(step.State == StepState.Current ? "<b>" + step.Title + "</b>" : step.Title).Append("</color>");
-            if (step.Seconds >= (step.State == StepState.Done ? 0.1 : 0) && step.State != StepState.Pending)  // not for an instant
-                sb.Append("<pos=86%><color=#9aa3ad>").Append(Seconds(step.Seconds)).Append("</color>");
-            sb.Append('\n');
-            if (step.State == StepState.Current || step.State == StepState.Failed)
-            {
-                if (!string.IsNullOrEmpty(step.Detail))
-                    sb.Append("<indent=6%><size=88%><color=")
-                      .Append(step.State == StepState.Failed ? "#ff8a8a" : "#ffd760").Append('>')
-                      .Append(step.Detail).Append("</color></size></indent>\n");
-                if (!string.IsNullOrEmpty(step.Note))
-                    sb.Append("<indent=6%><size=70%><color=#7d8690>").Append(step.Note).Append("</color></size></indent>\n");
-                if (!string.IsNullOrEmpty(step.Why))
-                    sb.Append("<indent=6%><size=80%><color=#aeb6bf>").Append(step.Why).Append("</color></size></indent>\n");
-                if (step.State == StepState.Current)
-                    _progress = step.Progress;
-            }
-        }
-        if (!string.IsNullOrEmpty(footer))
-            sb.Append("<size=40%> </size>\n<size=82%><color=#9aa3ad>").Append(footer).Append("</color></size>\n");
-        SetText(sb.ToString());
+        SetText(Compose(Plain(title), subtitle, seconds, sections, Mathf.Repeat(Time.unscaledTime, 1f) < 0.6f));
     }
 
-    /// <summary>The last message (everything ready, in green) for a moment, then the panel goes away.</summary>
-    public void Finish(string title, IReadOnlyList<Step> steps, float seconds = 1.5f)
+    /// <summary>The start is over: the last state of every line, the title in green (amber for a warning) and a full
+    /// bar. The panel stays until Close (the room appears).</summary>
+    public void Finish(string title, string subtitle, IReadOnlyList<Section> sections, bool warning = false)
     {
-        if (_finished)
+        if (_finished || _text == null)
             return;
-        Show(title, -1, steps);
+        SetText(Compose($"<color={(warning ? "#ffd760" : "#86e086")}>{Plain(title)}</color>", subtitle, -1, sections, true));
         _finished = true;
         _progress = 1f;
         if (_fillMaterial != null && _fillMaterial.HasProperty("_BaseColor"))
-            _fillMaterial.SetColor("_BaseColor", Green);
-        _closeAt = Time.unscaledTime + seconds;
+            _fillMaterial.SetColor("_BaseColor", warning ? Amber : Green);
     }
 
-    static string Seconds(double s) => s < 10 ? s.ToString("0.0", CultureInfo.InvariantCulture) + " s"
-        : s < 120 ? s.ToString("0", CultureInfo.InvariantCulture) + " s"
+    public void Close()
+    {
+        if (this != null)
+            Destroy(gameObject);
+    }
+
+    /// <summary>The panel's rich text. title: already markup.</summary>
+    string Compose(string title, string subtitle, double seconds, IReadOnlyList<Section> sections, bool blink)
+    {
+        var sb = new StringBuilder();
+        sb.Append("<size=115%><b>").Append(title).Append("</b></size>");
+        if (seconds >= 0)
+            sb.Append("<pos=88%><color=#9aa3ad>").Append(Seconds(seconds)).Append("</color>");
+        sb.Append('\n');
+        if (!string.IsNullOrEmpty(subtitle))
+            sb.Append("<size=78%><color=#8b95a0>").Append(Plain(subtitle)).Append("</color></size>\n");
+        var progress = -2f;  // no bar unless a line is in progress
+        foreach (var section in sections)
+        {
+            if (section.Lines == null || section.Lines.Count == 0)
+                continue;
+            sb.Append("<size=70%> </size>\n<size=72%><color=#6f7b87><b><cspace=0.04em>").Append(Plain(section.Title))
+              .Append("</cspace></b></color></size>\n<size=30%> </size>\n");
+            foreach (var line in section.Lines)
+            {
+                var (mark, colour) = line.State switch
+                {
+                    StepState.Done => ("#73db73", "#c3cad1"),
+                    StepState.Current => (blink ? "#ffd760" : "#7a6a3a", "#ffffff"),
+                    StepState.Failed => ("#ff6060", "#ff8a8a"),
+                    _ => ("#3f454c", "#5f6770")
+                };
+                sb.Append("<color=").Append(mark).Append(">•</color><indent=2.6%><width=85%><color=").Append(colour)
+                  .Append('>').Append(Plain(line.Text)).Append("</color></width>");
+                if (line.State != StepState.Pending && line.Seconds >= 0.05)  // an instant shows no time
+                    sb.Append("<pos=88%><color=#9aa3ad>").Append(Seconds(line.Seconds)).Append("</color>");
+                sb.Append("</indent>\n");
+                if (line.State != StepState.Current && line.State != StepState.Failed)
+                    continue;
+                var extra = new List<string>();
+                if (line.State == StepState.Current && line.Total > 0)
+                    extra.Add(string.Format(En, "{0}/{1} · {2:0} %", line.Done, line.Total, 100.0 * line.Done / line.Total));
+                if (!string.IsNullOrEmpty(line.Note))
+                    extra.Add(line.Note);
+                if (extra.Count > 0)
+                    sb.Append("<indent=2.6%><size=82%><color=").Append(line.State == StepState.Failed ? "#ff8a8a" : "#ffd760")
+                      .Append('>').Append(Plain(string.Join("  ·  ", extra))).Append("</color></size></indent>\n<size=22%> </size>\n");
+                if (line.State == StepState.Current)
+                    progress = line.Total > 0 ? Mathf.Clamp01((float)line.Done / line.Total) : Mathf.Max(progress, -1f);
+            }
+        }
+        _progress = progress;
+        return sb.ToString();
+    }
+
+    /// <summary>Text from the server or the files, shown as it is (no rich text inside it).</summary>
+    static string Plain(string text) => string.IsNullOrEmpty(text) ? "" : "<noparse>" + text + "</noparse>";
+
+    /// <summary>Seconds as a log shows them: 0.4 s, 12.3 s, 2 min 05 s.</summary>
+    public static string Seconds(double s) => s < 100 ? s.ToString("0.0", En) + " s"
         : $"{(int)(s / 60)} min {(int)(s % 60):00} s";
+
+    /// <summary>Bytes in powers of 1024: 572 KB, 288 MB, 1.18 GB.</summary>
+    public static string Size(long bytes) => bytes >= 1L << 30 ? (bytes / (double)(1L << 30)).ToString("0.00", En) + " GB"
+        : bytes >= 1L << 20 ? (bytes / (double)(1L << 20)).ToString("0", En) + " MB"
+        : (bytes / 1024.0).ToString("0", En) + " KB";
 
     void SetText(string text)
     {
@@ -166,11 +200,6 @@ public class LoadingScreen : MonoBehaviour
     {
         if (_head == null)
             return;
-        if (_closeAt > 0 && Time.unscaledTime >= _closeAt)
-        {
-            Destroy(gameObject);
-            return;
-        }
         Place(1f - Mathf.Exp(-3f * Time.unscaledDeltaTime));
         UpdateBar();
     }
@@ -200,7 +229,7 @@ public class LoadingScreen : MonoBehaviour
         float from, to;
         if (_progress >= 0f)
             (from, to) = (0f, Mathf.Clamp01(_progress));
-        else  // unknown: a segment that runs along the bar, so the user sees the app is alive
+        else  // not counted: a segment that runs along the bar
         {
             var x = Mathf.Repeat(Time.unscaledTime * 0.45f, 1.3f) - 0.3f;
             (from, to) = (Mathf.Clamp01(x), Mathf.Clamp01(x + 0.3f));

@@ -27,12 +27,36 @@ def test_health_says_starting_with_the_phase_and_waiters_keep_waiting():
         assert code == 503  # whoever waits for a 200 (quest.py, EdgeControl, the benchmarks) keeps waiting
         assert body["status"] == "starting" and body["phase"] == "loading_model"
         assert body["label"] == "MeshInPainting" and body["device"] == "cuda" and body["elapsed_s"] >= 0
-        status.note("[edge] MeshInPainting package not found: writing it once in x (about a minute)")
+        status.begin("writing_package", "export spec_long package · addition.pth -> safetensors (fp16)")
         code, body = _get(base + "/health")
-        assert body["phase"] == "writing_package" and body["detail"].startswith("MeshInPainting package not found")
+        assert body["phase"] == "writing_package" and body["detail"].startswith("export spec_long package")
         status.set("references", "reference clouds of 'demo_room'")
         assert _get(base + "/health")[1]["phase"] == "references"
         assert _get(base + "/reconstruct")[0] == 503
+    finally:
+        status.close()
+
+
+def test_health_lists_what_was_loaded_with_its_time():
+    status = StartupStatus("127.0.0.1", 0, backend="model", model="meshinpainting", device="cuda").start()
+    try:
+        base = "http://127.0.0.1:%d" % status.sock.getsockname()[1]
+        status.note("[edge] loading MeshInPainting's pass engine on cuda...")  # a log line names the first step only
+        status.begin("torch", "import torch 2.7.1")
+        status.note("[edge] some other log line")  # not over the step's own text
+        status.fact("gpu", "NVIDIA GeForce GT 1030 2.0 GB")
+        status.begin("decoder", "decoder.safetensors 288 MB · cuda fp32", total=30)
+        status.advance(12)
+        code, body = _get(base + "/health")
+        assert code == 503 and body["phase"] == "decoder" and body["detail"] == "decoder.safetensors 288 MB · cuda fp32"
+        assert (body["done"], body["total"]) == (12, 30) and body["phase_s"] >= 0
+        assert [s["phase"] for s in body["steps"]] == ["loading_model", "torch"]
+        assert body["steps"][1]["text"] == "import torch 2.7.1" and body["steps"][1]["s"] >= 0
+        assert body["facts"] == {"gpu": "NVIDIA GeForce GT 1030 2.0 GB"}
+        status.advance(30, "decoder.safetensors 288 MB · cuda fp32 (604 MB)")
+        summary = status.summary()  # for /health once the app answers: the step in progress counts as done
+        assert [s["phase"] for s in summary["steps"]] == ["loading_model", "torch", "decoder"]
+        assert summary["steps"][2]["text"].endswith("(604 MB)") and summary["startup_s"] >= 0
     finally:
         status.close()
 
@@ -54,7 +78,9 @@ def test_the_app_takes_over_the_same_socket():
     status = StartupStatus("127.0.0.1", 0, backend="mock").start()
     port = status.sock.getsockname()[1]
     assert _get(f"http://127.0.0.1:{port}/health")[0] == 503
-    server = uvicorn.Server(uvicorn.Config(create_app(MockBackend()), log_level="warning", access_log=False))
+    status.begin("api", "uvicorn")
+    app = create_app(MockBackend(), startup=status.summary())
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", access_log=False))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [status.handover()]}, daemon=True)
     thread.start()
     try:
@@ -63,6 +89,7 @@ def test_the_app_takes_over_the_same_socket():
             time.sleep(0.05)
         code, body = _get(f"http://127.0.0.1:{port}/health")
         assert code == 200 and body["status"] == "ok" and body["backend"] == "mock"
+        assert [s["phase"] for s in body["steps"]] == ["api"]  # a headset that comes later still sees what was loaded
     finally:
         server.should_exit = True
         thread.join(timeout=10)

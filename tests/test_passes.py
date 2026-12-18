@@ -868,3 +868,38 @@ def test_server_prepares_the_scene_sketches(tmp_path, monkeypatch):
         assert rec.info["tokens"] > 0 and max(fed) == passes.SLOTS
     finally:
         backend.close()
+
+
+def test_backend_tells_each_step_of_its_load(tmp_path):
+    """What the edge's loading screen shows (edge.startup.StartupStatus): every step of the pass engine's load as a
+    technical line, the decoder counted layer by layer (no CUDA graphs on the CPU)."""
+    from edge.reconstruction import PassesBackend
+    from mesh_wrappers import passes
+
+    class Recorder:
+        def __init__(self):
+            self.steps = []  # [phase, text, done, total]
+
+        def begin(self, phase, text="", total=None):
+            self.steps.append([phase, text, 0 if total else None, total])
+
+        def advance(self, done=None, text=None):
+            if done is not None:
+                self.steps[-1][2] = done
+            if text is not None:
+                self.steps[-1][1] = text
+
+    _tiny_package(tmp_path)
+    recorder = Recorder()
+    backend = PassesBackend(2, device="cpu", folder=tmp_path, encode=_fake_encode(), warm_up=False, progress=recorder)
+    try:
+        assert [s[0] for s in recorder.steps] == ["package", "decoder", "speculator", "cache"]
+        package, decoder, speculator, cache = recorder.steps
+        assert package[1].startswith("package meshinpainting") and "2 safetensors" in package[1]  # no encoder here
+        layers = backend.engine.layers
+        assert decoder[2:] == [layers, layers] and f"{layers} layers · cpu fp32" in decoder[1]
+        assert decoder[1].startswith("decoder.safetensors") and speculator[1].startswith("speculator.safetensors")
+        assert cache[1].startswith(f"KV cache {backend.engine.rows} rows × ") and cache[1].endswith("fp32")
+    finally:
+        backend.close()
+    assert passes.size_text(302162672) == "288 MB" and passes.size_text(1267392272) == "1.18 GB"

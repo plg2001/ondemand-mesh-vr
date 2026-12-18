@@ -326,13 +326,16 @@ python -m edge.server --no-quality                          # no accuracy measur
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
 - **While it starts** the server already holds its port (`edge/startup.py`): `/health` answers HTTP 503 with
-  `{"status": "starting", "phase", "detail", "elapsed_s"}` (phases `loading_model`, `writing_package`, `references`,
-  `starting_api`) until the model is loaded, then the same socket goes to uvicorn. Clients that wait for a 200 keep
-  waiting; the headset shows the phase on its **loading screen**: the app (`LoadingScreen.cs`) lists the steps of the
-  start (room read, Edge reached, model loaded on the Edge, the room's sketches prepared on it, `k of n` from /health
-  `preparing` / `preparing_total`; on the headset alone: its model loading), what the current one is doing and why the
-  user waits, and asks for no object before the Edge is ready. `quest.py session usb|wifi` therefore opens the app at
-  once instead of after the server.
+  `{"status": "starting", "phase", "detail", "done", "total", "phase_s", "steps", "facts", "elapsed_s"}` until the model
+  is loaded, then the same socket goes to uvicorn. Each step is a technical line with its time (torch and the GPU, the
+  package, encoder, decoder counted layer by layer, speculator, KV cache, CUDA graphs, warm-up, reference clouds);
+  `steps` and `facts` stay in the 200 answer. Clients that wait for a 200 keep waiting.
+- **The app starts in a loading space**, not in the room: dark, with a grid on the floor (`LoadingSpace.cs`) and a log of
+  what is being loaded on the headset and on the Edge (`LoadingScreen.cs`: file, size, parameters, device, precision,
+  count and time of each step, then the room's sketches from `preparing` / `preparing_total`). When the start is over it
+  fades to black and into the room, and only then are objects asked for, with the Edge as with the model on the headset.
+  If the Edge does not answer, the room opens only when the reserve can make at least one object by itself.
+  `quest.py session usb|wifi` opens the app at once instead of after the server.
 - The **mock** backend is for developing the protocol on the PC: it answers within a few ms with the convex hull of
   the points, at the same position and size as the object. The **model** backend loads the network only once at
   startup and reuses it for every request.

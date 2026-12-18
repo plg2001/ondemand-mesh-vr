@@ -93,10 +93,35 @@ public class EdgeClient
         public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
         public int preparing_total;  // sketches the server was given to prepare at start (preparing counts down from it)
         public string device = "";   // where the model runs (cuda, cpu)
-        // only while status is "starting" (HTTP 503, edge/startup.py): what the server is loading
-        public string phase = "";    // loading_model | writing_package | references | starting_api
-        public string detail = "";   // the server's last log line about it
-        public float elapsed_s;      // seconds since the server's process started
+        public string device_name = "";  // the GPU's name (or "cpu")
+        public float encode_mean_s;  // the scene's sketches: mean seconds of one encoding (RADIO on the CPU); 0 = none yet
+        // only while status is "starting" (HTTP 503, edge/startup.py): the step it is loading now
+        public string phase = "";    // torch, package, encoder, decoder, speculator, cache, graphs, warmup, references, api...
+        public string detail = "";   // what it loads: file, size, parameters, device, precision
+        public float elapsed_s;      // seconds since the server's process took its port
+        public float phase_s;        // seconds since the step began
+        public int done;             // the step counted (decoder layers, CUDA graphs): done of total; total 0 = not counted
+        public int total;
+        // also once it answers 200: what its start loaded, each step with its time (a headset that comes later sees it)
+        public StartupStep[] steps;
+        public StartupFacts facts;
+        public float startup_s;
+    }
+
+    /// <summary>A step of the server's start (edge/startup.py): what it loaded and how long it took.</summary>
+    [Serializable]
+    public class StartupStep
+    {
+        public string phase = "";
+        public string text = "";
+        public float s;
+    }
+
+    [Serializable]
+    public class StartupFacts
+    {
+        public string torch = "";
+        public string gpu = "";
     }
 
     /// <summary>GET /health with a short timeout. Returns (reachable, "backend/model" or the error, the answer). A server

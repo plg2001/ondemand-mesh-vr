@@ -510,16 +510,18 @@ class PassesBackend:
     streams = True  # reconstruct_sketch(on_tokens=...): the mesh can be shown while it is generated
 
     def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
-                 max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print):
+                 max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print,
+                 progress=None):
         """encode: strokes (224, 224) bool -> condition embeddings (cond_length, hidden); default = the package's RADIO
-        encoder on the CPU with red strokes, as the headset (tests pass their own: the tiny package has none)."""
+        encoder on the CPU with red strokes, as the headset (tests pass their own: the tiny package has none).
+        progress: told each step of the load (edge.startup.StartupStatus: begin / advance)."""
         import threading
         from pathlib import Path
 
         import torch
 
         from mesh_wrappers import ondevice
-        from mesh_wrappers.passes import PassEngine, PassWorker
+        from mesh_wrappers.passes import PassEngine, PassWorker, quiet, size_text
 
         self._torch = torch
         if device == "auto":
@@ -528,19 +530,29 @@ class PassesBackend:
             raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
         self.device, self.time_budget_s, self.max_new_tokens, self._log = device, time_budget_s, max_new_tokens, log
         folder = Path(folder) if folder is not None else ondevice.PACKAGES / "meshinpainting"
+        p = progress if progress is not None else quiet
         t0 = time.perf_counter()
         if not (folder / ondevice.MANIFEST).exists():
             from mesh_wrappers.ondevice_meshinpainting import export_meshinpainting
 
             log(f"[edge] MeshInPainting package not found: writing it once in {folder} (about a minute)")
+            p.begin("writing_package", f"export spec_long package · addition.pth -> safetensors fp16 · {folder.name}")
             try:
                 export_meshinpainting(folder, log=log)
             except FileNotFoundError as e:
                 raise RuntimeError(f"{e}; run: python models/setup_models.py --models meshinpainting") from e
         self.manifest = ondevice.read_manifest(folder)
+        files = self.manifest.get("files", {})
+        p.begin("package", f"package {self.manifest.get('kind', 'meshinpainting')} {self.manifest.get('variant', '')} "
+                           f"{str(self.manifest.get('id', ''))[:8]} · {len(files)} safetensors · "
+                           f"{size_text(sum(int(f.get('bytes', 0)) for f in files.values()))}")
         if encode is None:
             from mesh_wrappers.sketch import sketch_tensor
 
+            enc = files.get("encoder", {})
+            p.begin("encoder", f"{enc.get('name', 'encoder.safetensors')} {size_text(int(enc.get('bytes', 0)))} · "
+                               f"RADIO v2.5-H {self.manifest.get('params', {}).get('encoder', 0) / 1e6:.1f} M · "
+                               f"cpu fp32 (mmap)")
             reference = ondevice.MeshPadReference(folder, parts=("encoder",))
             red = bool(self.manifest.get("sketch", {}).get("red"))
             encode = lambda strokes: reference.encode(sketch_tensor(strokes, red=red)[0])  # noqa: E731
@@ -552,7 +564,7 @@ class PassesBackend:
         self._preparing, self._preparing_lock = 0, threading.Lock()  # prefetch: sketches not ready yet
         self._prefetched = 0  # and how many it was given (the headset shows k of n)
         try:
-            self.engine = PassEngine(folder, device, rows=int(max_batch))
+            self.engine = PassEngine(folder, device, rows=int(max_batch), progress=p)
         except ValueError as e:
             raise RuntimeError(str(e)) from e
         if self.engine.rows < int(max_batch):
@@ -560,6 +572,7 @@ class PassesBackend:
         self.max_batch = self.engine.rows
         self.worker = PassWorker(self.engine)
         if warm_up:  # encoder pages now, not in the first request
+            p.begin("warmup", "warm-up · encoder paged in, cast to fp32 · RADIO encode (cpu) + 12 tokens")
             square = np.zeros((224, 224), bool)
             square[[60, 164], 60:165] = square[60:165, [60, 164]] = True
             try:
@@ -579,8 +592,10 @@ class PassesBackend:
     def state(self) -> dict:
         """For /health: sequences being generated now, requests waiting for a place, sketches already encoded, and
         those of the scene still to be prepared in the background (prefetch)."""
+        spent = [v for v in self.encode_s.values() if v > 0]
         return {"generating": self.worker.running, "waiting": self.worker.waiting(), "conditions": len(self._conds),
-                "preparing": self._preparing, "preparing_total": self._prefetched}
+                "preparing": self._preparing, "preparing_total": self._prefetched,
+                "encode_mean_s": round(sum(spent) / len(spent), 2) if spent else 0.0}
 
     def close(self) -> None:
         self.worker.close()

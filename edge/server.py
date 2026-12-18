@@ -156,9 +156,12 @@ def _safe_name(text: str) -> str:
 
 def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] = DEFAULT_LOG,
                verbose: bool = True, objects: Optional[set[str]] = None,
-               references: Optional[dict[str, np.ndarray]] = None, save_meshes: Optional[Path] = None) -> FastAPI:
+               references: Optional[dict[str, np.ndarray]] = None, save_meshes: Optional[Path] = None,
+               startup: Optional[dict] = None) -> FastAPI:
     """objects: if given, POST /reconstruct serves only these object ids and refuses the others at once (HTTP 409,
     not logged), so that on a slow edge the client's queue is not blocked by objects that cannot finish.
+    startup: StartupStatus.summary(), what the start loaded and how long each step took: in /health ("steps", "facts",
+    "startup_s") for a headset that connects after the start.
     references: object id -> dense reference cloud of the original mesh: the accuracy of each mesh sent is measured.
     save_meshes: folder where every mesh sent is also written, as <request id>_<object id>.glb."""
     app = FastAPI(title="ondemand-mesh-vr edge server", version="0.1.0",
@@ -377,7 +380,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
-                "accuracy_objects": sorted(references) if references else []}
+                "accuracy_objects": sorted(references) if references else [], **(startup or {})}
 
     @app.post("/reconstruct", response_class=Response,
               responses={200: {"content": {"model/gltf-binary": {}}, "description": "the reconstructed mesh"}})
@@ -515,8 +518,9 @@ def parse_args(argv=None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def make_backend(args: argparse.Namespace, log=print):
-    """The backend the options ask for; RuntimeError with the reason when it cannot start."""
+def make_backend(args: argparse.Namespace, log=print, progress=None):
+    """The backend the options ask for; RuntimeError with the reason when it cannot start. progress: StartupStatus
+    (begin / advance), told what is being loaded."""
     from mesh_wrappers.registry import ALIASES
 
     if args.backend == "mock":
@@ -531,12 +535,33 @@ def make_backend(args: argparse.Namespace, log=print):
             if args.variant not in (None, "spec_long"):
                 raise RuntimeError("--batch with MeshInPainting runs the spec_long package (no --variant ss_ctrl)")
             log(f"[edge] loading MeshInPainting's pass engine on {args.device}, up to {args.batch} objects together...")
-            return PassesBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log)
+            return PassesBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log,
+                                 progress=progress)
         log(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...")
+        if progress is not None:
+            progress.begin("weights", f"MeshPad package · batch {args.batch} · {args.device} fp16")
         return BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log)
     log(f"[edge] loading {args.model} on {args.device} (this takes a while)...")
+    if progress is not None:
+        progress.begin("weights", f"{args.model}{' ' + args.variant if args.variant else ''} weights · "
+                                  f"{args.device} {args.precision}")
     return ModelBackend(args.model, args.variant, args.device, args.precision, args.attn, args.time_budget_s,
                         args.max_new_tokens, encoder_device=args.encoder_device)
+
+
+def torch_step(startup: StartupStatus, device: str) -> None:
+    """The first step of a model's start: torch imported and CUDA initialised, with the versions and the GPU."""
+    startup.begin("torch", "import torch")
+    import torch
+
+    text = f"torch {torch.__version__}" + (f" · CUDA {torch.version.cuda}" if torch.version.cuda else "")
+    startup.fact("torch", torch.__version__)
+    if device != "cpu" and torch.cuda.is_available():
+        props = torch.cuda.get_device_properties(0)
+        gpu = f"{props.name} {props.total_memory / 2**30:.1f} GB"
+        startup.fact("gpu", gpu)
+        text += f" · {gpu} · sm{props.major}{props.minor}"
+    startup.advance(text=text)
 
 
 def main(argv=None) -> int:
@@ -558,7 +583,9 @@ def main(argv=None) -> int:
         startup.note(message)
 
     try:
-        backend = make_backend(args, log=log)
+        if args.backend == "model":
+            torch_step(startup, args.device)
+        backend = make_backend(args, log=log, progress=startup)
     except RuntimeError as e:
         print(f"[edge] cannot start: {e}", file=sys.stderr)
         startup.close()
@@ -592,17 +619,20 @@ def main(argv=None) -> int:
         print(f"[edge] serving only: {', '.join(sorted(objects))} (other objects are refused at once)", flush=True)
     references = None
     if not args.no_quality:
-        startup.set("references", f"reference clouds of '{args.scene}'")
+        startup.begin("references", f"reference clouds {args.scene}")
         references = load_references(SCENES / args.scene) or None
         if references:
+            points = sum(len(r) for r in references.values())
+            startup.advance(text=f"reference clouds {args.scene} · {len(references)} objects · {points:,} points")
             print(f"[edge] accuracy measured for the objects of '{args.scene}': {', '.join(references)}", flush=True)
         else:
             print(f"[edge] no reference clouds in {SCENES / args.scene}: accuracy off "
                   f"(build them with: python data/scenes/build_scene.py)", flush=True)
     if args.save_meshes:
         print(f"[edge] meshes saved in {args.save_meshes}", flush=True)
-    startup.set("starting_api")
-    app = create_app(backend, log_csv=log_csv, objects=objects, references=references, save_meshes=args.save_meshes)
+    startup.begin("api", f"FastAPI + uvicorn · {args.host}:{args.port}")
+    app = create_app(backend, log_csv=log_csv, objects=objects, references=references, save_meshes=args.save_meshes,
+                     startup=startup.summary())
     server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info", access_log=False))
     server.run(sockets=[startup.handover()])  # the same listening socket: nobody finds the port closed meanwhile
     return 0

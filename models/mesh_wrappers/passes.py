@@ -115,14 +115,35 @@ def _buckets(limit: int, choices: Sequence[int]) -> tuple[int, ...]:
     return tuple(sorted({c for c in choices if c < limit} | {limit}))
 
 
+def size_text(n: int) -> str:
+    """Bytes as an engineer reads them: 288 MB, 1.21 GB (powers of 1024)."""
+    return f"{n / 2**30:.2f} GB" if n >= 2**30 else f"{n / 2**20:.0f} MB" if n >= 2**20 else f"{n / 2**10:.0f} KB"
+
+
+class _Quiet:
+    """Nobody follows the load's steps (the default of ``progress``; edge.startup.StartupStatus is the listener)."""
+
+    def begin(self, phase: str, text: str = "", total: Optional[int] = None) -> None:
+        pass
+
+    def advance(self, done: Optional[int] = None, text: Optional[str] = None) -> None:
+        pass
+
+
+quiet = _Quiet()
+
+
 class PassEngine:
     """The package's decoder and speculator on one device, generating up to ``rows`` sequences per pass."""
 
     def __init__(self, folder: Path, device: str = "cpu", rows: int = 8, capacity: int = CAPACITY,
-                 graphs: bool = True, starts: int = STARTS, short: Optional[int] = None):
+                 graphs: bool = True, starts: int = STARTS, short: Optional[int] = None, progress=None):
         """capacity: positions of the longest sequence; short: positions per row, None = as the GPU allows
-        (lay_out_rows)."""
+        (lay_out_rows); progress: told each step of the load (begin / advance: decoder layers, speculator, KV cache,
+        CUDA graphs)."""
         import torch
+
+        p = progress if progress is not None else quiet
 
         self.torch = torch
         self.folder, self.device = Path(folder), device
@@ -141,6 +162,10 @@ class PassEngine:
         self.eps = dec.meta_float("ln_eps")
         self.want = sorted(dec.meta_ints("spec_hidden"))
         self.prefix = dec.meta_int("cond_length") + len(COND_IDS) + 1
+        params = self.manifest.get("params", {})
+        p.begin("decoder", f"{files['decoder']['name']} {size_text(int(files['decoder'].get('bytes', 0)))} · ShapeLlama "
+                           f"{params.get('decoder', 0) / 1e6:.1f} M · {self.layers} layers · {device} fp32",
+                total=self.layers)
         f32 = torch.float32
         t = lambda f, n: f.tensor(n).to(device=device, dtype=f32)  # noqa: E731
         self.embed_tokens, self.embed_faces = t(dec, "embed_tokens"), t(dec, "embed_faces")
@@ -156,6 +181,9 @@ class PassEngine:
                 "gu": torch.cat([g("gate.weight"), g("up.weight")], 1),
                 "gu_b": torch.cat([g("gate.bias"), g("up.bias")]),
                 "down": g("down.weight"), "down_b": g("down.bias")})
+            p.advance(i + 1)
+        p.begin("speculator", f"{files['speculator']['name']} {size_text(int(files['speculator'].get('bytes', 0)))} · "
+                              f"MLPSpeculator {params.get('speculator', 0) / 1e6:.1f} M · {device} fp32")
         self.s = {n: t(spec, n) for n in spec.names()}
         self.n_predict = spec.meta_int("n_predict")
         self.alpha, self.spec_eps = spec.meta_float("alpha"), spec.meta_float("eps")
@@ -175,6 +203,8 @@ class PassEngine:
         if not self.long_rows:
             raise ValueError(f"{self.rows} rows of {self.short} positions cannot hold a sequence of {self.longest}")
         size = self.layers * self.rows * self.kv * self.short * self.hd  # the cache's memory: K and V are views of it
+        p.begin("cache", f"KV cache {self.rows} row{'s' if self.rows != 1 else ''} × {self.short} positions · "
+                         f"{self.layers} layers × {self.kv} kv × {self.hd} · {size_text(2 * size * 4)} fp32")
         self._keys = torch.zeros(size, device=device, dtype=f32)
         self._values = torch.zeros(size, device=device, dtype=f32)
         self.columns = torch.arange(self.longest, device=device)
@@ -186,11 +216,20 @@ class PassEngine:
         self._graphs: dict = {}
         if self.use_graphs:  # before any sequence: the warm-up passes write rows nobody uses yet
             pool = torch.cuda.graph_pool_handle()  # one memory pool: the graphs never run at the same time
+            shapes = {}
             for long in ([True, False] if self.short < self.longest else [False]):
                 self._lay_out(long)
-                for b in self.batch_buckets:
-                    for c in self.capacity_buckets:
-                        self._graphs[(self.capacity, b, c)] = self._capture(b, c, pool)
+                shapes[long] = [(b, c) for b in self.batch_buckets for c in self.capacity_buckets]
+            n = sum(len(v) for v in shapes.values())
+            text = f"CUDA graphs · {n} shapes (rows × cache columns)"
+            p.begin("graphs", text, total=n)
+            for long, pairs in shapes.items():
+                self._lay_out(long)
+                for b, c in pairs:
+                    self._graphs[(self.capacity, b, c)] = self._capture(b, c, pool)
+                    p.advance(len(self._graphs))
+            free, total = torch.cuda.mem_get_info(torch.device(device))
+            p.advance(text=f"{text} · VRAM {size_text(total - free)}/{size_text(total)}")
         self._lay_out(False)
 
     def _lay_out(self, long: bool) -> None:
