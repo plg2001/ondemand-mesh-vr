@@ -192,9 +192,12 @@ def _first_of_run(rows: list[dict]) -> list[bool]:
     return flags
 
 
-def link_of(client: str) -> str:
+def link_of(client: str, relayed: bool = False) -> str:
+    """relayed: the server ran on another PC behind edge.remote, where every request comes out of the SSH tunnel."""
     if not client:
         return "?"
+    if relayed and client.startswith("127."):
+        return "tunnel SSH da questo PC"
     return "cavo USB o editor" if client.startswith("127.") or client == "::1" else "Wi-Fi"
 
 
@@ -316,13 +319,14 @@ def summarize(folder: Path) -> str:
                 key = s.get("client") or "" if s else None
                 clients[key] = clients.get(key, 0) + 1
             parts = []
+            relayed = bool(session.get("server_remote"))
             for c, n in clients.items():
                 if c is None:
                     parts.append(f"{n} senza riga del server")
                 elif c == "":
                     parts.append(f"{n} con indirizzo non registrato (server di una versione precedente)")
                 else:
-                    parts.append(f"{n} da {c} ({link_of(c)})")
+                    parts.append(f"{n} da {c} ({link_of(c, relayed)})")
             lines += ["Provenienza delle richieste secondo il server: " + "; ".join(parts) + ".", ""]
 
     lines += accuracy_lines(server)
