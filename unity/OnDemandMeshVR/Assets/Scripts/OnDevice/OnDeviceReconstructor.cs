@@ -232,7 +232,7 @@ namespace OnDevice
                 if (_rt.Input != s.InputKind || _rt.Kind != s.model)
                     throw new InvalidDataException($"{dir} holds {_rt.Kind}, not {s.model}");
                 var id = _rt.PackageId.Length > 8 ? _rt.PackageId.Substring(0, 8) : _rt.PackageId;
-                StepText = $"package {_rt.Kind} {id} · {_rt.FilesText()} · {Where}";
+                StepText = $"package {_rt.Kind} {id} · {_rt.FilesText()}";
                 EndStep();
                 ReadGeneration();
                 foreach (var o in wanted)  // where a points model's output goes back: the cloud's normalisation
@@ -268,7 +268,9 @@ namespace OnDevice
                 {
                     Info = "loading the encoder";
                     var t = Stopwatch.StartNew();
-                    BeginStep($"encoder {LoadingScreen.Size(_rt.FileBytes("encoder"))} · {_rt.ParamsText("encoder")} · {Where}");
+                    // always in fp16, whatever the decoder's precision (MeshPadRuntime.LoadEncoderAsync)
+                    var encoderOn = $"{s.backend.ToUpperInvariant()} fp16";
+                    BeginStep($"{_rt.PartsText("encoder", "encoder2")} · {encoderOn}");
                     await _rt.LoadEncoderAsync(ct);
                     OnDeviceLog.AppendLoad(s, "encoder", t.Elapsed.TotalSeconds, _rt.EncoderBytes, "", "");
                     EndStep();
@@ -278,7 +280,7 @@ namespace OnDevice
                         foreach (var o in wanted)
                             if (!_conds.ContainsKey(o.Id))
                                 missing++;
-                        BeginStep($"encode {missing} {(Points ? "point clouds" : "sketches")} · {Where}", missing);
+                        BeginStep($"encode {missing} {(Points ? "point cloud" : "sketch")}{(missing == 1 ? "" : Points ? "s" : "es")} · {encoderOn}", missing);
                         foreach (var o in wanted)
                         {
                             if (_conds.ContainsKey(o.Id))
@@ -301,10 +303,7 @@ namespace OnDevice
                 }
                 Info = "loading the decoder";
                 var d = Stopwatch.StartNew();
-                var speculator = _rt.FileBytes("speculator");
-                BeginStep($"decoder {LoadingScreen.Size(_rt.FileBytes("decoder"))}" +
-                          (speculator > 0 ? $" + speculator {LoadingScreen.Size(speculator)}" : "") +
-                          $" · {_rt.ParamsText("decoder", "speculator")} · {Where}");
+                BeginStep($"{_rt.PartsText("decoder", "speculator", "refine", "face")} · {Where}");  // the last two: FastMesh's
                 await _rt.LoadDecoderAsync(ct);
                 OnDeviceLog.AppendLoad(s, "decoder", d.Elapsed.TotalSeconds, _rt.DecoderBytes, "", "");
                 EndStep();

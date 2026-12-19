@@ -526,6 +526,8 @@ def make_backend(args: argparse.Namespace, log=print, progress=None):
     if args.backend == "mock":
         return MockBackend(args.mock_delay_s, args.batch)
     if args.backend == "classical":
+        if progress is not None:
+            progress.begin("warmup", f"Open3D · {args.method} · warm-up on 512 points")
         return ClassicalBackend(args.method, args.target_faces)
     model = ALIASES.get(args.model.lower(), args.model.lower())
     if args.batch is not None:
@@ -538,16 +540,11 @@ def make_backend(args: argparse.Namespace, log=print, progress=None):
             return PassesBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log,
                                  progress=progress)
         log(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...")
-        if progress is not None:
-            progress.begin("weights", f"MeshPad package · batch {args.batch} · {args.device} fp16")
         return BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log,
-                                    encoder_device=args.encoder_device)
+                                    encoder_device=args.encoder_device, progress=progress)
     log(f"[edge] loading {args.model} on {args.device} (this takes a while)...")
-    if progress is not None:
-        progress.begin("weights", f"{args.model}{' ' + args.variant if args.variant else ''} weights · "
-                                  f"{args.device} {args.precision}")
     return ModelBackend(args.model, args.variant, args.device, args.precision, args.attn, args.time_budget_s,
-                        args.max_new_tokens, encoder_device=args.encoder_device)
+                        args.max_new_tokens, encoder_device=args.encoder_device, progress=progress)
 
 
 def torch_step(startup: StartupStatus, device: str) -> None:

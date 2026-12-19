@@ -1077,7 +1077,7 @@ public class PointCloudScene : MonoBehaviour
             var s = _onDevice.Settings;
             parts.Add($"on the headset · {s.Display} · {s.backend.ToUpperInvariant()} {s.precision}");
             if (s.encoder == "start")
-                parts.Add("sketches encoded at start");
+                parts.Add(s.InputKind == "points" ? "point clouds encoded at start" : "sketches encoded at start");
             if (s.all_objects)
                 parts.Add("all objects");
             return string.Join(" · ", parts);

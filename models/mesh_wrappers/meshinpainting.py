@@ -35,6 +35,7 @@ import torch
 
 from .loading import CHECKPOINTS, THIRD_PARTY, bare_package, put_upstream_on_path
 from .meshpad import RADIO_CHECKPOINT, MeshPadWrapper, _quiet_build
+from .progress import Part
 from .sketch import sketch_tensor
 
 WEIGHTS_ROOT = CHECKPOINTS / "meshinpainting"
@@ -100,6 +101,7 @@ class MeshInPaintingWrapper(MeshPadWrapper):
     sketch_attempts = 1       # greedy: another attempt would give the same tokens
     round_fp16 = True
     variants = VARIANTS
+    weight_parts = (Part("encoder", "RADIO v2.5-H", ("vision_tower.",)), Part("decoder", "ShapeLlama decoder"))
 
     @property
     def weights_dir(self) -> Path:
@@ -161,6 +163,7 @@ class MeshInPaintingWrapper(MeshPadWrapper):
         MLPSpeculator = _alias_fms_extras()
         spec = MLPSpeculator(emb_dim=getattr(args, "hidden_size", 768) * 4, inner_dim=0,
                              vocab_size=args.n_discrete_size + 4, n_predict=2, tie_weights=False, scale_input=False)
+        self._tell_speculator(self.weights_dir / "speculator.pth", spec, "fp32")
         spec.load_state_dict(torch.load(self.weights_dir / "speculator.pth", map_location="cpu", weights_only=True))
         return spec.to(self.device, torch.float32).eval()
 

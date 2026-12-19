@@ -28,6 +28,7 @@ import sys
 import types
 import warnings
 from argparse import Namespace
+from collections import Counter
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlparse
@@ -36,8 +37,10 @@ import numpy as np
 import torch
 import yaml
 
+from . import progress
 from .base import GenerationResult, MeshModelWrapper
 from .loading import CHECKPOINTS, THIRD_PARTY, bare_package, count_parameters, hf_file, put_upstream_on_path, radio_device
+from .progress import Part, params_text, size_text
 from .sketch import sketch_tensor
 
 WEIGHTS = CHECKPOINTS / "meshpad" / "addition"
@@ -104,6 +107,7 @@ class MeshPadWrapper(MeshModelWrapper):
     repo_dirname = "MeshPad"
     spec_file = ""
     variants = ("default",)
+    weight_parts = (Part("encoder", "RADIO v2.5-H", ("vision_tower.",)), Part("decoder", "ShapeOPT decoder"))
     input_kind = "sketch"   # the other wrappers take point clouds
     native_points = 0
     needs_normals = False
@@ -221,8 +225,13 @@ class MeshPadWrapper(MeshModelWrapper):
         half = self.device.startswith("cuda") and self.precision != "fp32"
         speculator = MLPSpeculator(emb_dim=1024 * 4, inner_dim=0, vocab_size=args.n_discrete_size + 4, n_predict=2,
                                    tie_weights=False, scale_input=False)
+        self._tell_speculator(WEIGHTS / "speculator.pth", speculator, "fp16" if half else "fp32")
         speculator.load_state_dict(torch.load(WEIGHTS / "speculator.pth", map_location="cpu", weights_only=True))
         return speculator.to(self.device, dtype=torch.float16 if half else torch.float32).eval()
+
+    def _tell_speculator(self, path: Path, network: torch.nn.Module, dtype: str) -> None:
+        progress.begin("speculator", f"{path.name} {size_text(path.stat().st_size)} · MLPSpeculator "
+                                     f"{params_text(count_parameters(network))} · {self.device} {dtype}")
 
     def load(self) -> dict:
         from accelerate.utils import set_module_tensor_to_device
@@ -233,18 +242,25 @@ class MeshPadWrapper(MeshModelWrapper):
 
         expected = set(model.state_dict().keys())
         state = torch.load(self.checkpoint_file(), map_location="cpu", mmap=True, weights_only=True)
-        loaded, unexpected = set(), []
-        for key, t in state.items():
-            if key not in expected:
-                unexpected.append(key)
-                continue
-            dev, dtype = self._target(key, t, enc_dev)
-            if self.round_fp16 and t.is_floating_point():
-                t = t.to(torch.float16)
-            # copy=True on the CPU: a parameter must not keep the memory-mapped file alive (its pages count as RAM)
-            value = t.to(dtype=dtype, copy=True) if dev == "cpu" else t.to(dtype)
-            set_module_tensor_to_device(model, key, dev, value=value, dtype=dtype)
-            loaded.add(key)
+        loaded, unexpected = set(), [k for k in state if k not in expected]
+        for part, keys in progress.by_part([k for k in state if k in expected], self.weight_parts):
+            held = Counter()  # where the network goes and in which precision: most of it (norms and biases stay in fp32)
+            for key in keys:
+                held[self._target(key, state[key], enc_dev)] += state[key].numel()
+            dev, dtype = held.most_common(1)[0][0]
+            progress.begin_weights(part, self.checkpoint_file().name, [
+                (state[k].numel(), state[k].numel() * state[k].element_size(), state[k].dtype) for k in keys], dev, dtype)
+            for i, key in enumerate(keys, 1):
+                t = state[key]
+                dev, dtype = self._target(key, t, enc_dev)
+                if self.round_fp16 and t.is_floating_point():
+                    t = t.to(torch.float16)
+                # copy=True on the CPU: a parameter must not keep the memory-mapped file alive (its pages count as RAM)
+                value = t.to(dtype=dtype, copy=True) if dev == "cpu" else t.to(dtype)
+                set_module_tensor_to_device(model, key, dev, value=value, dtype=dtype)
+                loaded.add(key)
+                progress.advance(i)
+        t = value = None
         del state
         missing = sorted(expected - loaded)
         for name, module in model.named_modules():  # buffers not in the checkpoint (created for real, on the CPU)

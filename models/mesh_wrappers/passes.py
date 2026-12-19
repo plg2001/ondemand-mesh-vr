@@ -39,6 +39,7 @@ import numpy as np
 
 from .ondevice import BOS, COND_IDS, EOS, PAD, SPECIAL, SafetensorsFile, detokenize, mesh_tokens, read_manifest
 from .ondevice_meshinpainting import FaceIds16
+from .progress import quiet, size_text
 
 CAPACITY = 2048  # positions per row: ShapeLlama's max_position_embeddings
 BATCH_BUCKETS = (1, 2, 4, 8)
@@ -113,24 +114,6 @@ class _Start:
 
 def _buckets(limit: int, choices: Sequence[int]) -> tuple[int, ...]:
     return tuple(sorted({c for c in choices if c < limit} | {limit}))
-
-
-def size_text(n: int) -> str:
-    """Bytes as an engineer reads them: 288 MB, 1.21 GB (powers of 1024)."""
-    return f"{n / 2**30:.2f} GB" if n >= 2**30 else f"{n / 2**20:.0f} MB" if n >= 2**20 else f"{n / 2**10:.0f} KB"
-
-
-class _Quiet:
-    """Nobody follows the load's steps (the default of ``progress``; edge.startup.StartupStatus is the listener)."""
-
-    def begin(self, phase: str, text: str = "", total: Optional[int] = None) -> None:
-        pass
-
-    def advance(self, done: Optional[int] = None, text: Optional[str] = None) -> None:
-        pass
-
-
-quiet = _Quiet()
 
 
 class PassEngine:

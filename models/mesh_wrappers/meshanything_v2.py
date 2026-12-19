@@ -10,6 +10,7 @@ from . import flash_shim
 from .base import GenerationResult, MeshModelWrapper
 from .loading import hf_file, pushd, put_upstream_on_path, stream_load_safetensors
 from .pointcloud import normalizer_meshanything
+from .progress import Part
 
 HF_REPO = "Yiwen-ntu/meshanythingv2"
 
@@ -20,6 +21,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
     repo_dirname = "MeshAnythingV2"
     spec_file = "meshanything_v2.yaml"
     variants = ("default",)
+    weight_parts = (Part("encoder", "Michelangelo encoder", ("point_encoder.",)), Part("decoder", "ShapeOPT decoder"))
     native_points = 8192
     needs_normals = True
     downsample = "random"
@@ -89,7 +91,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
         path = self.weights_file or hf_file(HF_REPO, "model.safetensors")
         # tied embeddings: the HF checkpoint stores only lm_head.weight
         info = stream_load_safetensors(model, path, self.device, self.weight_dtype(), aliases={
-            "transformer.model.decoder.embed_tokens.weight": "transformer.lm_head.weight"})
+            "transformer.model.decoder.embed_tokens.weight": "transformer.lm_head.weight"}, parts=self.weight_parts)
         model.eval()
         self.model = model
         return info

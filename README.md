@@ -336,9 +336,11 @@ python -m edge.server --no-quality                          # no accuracy measur
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
 - **While it starts** the server already holds its port (`edge/startup.py`): `/health` answers HTTP 503 with
   `{"status": "starting", "phase", "detail", "done", "total", "phase_s", "steps", "facts", "elapsed_s"}` until the model
-  is loaded, then the same socket goes to uvicorn. Each step is a technical line with its time (torch and the GPU, the
-  package, encoder, decoder counted layer by layer, speculator, KV cache, CUDA graphs, warm-up, reference clouds);
-  `steps` and `facts` stay in the 200 answer. Clients that wait for a 200 keep waiting.
+  is loaded, then the same socket goes to uvicorn. Each step is a technical line with its time. Every model tells its
+  weights network by network (encoder, decoder, speculator, FastMesh's refiner and face network: size, parameters,
+  device, precision, tensors or layers counted; `models/mesh_wrappers/progress.py`), then the warm-up and the GPU memory;
+  MeshInPainting with `--batch` also its KV cache and CUDA graphs. `steps` and `facts` stay in the 200 answer. Clients
+  that wait for a 200 keep waiting.
 - **The app starts in a loading space**, not in the room: dark, with a grid on the floor (`LoadingSpace.cs`) and a log of
   what is being loaded on the headset and on the Edge (`LoadingScreen.cs`: file, size, parameters, device, precision,
   count and time of each step, then the room's sketches from `preparing` / `preparing_total`). When the start is over it

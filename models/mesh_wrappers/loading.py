@@ -4,10 +4,13 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import os
 import sys
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Iterator, Optional, Sequence
+
+from . import progress
 
 ROOT = Path(__file__).resolve().parents[2]
 THIRD_PARTY = ROOT / "third_party"
@@ -92,10 +95,11 @@ def resolve_dtype(precision: str) -> torch.dtype:
 
 
 def stream_load_safetensors(model: torch.nn.Module, path: Path, device: str, dtype: Optional[torch.dtype],
-                            strict: bool = True, aliases: Optional[dict] = None) -> dict:
+                            strict: bool = True, aliases: Optional[dict] = None, parts: Sequence = ()) -> dict:
     """Load tensors one at a time into a model built under ``accelerate.init_empty_weights``.
 
     Peak host memory ~ final model size (instead of 2x with load_state_dict(load_file(...))).
+    parts: the networks in the file (progress.Part), loaded and told one after the other.
     """
     from accelerate.utils import set_module_tensor_to_device
     from safetensors import safe_open
@@ -104,16 +108,19 @@ def stream_load_safetensors(model: torch.nn.Module, path: Path, device: str, dty
     tied = _tied_groups(model)
     seen, unexpected = set(), []
     with safe_open(str(path), framework="pt", device="cpu") as f:
+        known = []
         for key in f.keys():
-            if key not in expected:
-                unexpected.append(key)
-                continue
-            t = f.get_tensor(key)
-            if dtype is not None and t.is_floating_point():
-                t = t.to(dtype)
-            set_module_tensor_to_device(model, key, device, value=t, dtype=t.dtype)
-            seen.add(key)
-            del t
+            (known if key in expected else unexpected).append(key)
+        for part, keys in progress.by_part(known, parts):
+            progress.begin_weights(part, Path(path).name, [_stored(f.get_slice(k)) for k in keys], device, dtype)
+            for i, key in enumerate(keys, 1):
+                t = f.get_tensor(key)
+                if dtype is not None and t.is_floating_point():
+                    t = t.to(dtype)
+                set_module_tensor_to_device(model, key, device, value=t, dtype=t.dtype)
+                seen.add(key)
+                del t
+                progress.advance(i)
     seen |= _retie(model, tied, seen)
     aliases = dict(aliases or {})
     for k in expected - seen:  # HF tied OPT embeddings: only lm_head.weight is serialised
@@ -131,6 +138,15 @@ def stream_load_safetensors(model: torch.nn.Module, path: Path, device: str, dty
     if strict and missing:
         raise RuntimeError(f"missing keys in checkpoint: {missing[:10]} (+{max(0, len(missing) - 10)})")
     return {"loaded": len(seen), "missing": missing, "unexpected": unexpected, "tied_groups": len(tied)}
+
+
+_ITEM_BYTES = {"F64": 8, "I64": 8, "F32": 4, "I32": 4, "F16": 2, "BF16": 2, "I16": 2, "I8": 1, "U8": 1, "BOOL": 1}
+
+
+def _stored(tensor_slice) -> tuple[int, int, str]:
+    """(elements, bytes, dtype) of a tensor of a safetensors file, from its header: nothing is read."""
+    n, dtype = math.prod(tensor_slice.get_shape()), tensor_slice.get_dtype()
+    return n, n * _ITEM_BYTES.get(dtype, 4), dtype
 
 
 def _tied_groups(model: torch.nn.Module) -> list[list[str]]:
@@ -158,19 +174,28 @@ def _retie(model: torch.nn.Module, groups: list[list[str]], loaded: set) -> set:
 
 
 def load_state_dict_lowmem(model: torch.nn.Module, state_dict: dict, device: str,
-                           dtype: Optional[torch.dtype], strict: bool = True) -> dict:
+                           dtype: Optional[torch.dtype], strict: bool = True, file: str = "weights",
+                           parts: Sequence = ()) -> dict:
+    """The same from a state dict (a memory-mapped torch file): its tensors are let go one by one. file, parts: for
+    whoever follows the load (its name; the networks in it, progress.Part)."""
     from accelerate.utils import set_module_tensor_to_device
 
     expected = set(model.state_dict().keys())
     tied = _tied_groups(model)
     keys = list(state_dict.keys())
     for key in keys:
-        t = state_dict.pop(key)
         if key not in expected:
-            continue
-        if dtype is not None and t.is_floating_point():
-            t = t.to(dtype)
-        set_module_tensor_to_device(model, key, device, value=t, dtype=t.dtype)
+            del state_dict[key]
+    for part, names in progress.by_part(state_dict.keys(), parts):
+        progress.begin_weights(part, file, [(state_dict[k].numel(), state_dict[k].numel() * state_dict[k].element_size(),
+                                             state_dict[k].dtype) for k in names], device, dtype)
+        for i, key in enumerate(names, 1):
+            t = state_dict.pop(key)
+            if dtype is not None and t.is_floating_point():
+                t = t.to(dtype)
+            set_module_tensor_to_device(model, key, device, value=t, dtype=t.dtype)
+            del t
+            progress.advance(i)
     loaded = (set(keys) & expected)
     loaded |= _retie(model, tied, loaded)
     missing = sorted(expected - loaded)

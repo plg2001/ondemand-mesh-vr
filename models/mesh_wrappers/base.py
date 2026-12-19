@@ -41,6 +41,8 @@ class MeshModelWrapper(abc.ABC):
     # The decoders emit vertices in [-0.5, 0.5]; the point encoders were trained on clouds normalised to a
     # different range. output_scale maps model-output coordinates into the *normalised input* frame.
     output_scale: float = 1.0
+    # The networks in the weight file (progress.Part), for whoever follows the load: () = one step for the whole file.
+    weight_parts: tuple = ()
 
     def __init__(self, variant: Optional[str] = None, device: str = "cpu", precision: str = "fp32",
                  attn_backend: str = "sdpa-shim", max_seq_len: Optional[int] = None):

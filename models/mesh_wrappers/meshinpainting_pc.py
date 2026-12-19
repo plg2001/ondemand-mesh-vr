@@ -23,6 +23,7 @@ import torch
 from .loading import THIRD_PARTY, pushd, put_upstream_on_path
 from .meshinpainting import WEIGHTS_ROOT, MeshInPaintingWrapper
 from .pointcloud import normalizer_meshanything
+from .progress import Part
 
 MAV2 = THIRD_PARTY / "MeshAnythingV2"
 
@@ -32,6 +33,7 @@ class MeshInPaintingPCWrapper(MeshInPaintingWrapper):
     display_name = "MeshInPainting (points)"
     input_kind = "points"
     variants = ("spec_point_cloud_cong",)
+    weight_parts = (Part("encoder", "Michelangelo encoder", ("point_encoder.",)), Part("decoder", "ShapeLlama decoder"))
     spec_file = "meshinpainting_pc.yaml"
     native_points = 8192
     needs_normals = True

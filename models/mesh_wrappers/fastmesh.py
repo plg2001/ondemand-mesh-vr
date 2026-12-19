@@ -11,6 +11,7 @@ from . import flash_shim
 from .base import GenerationResult, MeshModelWrapper
 from .loading import hf_file, pushd, put_upstream_on_path, stream_load_safetensors
 from .pointcloud import normalizer_fastmesh
+from .progress import Part
 
 HF_REPOS = {"V1K": "WopperSet/FastMesh-V1K", "V4K": "WopperSet/FastMesh-V4K"}
 
@@ -21,6 +22,10 @@ class FastMeshWrapper(MeshModelWrapper):
     repo_dirname = "FastMesh"
     spec_file = "fastmesh.yaml"
     variants = ("V1K", "V4K")
+    weight_parts = (Part("encoder", "VertGen encoder", ("vert_gen.point_encoder.",)),
+                    Part("refine", "VertRefine", ("vert_gen.refine_net.",)),
+                    Part("face", "FaceGen", ("face_gen.",)),
+                    Part("decoder", "VertGen ShapeOPT decoder"))
     native_points = 8192
     needs_normals = True
     downsample = "random"
@@ -70,7 +75,7 @@ class FastMeshWrapper(MeshModelWrapper):
         with pushd(self.repo_dir), init_empty_weights(include_buffers=False):
             model = cls(**cfg)
         path = hf_file(self.hf_repo, "model.safetensors")
-        info = stream_load_safetensors(model, path, self.device, self.weight_dtype())
+        info = stream_load_safetensors(model, path, self.device, self.weight_dtype(), parts=self.weight_parts)
         model.eval()
         self.model = model
         info["config"] = cfg

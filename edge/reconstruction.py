@@ -212,6 +212,32 @@ class ClassicalBackend:
                               {"method": self.method, "normals_source": normals_source, **result.params})
 
 
+def package_text(manifest: dict) -> str:
+    """The on-device package a backend runs from: "package meshpad 1a2b3c4d · 3 safetensors · 1.84 GB"."""
+    from mesh_wrappers.progress import size_text
+
+    files = manifest.get("files", {})
+    name = " ".join(x for x in (manifest.get("kind") or manifest.get("model"), manifest.get("variant"),
+                                str(manifest.get("id", ""))[:8]) if x)
+    return f"package {name} · {len(files)} safetensors · {size_text(sum(int(f.get('bytes', 0)) for f in files.values()))}"
+
+
+def encoder_text(manifest: dict, where: str) -> str:
+    """Its image encoder: "encoder.safetensors 1.18 GB · RADIO v2.5-H 632.9 M · cpu fp32 (mmap)"."""
+    from mesh_wrappers.progress import params_text, size_text
+
+    enc = manifest.get("files", {}).get("encoder", {})
+    return (f"{enc.get('name', 'encoder.safetensors')} {size_text(int(enc.get('bytes', 0)))} · RADIO v2.5-H "
+            f"{params_text(manifest.get('params', {}).get('encoder', 0))} · {where}")
+
+
+def vram_text(torch, device: str) -> str:
+    from mesh_wrappers.progress import size_text
+
+    free, total = torch.cuda.mem_get_info(torch.device(device))
+    return f"VRAM {size_text(total - free)}/{size_text(total)}"
+
+
 class ModelBackend:
     """MeshAnything V2 / FastMesh / TreeMeshGPT / MeshInPainting (points) (point clouds) or MeshPad / MeshInPainting
     (sketches), loaded once and reused."""
@@ -221,13 +247,17 @@ class ModelBackend:
 
     def __init__(self, model: str, variant: Optional[str] = None, device: str = "auto", precision: str = "auto",
                  attn: str = "auto", time_budget_s: Optional[float] = None, max_new_tokens: Optional[int] = None,
-                 upsample: str = "repeat", encoder_device: str = "auto"):
+                 upsample: str = "repeat", encoder_device: str = "auto", progress=None):
+        """progress: told each step of the load (edge.startup.StartupStatus: begin / advance)."""
         import mesh_wrappers.loading  # noqa: F401  (points HF_HUB_CACHE at checkpoints/ before transformers loads)
         import torch
 
         from benchmarks.profiler import StageTimer
         from mesh_wrappers import flash_shim
+        from mesh_wrappers.progress import following, quiet
         from mesh_wrappers.registry import get_wrapper_class
+
+        p = progress if progress is not None else quiet
 
         self._torch = torch
         if device == "auto":
@@ -253,8 +283,15 @@ class ModelBackend:
         self.wrapper.attn_backend = ("n/a (native SDPA)" if self.wrapper.name == "treemeshgpt"
                                      else flash_shim.setup_attention(attn, device))
         t0 = time.perf_counter()
-        self.wrapper.load()
+        w = self.wrapper
+        attention = "native SDPA" if "native SDPA" in w.attn_backend else w.attn_backend
+        p.begin("build", f"{w.display_name}{'' if w.variant == 'default' else ' ' + w.variant} · init on meta · "
+                         f"{precision} · {attention}")
+        with following(p):  # its weights, network by network
+            w.load()
         self.load_s = time.perf_counter() - t0
+        if self.input_kind == "sketch":
+            p.begin("warmup", f"warm-up · encode 1 sketch ({w.resolved_encoder_device()}) + 12 tokens")
         if self.input_kind == "sketch":  # first encoder pass and CUDA kernels now, not in the first request (~2.5 s)
             square = np.zeros((224, 224), bool)
             square[[60, 164], 60:165] = square[60:165, [60, 164]] = True
@@ -262,6 +299,8 @@ class ModelBackend:
                 self.wrapper.generate_sketch(square, max_new_tokens=12, seed=0)
             except Exception:  # only a warm-up: whatever happens the server starts
                 pass
+        if device.startswith("cuda"):
+            p.begin("memory", vram_text(torch, device))
         # per-stage timers stay installed for the whole server lifetime (decode steps, ms/token, time budget)
         self.timer = StageTimer(device)
         for stage, obj, attr in self.wrapper.stage_targets():
@@ -392,9 +431,10 @@ class BatchedSketchBackend:
 
     def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
                  max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print,
-                 encoder_device: str = "auto"):
+                 encoder_device: str = "auto", progress=None):
         """encode: strokes (224, 224) bool -> condition embeddings (cond_length, hidden); default = the package's RADIO
-        encoder on encoder_device (tests pass their own with a tiny package that has none)."""
+        encoder on encoder_device (tests pass their own with a tiny package that has none). progress: told each step of
+        the load (edge.startup.StartupStatus: begin / advance)."""
         import threading
         from pathlib import Path
 
@@ -403,6 +443,9 @@ class BatchedSketchBackend:
         from mesh_wrappers import ondevice
         from mesh_wrappers.loading import radio_device
         from mesh_wrappers.meshpad_batch import BatchedMeshPad, BatchWorker
+        from mesh_wrappers.progress import quiet
+
+        p = progress if progress is not None else quiet
 
         self._torch = torch
         if device == "auto":
@@ -416,29 +459,37 @@ class BatchedSketchBackend:
         t0 = time.perf_counter()
         if not (folder / ondevice.MANIFEST).exists():
             log(f"[edge] MeshPad package not found: writing it once in {folder} (a few minutes)")
+            p.begin("writing_package", f"export MeshPad package · addition.pth -> safetensors fp16 · {folder.name}")
             try:
                 ondevice.export_meshpad(folder, log=log)
             except FileNotFoundError as e:
                 raise RuntimeError(f"{e}; run: python models/setup_models.py --models meshpad") from e
+        manifest = ondevice.read_manifest(folder)
+        p.begin("package", package_text(manifest))
         if encode is None:
             from mesh_wrappers.sketch import sketch_tensor
 
             self.encoder_device = radio_device(device, encoder_device)
+            p.begin("encoder", encoder_text(manifest, "cpu fp32 (mmap)" if self.encoder_device == "cpu"
+                                            else f"{self.encoder_device} fp16"))
             reference = ondevice.MeshPadReference(folder, parts=("encoder",), encoder_device=self.encoder_device)
             # .cpu(): waits for the GPU, so encoder_ms is the encoding and not its submission
             encode = lambda strokes: reference.encode(sketch_tensor(strokes)[0]).cpu()  # noqa: E731
         self._encode = encode
         self._first_try: dict = {}  # (sketch, seed) -> the attempts already known to fail, skipped
         self._encoder_lock = threading.Lock()  # one sketch at a time: on the CPU the encoder uses every core
-        self.decoder = BatchedMeshPad(folder, device, self.precision)
+        self.decoder = BatchedMeshPad(folder, device, self.precision, progress=p)
         self.worker = BatchWorker(self.decoder, self.max_batch)
         if warm_up:  # encoder pages and CUDA kernels now, not in the first request
+            p.begin("warmup", f"warm-up · encode 1 sketch ({self.encoder_device}) + 12 tokens")
             square = np.zeros((224, 224), bool)
             square[[60, 164], 60:165] = square[60:165, [60, 164]] = True
             try:
                 self.worker.submit(self._encode(square), 0, max_new_tokens=12).result()
             except Exception:  # only a warm-up: whatever happens the server starts
                 pass
+        if device.startswith("cuda"):
+            p.begin("memory", vram_text(torch, device))
         self.load_s = time.perf_counter() - t0
 
     def describe(self) -> dict:
@@ -560,7 +611,8 @@ class PassesBackend:
         import torch
 
         from mesh_wrappers import ondevice
-        from mesh_wrappers.passes import PassEngine, PassWorker, quiet, size_text
+        from mesh_wrappers.passes import PassEngine, PassWorker
+        from mesh_wrappers.progress import quiet
 
         self._torch = torch
         if device == "auto":
@@ -581,17 +633,11 @@ class PassesBackend:
             except FileNotFoundError as e:
                 raise RuntimeError(f"{e}; run: python models/setup_models.py --models meshinpainting") from e
         self.manifest = ondevice.read_manifest(folder)
-        files = self.manifest.get("files", {})
-        p.begin("package", f"package {self.manifest.get('kind', 'meshinpainting')} {self.manifest.get('variant', '')} "
-                           f"{str(self.manifest.get('id', ''))[:8]} · {len(files)} safetensors · "
-                           f"{size_text(sum(int(f.get('bytes', 0)) for f in files.values()))}")
+        p.begin("package", package_text(self.manifest))
         if encode is None:
             from mesh_wrappers.sketch import sketch_tensor
 
-            enc = files.get("encoder", {})
-            p.begin("encoder", f"{enc.get('name', 'encoder.safetensors')} {size_text(int(enc.get('bytes', 0)))} · "
-                               f"RADIO v2.5-H {self.manifest.get('params', {}).get('encoder', 0) / 1e6:.1f} M · "
-                               f"cpu fp32 (mmap)")
+            p.begin("encoder", encoder_text(self.manifest, "cpu fp32 (mmap)"))
             reference = ondevice.MeshPadReference(folder, parts=("encoder",))
             red = bool(self.manifest.get("sketch", {}).get("red"))
             encode = lambda strokes: reference.encode(sketch_tensor(strokes, red=red)[0])  # noqa: E731

@@ -32,6 +32,7 @@ import numpy as np
 
 from .ondevice import (COND_IDS, EOS, PACKAGES, PAD, SPECIAL, FaceIds, Generation, SafetensorsFile, SplitMix64,
                        detokenize, mesh_tokens, read_manifest, sample_token)
+from .progress import params_text, quiet, size_text
 
 SLOTS = 3  # tokens fed per sequence per pass: an x token and the speculator's y and z
 GROW = 128  # passes of cache added at a time
@@ -91,8 +92,11 @@ class _Row:
 class BatchedMeshPad:
     """The package's decoder and speculator on one device and dtype, generating a batch of condition embeddings."""
 
-    def __init__(self, folder: Path = PACKAGES / "meshpad", device: str = "cpu", dtype: str = "fp32"):
+    def __init__(self, folder: Path = PACKAGES / "meshpad", device: str = "cpu", dtype: str = "fp32", progress=None):
+        """progress: told each step of the load (begin / advance: the decoder, then the speculator, tensor by tensor)."""
         import torch
+
+        p = progress if progress is not None else quiet
 
         self.torch = torch
         self.device = device
@@ -101,9 +105,21 @@ class BatchedMeshPad:
         dec = SafetensorsFile(Path(folder) / self.manifest["files"]["decoder"]["name"])
         spec = SafetensorsFile(Path(folder) / self.manifest["files"]["speculator"]["name"])
         self.dec_meta, self.spec_meta = dec, spec
-        self.w = {n: dec.tensor(n).to(device, self.dtype) for n in dec.names()}
-        self.s = {n: spec.tensor(n).to(device, self.dtype) for n in spec.names()}
         self.layers, self.heads = dec.meta_int("layers"), dec.meta_int("heads")
+
+        def load(part: str, file: SafetensorsFile, network: str) -> dict:
+            info, names = self.manifest["files"][part], list(file.names())
+            p.begin(part, f"{info['name']} {size_text(int(info.get('bytes', 0)))} · {network} · {device} {dtype}",
+                    total=len(names))
+            out = {}
+            for n in names:
+                out[n] = file.tensor(n).to(device, self.dtype)
+                p.advance(len(out))
+            return out
+
+        params = self.manifest.get("params", {})
+        self.w = load("decoder", dec, f"ShapeOPT {params_text(params.get('decoder', 0))} · {self.layers} layers")
+        self.s = load("speculator", spec, f"MLPSpeculator {params_text(params.get('speculator', 0))}")
         self.hidden, self.eps = dec.meta_int("hidden"), dec.meta_float("ln_eps")
         self.hd = self.hidden // self.heads
         self.spec_at = [k - 1 for k in dec.meta_ints("spec_hidden")]

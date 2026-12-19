@@ -11,6 +11,7 @@ import torch
 from .base import GenerationResult, MeshModelWrapper
 from .loading import CHECKPOINTS, load_state_dict_lowmem, put_upstream_on_path, read_lock
 from .pointcloud import normalizer_treemeshgpt
+from .progress import Part
 
 
 class TreeMeshGPTWrapper(MeshModelWrapper):
@@ -19,6 +20,8 @@ class TreeMeshGPTWrapper(MeshModelWrapper):
     repo_dirname = "TreeMeshGPT"
     spec_file = "treemeshgpt.yaml"
     variants = ("7bit", "9bit")
+    weight_parts = (Part("encoder", "point encoder", ("pc_encoder.", "pc_adapter.")),
+                    Part("decoder", "decoder + coordinate heads"))
     needs_normals = False
     output_scale = 1.0  # cloud and mesh share the same bbox-diagonal normalisation
 
@@ -76,7 +79,8 @@ class TreeMeshGPTWrapper(MeshModelWrapper):
                 raise RuntimeError(f"{path}: sha256 mismatch, refusing unsafe unpickling")
             pkg = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
         state = pkg["model"] if isinstance(pkg, dict) and "model" in pkg else pkg
-        info = load_state_dict_lowmem(model, state, self.device, self.weight_dtype())
+        info = load_state_dict_lowmem(model, state, self.device, self.weight_dtype(), file=path.name,
+                                      parts=self.weight_parts)
         model.eval()
         self.model = model
         return info

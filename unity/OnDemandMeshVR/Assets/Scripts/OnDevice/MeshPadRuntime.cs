@@ -166,19 +166,23 @@ namespace OnDevice
 
         bool HasFile(string part) => _manifest["files"]?[part] != null;
 
-        /// <summary>A part's file size in bytes (manifest "files"); 0 without that part.</summary>
-        public long FileBytes(string part) => !HasFile(part) ? 0
-            : _manifest["files"][part]["bytes"] != null ? (long)_manifest["files"][part]["bytes"]
-            : File.Exists(FileOf(part)) ? new FileInfo(FileOf(part)).Length : 0;
-
-        /// <summary>The parameters of these parts (manifest "params"), in millions: "171.3 M".</summary>
-        public string ParamsText(params string[] parts)
+        /// <summary>Those of these parts that the package has, each with its size (manifest "files"), then their parameters
+        /// together (manifest "params"): "decoder 288 MB + speculator 39 MB · 171.3 M".</summary>
+        public string PartsText(params string[] parts)
         {
-            double sum = 0;
+            var sizes = new List<string>();
+            double count = 0;
             foreach (var part in parts)
+            {
+                if (!HasFile(part))
+                    continue;
+                var bytes = _manifest["files"][part]["bytes"];
+                sizes.Add(bytes != null ? $"{part} {LoadingScreen.Size((long)bytes)}" : part);
                 if (_manifest["params"]?[part] != null)
-                    sum += (double)_manifest["params"][part];
-            return (sum / 1e6).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " M";
+                    count += (double)_manifest["params"][part];
+            }
+            return string.Join(" + ", sizes) +
+                   (count > 0 ? " · " + (count / 1e6).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " M" : "");
         }
 
         /// <summary>The package's files and their total size: "3 safetensors · 1.50 GB".</summary>
