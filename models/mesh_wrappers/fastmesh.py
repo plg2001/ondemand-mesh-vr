@@ -29,6 +29,7 @@ class FastMeshWrapper(MeshModelWrapper):
     native_points = 8192
     needs_normals = True
     downsample = "random"
+    pieces = "vertices"  # its triangles come all together, from one pass of the face network at the end
     # the cloud is normalised to longest side 1.9 (apply_normalize); the generated vertices come out at half of it
     # (measured: ratio 0.49-0.50 on every axis, docs/stato_progetto.md 0.7), so x2 maps them back (2 * 0.95 until
     # 1 Dec 2026 left the meshes ~5% too small)
@@ -90,6 +91,27 @@ class FastMeshWrapper(MeshModelWrapper):
         targets.append(("face_gen", fg, "forward"))
         return targets
 
+    def token_model(self):
+        return self.model.vert_gen.transformer
+
+    def encoder_calls(self):
+        vg, fg = self.model.vert_gen, self.model.face_gen
+        refine = [(vg.refine_net, "process_point_feature")] if getattr(vg, "use_refine", False) else []
+        return [(vg.point_encoder, "encode_latents"), (vg, "process_point_feature"), *refine,
+                (fg.point_encoder, "encode_latents"), (fg, "process_point_feature")]
+
+    def encoder_name(self) -> str:
+        return "VertGen and FaceGen encoders"
+
+    def encode(self, xyz, normals) -> None:
+        vg, fg, t = self.model.vert_gen, self.model.face_gen, self.cloud_tensor(xyz, normals)
+        with torch.no_grad(), self.autocast():
+            latents = vg.point_encoder.encode_latents(t)
+            vg.process_point_feature(latents)
+            if getattr(vg, "use_refine", False):
+                vg.refine_net.process_point_feature(point_feature=latents)
+            fg.process_point_feature(point_feature=fg.point_encoder.encode_latents(t))
+
     def generate(self, xyz, normals, max_new_tokens: Optional[int], seed: int) -> GenerationResult:
         vg = self.model.vert_gen
         torch.manual_seed(seed)
@@ -97,11 +119,8 @@ class FastMeshWrapper(MeshModelWrapper):
         if not hasattr(self, "_full_len"):
             self._full_len = vg.gen_max_length
         vg.gen_max_length = self._full_len if not max_new_tokens else min(self._full_len, vg.cond_length + int(max_new_tokens))
-        pc = np.concatenate([xyz, normals], axis=1).astype(np.float32)
-        dtype = self.weight_dtype() or (torch.float16 if self.device.startswith("cuda") and self.precision != "fp32" else torch.float32)
-        t = torch.from_numpy(pc).unsqueeze(0).to(self.device, dtype=dtype)
         with self.autocast(), torch.no_grad():
-            meshes = self.model({"pc_normal": t}, is_eval=True)
+            meshes = self.model({"pc_normal": self.cloud_tensor(xyz, normals)}, is_eval=True)
         mesh = meshes[0] if isinstance(meshes, (list, tuple)) else meshes
         return GenerationResult(triangles=None, n_tokens=-1, mesh=mesh,
                                 extra={"max_new_tokens": vg.gen_max_length - vg.cond_length})

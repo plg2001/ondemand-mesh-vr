@@ -4,9 +4,19 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 
+/// <summary>The first line of a mesh made from points ({"start": {...}}): what its tokens are and where they go in the
+/// object's frame, (p - centre) * scale.</summary>
+[Serializable]
+public class StreamStart
+{
+    public string pieces = "strips";  // or "vertices": FastMesh's, its triangles come all together at the end
+    public double[] centre = { 0, 0, 0 };
+    public double scale = 1;
+}
+
 /// <summary>The last line of a streamed reconstruction ({"done": {...}}, edge/server.py done_line): what the .glb
 /// answer says in its headers, and how to put the tokens' triangles in the mesh's frame: (p - centre) * scale, the
-/// first raw_triangles of them. NaN = not measured.</summary>
+/// first raw_triangles of them; or the finished mesh itself, when it is not made of them. NaN = not measured.</summary>
 [Serializable]
 public class StreamDone
 {
@@ -17,15 +27,17 @@ public class StreamDone
     public double scale = 1;
     public bool truncated;
     public double fscore = double.NaN, precision = double.NaN, recall = double.NaN, chamfer_l2 = double.NaN;
+    public string glb = "";  // base64
 }
 
 /// <summary>
-/// The server's answer to POST /reconstruct?format=sketch&amp;stream=1, read as it arrives: one JSON object per line,
-/// {"t": [token ids]} after each decoder pass, {"wait": requests waiting} when the server is silent for a second, and
+/// The server's answer to POST /reconstruct?...&amp;stream=1, read as it arrives: one JSON object per line, {"start": ...}
+/// first (from points), {"t": [token ids]} after each decoder pass, {"wait": requests waiting} when the server is silent for a second, and
 /// {"done": ...} or {"error": ..., "status": ...} at the end. Bytes may be split anywhere (in the middle of a character too).
 /// </summary>
 public sealed class StreamParser
 {
+    public event Action<StreamStart> Started;
     public event Action<int[]> Tokens;
     public event Action<int> Waiting;
     public event Action<StreamDone> Done;
@@ -35,6 +47,9 @@ public sealed class StreamParser
     public string Rest => Encoding.UTF8.GetString(_line.ToArray());
 
     readonly List<byte> _line = new List<byte>(4096);
+
+    [Serializable]
+    class StartLine { public StreamStart start = new StreamStart(); }
 
     [Serializable]
     class TokensLine { public int[] t; }
@@ -69,6 +84,8 @@ public sealed class StreamParser
             Tokens?.Invoke(JsonUtility.FromJson<TokensLine>(line).t ?? Array.Empty<int>());
         else if (line.StartsWith("{\"wait\""))
             Waiting?.Invoke(JsonUtility.FromJson<WaitLine>(line).wait);
+        else if (line.StartsWith("{\"start\""))
+            Started?.Invoke(JsonUtility.FromJson<StartLine>(line).start);
         else if (line.StartsWith("{\"done\""))
             Done?.Invoke(JsonUtility.FromJson<DoneLine>(line).done);
         else if (line.StartsWith("{\"error\""))

@@ -109,6 +109,7 @@ class MeshPadWrapper(MeshModelWrapper):
     variants = ("default",)
     weight_parts = (Part("encoder", "RADIO v2.5-H", ("vision_tower.",)), Part("decoder", "ShapeOPT decoder"))
     input_kind = "sketch"   # the other wrappers take point clouds
+    pieces = "strips"
     native_points = 0
     needs_normals = False
     default_sampling = True  # the demo's sampling settings (SAMPLING)
@@ -308,6 +309,11 @@ class MeshPadWrapper(MeshModelWrapper):
 
     def sketch_image(self, strokes: np.ndarray) -> torch.Tensor:
         return sketch_tensor(strokes)  # black strokes, as the 18 Nov integration measured (the demo suggests red)
+
+    def encode_sketch(self, strokes: np.ndarray) -> None:
+        """The image encoder alone, as generate_sketch runs it (encoder_calls)."""
+        with torch.no_grad(), self.autocast():
+            self.model.vision_tower(self.sketch_image(strokes).to(self.device))
 
     def generate_kwargs(self, sampling: bool) -> dict:
         return {"speculator": self.speculator, **(SAMPLING if sampling else GREEDY)}

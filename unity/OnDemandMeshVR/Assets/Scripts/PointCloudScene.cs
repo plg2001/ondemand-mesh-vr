@@ -194,7 +194,7 @@ public class PointCloudScene : MonoBehaviour
     float _fps;
 
     // the start: the app opens in a dark loading space (LoadingSpace) with the loading screen (LoadingScreen) listing
-    // what is loaded on the headset and on the edge server; until the edge has its model and the room's sketches ready,
+    // what is loaded on the headset and on the edge server; until the edge has its model and the room's objects encoded,
     // or the model on the headset is loaded, the room is not drawn and nothing is asked for
     LoadingSpace _space;
     LoadingScreen _loading;
@@ -208,7 +208,7 @@ public class PointCloudScene : MonoBehaviour
     double _startingAt;           // when the last "starting" answer came (realtimeSinceStartup)
     EdgeClient.Health _starting;  // the server's answer while it loads its model (HTTP 503 "starting"), else null
     EdgeClient.Health _lastStarting;  // the last one seen: what was loaded and for how long
-    int _preparingTotal;          // sketches the server prepares at start, for "k of n"
+    int _preparingTotal;          // objects the server encodes at start, for "k of n"
     string _sceneError;           // the room could not be read
     readonly Dictionary<string, double[]> _stepTimes = new Dictionary<string, double[]>();  // step -> start, end (s)
 
@@ -571,8 +571,8 @@ public class PointCloudScene : MonoBehaviour
             }
             else if (ok && _wasLost && _reserve != null && health != null && health.preparing > 0)
             {
-                // just started again and busy encoding the scene's sketches: its answers would be slow enough to look lost
-                _serverInfo = $"starting again, {health.preparing} sketches to go";
+                // just started again and busy encoding the scene's objects: its answers would be slow enough to look lost
+                _serverInfo = $"starting again, {health.preparing} objects to go";
             }
             else if (ok)
             {
@@ -897,7 +897,7 @@ public class PointCloudScene : MonoBehaviour
         var how = $"generated on the headset ({_onDevice.Settings.Label}): {g.Tokens.Count} tokens in {g.Steps} steps, " +
                   $"{g.TokensPerSecond:F1} tokens/s, prefill {g.PrefillMs:F0} ms, attempt {r.Attempts}, " +
                   $"{o.MeshTriangles} triangles, mesh built in {o.LastLoadMs:F1} ms";
-        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, _onDevice.Settings.InputKind == "sketch", how,
+        LogEvent(o, "device", r.TotalMs, g.PrefillMs + g.DecodeMs, 0, waitedMs, true, how,
                  $"{o.objectId}: {r.TotalMs / 1000:F1} s on the headset ({g.Tokens.Count} tokens, {g.TokensPerSecond:F0}/s)",
                  $", {g.Tokens.Count} tokens, {g.Steps} steps");
     }
@@ -962,7 +962,7 @@ public class PointCloudScene : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ start (loading space and screen)
-    /// <summary>The edge answers and has prepared the room's sketches (/health preparing 0).</summary>
+    /// <summary>The edge answers and has encoded the room's objects (/health preparing 0).</summary>
     bool EdgePrepared => _serverOk && (_health == null || _health.preparing <= 0);
 
     /// <summary>The start is over: the objects can be served. With the edge: it has its model and the room's sketches
@@ -1163,7 +1163,7 @@ public class PointCloudScene : MonoBehaviour
     }
 
     /// <summary>The server's steps: those it finished (each with its own time), the one in progress (counted when it
-    /// can be: decoder layers, CUDA graphs), then the room's sketches it prepares once it answers.</summary>
+    /// can be: decoder layers, CUDA graphs), then the room's objects it encodes once it answers.</summary>
     List<LoadingScreen.Line> ServerLines()
     {
         var lines = new List<LoadingScreen.Line>();
@@ -1185,9 +1185,10 @@ public class PointCloudScene : MonoBehaviour
             var state = EdgePrepared ? LoadingScreen.StepState.Done : LoadingScreen.StepState.Current;
             lines.Add(new LoadingScreen.Line
             {
-                Text = $"prefetch · {total} sketches · encode (cpu) + prefill of each start",
+                Text = !string.IsNullOrEmpty(_health?.preparing_text) ? _health.preparing_text
+                    : $"prefetch · {total} sketches · encode (cpu) + prefill of each start",  // an older server: MeshInPainting's
                 State = state, Seconds = StepSeconds("prefetch", state), Done = total - left, Total = total,
-                Note = _health != null && _health.encode_mean_s > 0 ? $"{_health.encode_mean_s.ToString("0.0", En)} s per sketch" : ""
+                Note = _health != null && _health.encode_mean_s > 0 ? $"{_health.encode_mean_s.ToString(_health.encode_mean_s < 1 ? "0.00" : "0.0", En)} s each" : ""
             });
         }
         if (lines.Count == 0)

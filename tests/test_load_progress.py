@@ -132,6 +132,14 @@ def test_a_model_alone_tells_its_build_and_its_weights(monkeypatch):
         def stage_targets(self):
             return []
 
+        pieces, needs_normals = None, False
+
+        def encoder_calls(self):
+            return []
+
+        def encoder_name(self):
+            return "fake"
+
     monkeypatch.setattr(registry, "get_wrapper_class", lambda name: Wrapper)
     recorder = Recorder()
     reconstruction.ModelBackend("fake", device="cpu", progress=recorder)

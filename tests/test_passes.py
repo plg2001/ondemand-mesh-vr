@@ -412,7 +412,7 @@ class _UnfairLock:
         import threading
         import time
 
-        if threading.current_thread().name == "sketch-prefetch":
+        if threading.current_thread().name == "scene-prefetch":
             self._lock.acquire()
             return self
         while True:  # the other threads wake late

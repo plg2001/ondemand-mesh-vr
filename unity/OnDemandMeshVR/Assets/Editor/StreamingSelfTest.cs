@@ -18,7 +18,8 @@ using UnityEngine;
 /// StripDecoder against MeshPad's detokenizer on MeshInPainting's real sequences and on random ones, the server's lines
 /// split at any byte, the growing mesh, the CSVs of an older app put aside;
 ///   ... -executeMethod StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamOutput DIR
-///     -streamExpect growing|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR]
+///     -streamExpect growing|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR
+///     -streamModel meshinpainting|meshpad|meshanything|fastmesh (device) -streamClose ID,ID (pictures from close by)]
 /// the app itself: SampleScene in Play mode against a running server, with every object in view (see Scene).
 /// </summary>
 public static class StreamingSelfTest
@@ -56,6 +57,9 @@ public static class StreamingSelfTest
         Strips();
         Lines();
         Growing();
+        Placed();
+        Dots();
+        Clouds();
         Sequences();
         Csv();
         Debug.Log($"[StreamingSelfTest] SELFTEST {(Failures.Count == 0 ? "PASSED" : $"FAILED: {Failures.Count}")}");
@@ -125,20 +129,22 @@ public static class StreamingSelfTest
     static void Lines()
     {
         const string text =
+            "{\"start\": {\"pieces\": \"vertices\", \"centre\": [0.5, 0.0, -0.25], \"scale\": 1.25}}\n" +
             "{\"wait\": 2}\n{\"t\": [39, 116, 9, 63]}\n{\"t\": [1]}\n" +
             "{\"done\": {\"server_ms\": 1234.5, \"queue_ms\": 1.5, \"inference_ms\": 1200.0, \"label\": \"MeshInPainting\", " +
             "\"tokens\": 5, \"steps\": 2, \"triangles\": 12, \"vertices\": 8, \"raw_triangles\": 14, \"centre\": [0.1, -0.2, 0.3], " +
-            "\"scale\": 1.01, \"truncated\": false, \"batch_max\": 3, \"first_triangle_ms\": 401.1, \"fscore\": 0.36}}\n";
+            "\"scale\": 1.01, \"truncated\": false, \"batch_max\": 3, \"first_triangle_ms\": 401.1, \"fscore\": 0.36, \"glb\": \"Z2xURg==\"}}\n";
         var bytes = Encoding.UTF8.GetBytes(text);
         var rng = new System.Random(1);
         for (var trial = 0; trial < 20; trial++)
         {
             var parser = new StreamParser();
             var log = new List<string>();
+            parser.Started += s => log.Add(FormattableString.Invariant($"start {s.pieces} {s.centre[0]} {s.centre[2]} {s.scale}"));
             parser.Tokens += ids => log.Add("t " + string.Join(",", ids));
             parser.Waiting += n => log.Add($"wait {n}");
             parser.Done += d => log.Add(FormattableString.Invariant(
-                $"done {d.server_ms} {d.triangles} {d.raw_triangles} {d.centre.Length} {d.scale} {d.fscore} {double.IsNaN(d.recall)}"));
+                $"done {d.server_ms} {d.triangles} {d.raw_triangles} {d.centre.Length} {d.scale} {d.fscore} {double.IsNaN(d.recall)} {Encoding.ASCII.GetString(Convert.FromBase64String(d.glb))}"));
             parser.Failed += (e, s) => log.Add($"error {s} {e}");
             for (var at = 0; at < bytes.Length;)  // any split, as the network delivers them
             {
@@ -148,7 +154,7 @@ public static class StreamingSelfTest
                 parser.Feed(chunk, n);
                 at += n;
             }
-            var want = new[] { "wait 2", "t 39,116,9,63", "t 1", "done 1234.5 12 14 3 1.01 0.36 True" };
+            var want = new[] { "start vertices 0.5 -0.25 1.25", "wait 2", "t 39,116,9,63", "t 1", "done 1234.5 12 14 3 1.01 0.36 True glTF" };
             Check(log.SequenceEqual(want), $"lines: {string.Join(" | ", log)}");
             if (Failures.Count > 0)
                 return;
@@ -219,6 +225,187 @@ public static class StreamingSelfTest
             UnityEngine.Object.DestroyImmediate(growing.Mesh);
             UnityEngine.Object.DestroyImmediate(finished);
         }
+    }
+
+    /// <summary>From points: the pieces are from the first one where the finished mesh will be, and the bos that MeshPad and
+    /// MeshAnything V2 generate first does not stop them.</summary>
+    static void Placed()
+    {
+        var frame = new PiecesFrame { Centre = new[] { 0.1, -0.2, 0.3 }, Scale = 1.5 };
+        foreach (var tokens in RealSequences().Take(3))
+        {
+            var growing = new GrowingMesh(frame);
+            growing.Add(new[] { 0 });
+            growing.Add(tokens.ToArray());
+            growing.Update(0);
+            var finished = OnDeviceReconstructor.BuildMesh(growing.Finished(int.MaxValue, frame.Centre, frame.Scale), true);
+            Check(growing.Triangles > 10 && Near(growing.Mesh.vertices, finished.vertices) && Near(growing.Mesh.normals, finished.normals),
+                  $"{growing.Triangles} pieces are not where the finished mesh is");
+            Check(growing.Mesh.vertices.All(v => growing.Mesh.bounds.Contains(v)), "pieces out of the mesh's bounds: they would not be drawn");
+            UnityEngine.Object.DestroyImmediate(growing.Mesh);
+            UnityEngine.Object.DestroyImmediate(finished);
+        }
+        var sequence = new MeshSequence();
+        sequence.Place(frame);
+        sequence.Add(0, new[] { 10, 10, 10, 20, 10, 10, 10, 20, 10 });
+        sequence.Growing.Update(0);
+        var shown = sequence.Growing;
+        sequence.Place(new PiecesFrame { Centre = new[] { 0.1, -0.2, 0.3 }, Scale = 1.5 });  // asked again: the server repeats it
+        Check(sequence.Growing == shown && shown.Triangles == 1, "the pieces shown were thrown away when the server repeated where they go");
+        UnityEngine.Object.DestroyImmediate(shown.Mesh);
+    }
+
+    /// <summary>FastMesh's tokens: its vertices as dots, each as soon as its token arrives.</summary>
+    static void Dots()
+    {
+        var rng = new System.Random(2);
+        var tokens = new List<int> { 0 };
+        for (var block = 0; block < 40; block++)
+        {
+            tokens.Add(rng.Next(3, 515));
+            for (var k = rng.Next(1, 5); k > 0; k--)
+                tokens.Add(rng.Next(515, 4611));
+        }
+        tokens.Add(1);
+        var want = FastMeshMesh.Vertices(MeshPadSampling.MeshTokens(tokens, tokens.Count + 2));
+        var frame = new PiecesFrame { Vertices = true, Centre = new[] { 0.0, 0.25, 0.0 }, Scale = 2 };
+        var growing = new GrowingMesh(frame);
+        var now = 0.0;
+        var before = 0;
+        foreach (var t in tokens)
+        {
+            growing.Add(new[] { t });
+            growing.Update(now += 1);
+            Check(growing.Vertices >= before, "vertices lost");
+            before = growing.Vertices;
+        }
+        Check(growing.Any && growing.Triangles == 0 && growing.Vertices == want.Length / 3 && growing.Mesh.vertexCount == 2 * want.Length,
+              $"{growing.Vertices} vertices shown, {want.Length / 3} expected");
+        var v = growing.Mesh.vertices;
+        var off = 0;
+        for (var i = 0; i < growing.Vertices; i++)
+        {
+            var centre = Vector3.zero;
+            for (var k = 0; k < 6; k++)
+                centre += v[6 * i + k] / 6f;
+            if ((centre - frame.Place(want[3 * i], want[3 * i + 1], want[3 * i + 2])).magnitude > 1e-5f)
+                off++;
+        }
+        Check(off == 0, $"{off} vertices out of place");
+        var (n, f) = (growing.Mesh.normals, growing.Mesh.triangles);
+        for (var i = 0; i < 24; i += 3)  // faces wound as Unity wants them, seen from outside
+            Check(Vector3.Dot(Vector3.Cross(v[f[i + 1]] - v[f[i]], v[f[i + 2]] - v[f[i]]), n[f[i]] + n[f[i + 1]] + n[f[i + 2]]) > 0, "a dot inside out");
+        UnityEngine.Object.DestroyImmediate(growing.Mesh);
+    }
+
+    /// <summary>From points: the cloud gives way to the pieces that reach it and stays everywhere else (MeshAnything V2
+    /// began the laptop with triangles of 3 mm: with the whole cloud gone at the first one, the object had vanished).</summary>
+    static void Clouds()
+    {
+        var go = new GameObject("cloud");
+        var cloud = go.AddComponent<PointCloudRenderer>();
+        const float size = 0.01f;
+        var drawn = new ParticleSystem.Particle[4000];
+        ParticleSystem.Particle[] All() => drawn.Take(go.GetComponent<ParticleSystem>().GetParticles(drawn)).ToArray();
+        int Drawn() => All().Count(q => q.startSize <= size);
+        // the mesh's last vertex is marked by a larger point, of another colour; the others are dimmer and smaller meanwhile
+        bool Marked(Vector3 at) => All().Count(q => q.startSize > size) == 1 && All().Any(q => q.startSize > size && (q.position - at).magnitude < 1e-5f) &&
+                                   All().All(q => q.startSize > size || (q.startSize < size && q.startColor.g is > 60 and < 160));
+        bool Plain() => All().All(q => q.startSize == size && q.startColor.g == 255);
+        const int separator = 131;
+        int[] Plate(int y) => new[] { 10, y, 10, 10, y, 120, 120, y, 10, 120, y, 120, separator };  // two triangles
+        foreach (var frame in new[] { PiecesFrame.Model, new PiecesFrame { Centre = new[] { 0.1, -0.2, 0.3 }, Scale = 1.5 } })
+        {
+            Vector3 At(int x, int y, int z) => frame.Place((x - 3) / 128f - 0.5f, (y - 3) / 128f - 0.5f, (z - 3) / 128f - 0.5f);
+            var points = new List<Vector3>();
+            foreach (var y in new[] { 10, 110 })
+                for (var x = 10; x <= 120; x += 11)
+                    for (var z = 10; z <= 120; z += 11)
+                        points.Add(At(x, y, z));  // 121 on each plate
+            points.Add(At(60, 10, 60) + 0.02f * Vector3.up);    // on the lower one, for a model that is not exact
+            points.Add(At(60, 10, 60) + 0.06f * Vector3.up);    // above it
+            points.Add(At(10, 10, 60) + 0.05f * Vector3.right);  // beside it (x is negated)
+            var all = points.Count;
+            cloud.Show(points.ToArray(), null, size, Color.white);
+            Check(cloud.Left == all && Drawn() == all && Plain(), $"{Drawn()} points drawn of {all}");
+
+            var growing = new GrowingMesh(frame);
+            growing.Add(new[] { 0 }.Concat(new[] { 10, 10, 10, 11, 10, 10, 10, 10, 11, separator }).ToArray());  // a crumb
+            growing.Update(0);
+            cloud.GiveWay(growing);
+            Check(cloud.Left >= all - 4 && cloud.Left < all, $"{all - cloud.Left} points gone for a triangle of one step");
+            Check(Marked(At(10, 10, 11)), "the last vertex is not marked, or the points left are as bright as before");
+            growing.Add(Plate(10));
+            growing.Update(1);
+            cloud.GiveWay(growing);
+            Check(cloud.Left == 123 && Drawn() == 123, $"{cloud.Left} points left over a plate, {Drawn()} drawn, 123 expected");
+            growing.Add(Plate(110));
+            growing.Update(2);
+            cloud.GiveWay(growing);
+            Check(cloud.Left == 2 && Drawn() == 2, $"{cloud.Left} points left, {Drawn()} drawn, 2 expected");
+            Check(Marked(At(120, 110, 120)), "the mark did not follow the last vertex");
+            cloud.Unmark();  // nobody writes the mesh any more: the server gave up, or was lost
+            Check(cloud.Left == 2 && All().Length == 2 && All().All(q => q.startSize < size), "the mark stayed, or points left with it");
+
+            var again = new GrowingMesh(frame);  // some tokens changed: the mesh starts over, without the lower plate
+            again.Add(Plate(110));
+            again.Update(3);
+            cloud.GiveWay(again);
+            Check(cloud.Left == 124, $"{cloud.Left} points left after a correction, 124 expected");
+            cloud.Visible = false;
+            Check(cloud.Left == 0, "points counted while hidden");
+            cloud.Restore();
+            Check(cloud.Left == all && Drawn() == all && cloud.Visible && Plain(), $"{cloud.Left} points of {all} back, or not as they were");
+            UnityEngine.Object.DestroyImmediate(growing.Mesh);
+            UnityEngine.Object.DestroyImmediate(again.Mesh);
+
+            // FastMesh: a dot among the points would not be seen, so it takes those around it
+            var dots = new GrowingMesh(new PiecesFrame { Vertices = true });
+            dots.Add(new[] { 0, 3, 515 });  // the first vertex of the first block: the grid's corner
+            dots.Update(0);
+            var corner = new Vector3(0.5f, -0.5f, -0.5f);
+            cloud.Show(new[] { corner, corner + 0.06f * Vector3.up, corner + 0.1f * Vector3.up }, null, size, Color.white);
+            cloud.GiveWay(dots);
+            Check(cloud.Left == 1 && Drawn() == 1 && Marked(corner), $"{cloud.Left} points left around a dot, 1 expected, or no mark on it");
+            UnityEngine.Object.DestroyImmediate(dots.Mesh);
+        }
+
+        // a triangle too small for Unity to give it a normal reaches what is at it, not everything
+        var tiny = new GrowingMesh(new PiecesFrame { Scale = 0.1 });
+        tiny.Add(new[] { 10, 10, 10, 11, 10, 10, 10, 10, 11, separator });
+        tiny.Update(0);
+        cloud.Show(new[] { tiny.Head, tiny.Head + Vector3.right }, null, size, Color.white);
+        cloud.GiveWay(tiny);
+        Check(tiny.Mesh.normals[0] == Vector3.zero && cloud.Left == 1, $"{cloud.Left} points left by a triangle without a normal, 1 expected");
+        UnityEngine.Object.DestroyImmediate(tiny.Mesh);
+
+        // real meshes, a pass at a time, over a cloud of their own points: every point goes, each in its turn
+        foreach (var tokens in RealSequences())
+        {
+            var whole = new GrowingMesh();
+            whole.Add(tokens.ToArray());
+            whole.Update(0);
+            var v = whole.Mesh.vertices;
+            var points = Enumerable.Range(0, v.Length / 3).Select(i => (v[3 * i] + v[3 * i + 1] + v[3 * i + 2]) / 3).ToArray();
+            cloud.Show(points, null, size, Color.white);
+            var growing = new GrowingMesh();
+            int before = points.Length, back = 0, early = 0;
+            for (var at = 0; at < tokens.Count; at += 3)
+            {
+                growing.Add(tokens.GetRange(at, Math.Min(3, tokens.Count - at)).ToArray());
+                if (!growing.Update(at))
+                    continue;
+                cloud.GiveWay(growing);
+                back += cloud.Left > before ? 1 : 0;
+                before = cloud.Left;
+                early += cloud.Left == 0 && growing.Triangles < whole.Triangles / 2 ? 1 : 0;
+            }
+            Check(cloud.Left == 0 && Drawn() == 0 && back == 0 && early == 0,
+                  $"{cloud.Left} of {points.Length} points left under a whole mesh, {Drawn()} drawn, {back} times some came back, {early} too early");
+            UnityEngine.Object.DestroyImmediate(whole.Mesh);
+            UnityEngine.Object.DestroyImmediate(growing.Mesh);
+        }
+        UnityEngine.Object.DestroyImmediate(go);
     }
 
     // ------------------------------------------------------------------ a mesh passed from one generator to another
@@ -294,15 +481,17 @@ public static class StreamingSelfTest
 
     // ------------------------------------------------------------------ the app against a server
     const string ServerKey = "StreamingSelfTest.server", ExpectKey = "StreamingSelfTest.expect",
-                 OutputKey = "StreamingSelfTest.output", MeshesKey = "StreamingSelfTest.meshes", WorkersKey = "StreamingSelfTest.workers", SettleKey = "StreamingSelfTest.settle";
+                 OutputKey = "StreamingSelfTest.output", MeshesKey = "StreamingSelfTest.meshes", WorkersKey = "StreamingSelfTest.workers", SettleKey = "StreamingSelfTest.settle",
+                 CloseKey = "StreamingSelfTest.close";
     const double GiveUpSeconds = 400, QuietSeconds = 12;  // no object is asked for again in the last QuietSeconds
     static readonly double[] PictureTimes = { 0.6, 1.5, 3, 6, 10, 15, 20, 30 };  // seconds after the first request
 
     /// <summary>
     /// Opens SampleScene with a plain camera that sees every object instead of the XR rig, and enters Play mode; Follow
     /// then watches the app (the objects are asked for as on the headset, up to the server's max_batch together):
-    ///  - growing (edge.server --model meshinpainting --batch N): every mesh appears piece by piece, never loses a
-    ///    triangle and ends equal to the server's .glb of the same sketch, asked for afterwards without streaming;
+    ///  - growing (edge.server with any model): every mesh appears piece by piece, never loses a triangle and ends equal to
+    ///    the server's .glb of the same sketch or cloud, asked for afterwards without streaming (objects the server was
+    ///    not given, --objects, are left out);
     ///  - whole (a server that does not stream, as the mock): the meshes arrive whole, as before;
     ///  - partial (--time-budget-s too short for some objects): their pieces stay, marked incomplete, and they are not
     ///    asked for again;
@@ -329,13 +518,15 @@ public static class StreamingSelfTest
         SessionState.SetString(ExpectKey, Arg("-streamExpect", "growing"));
         SessionState.SetString(OutputKey, output);
         SessionState.SetString(MeshesKey, Arg("-streamMeshes", ""));
+        SessionState.SetString(CloseKey, Arg("-streamClose", ""));
         SessionState.SetFloat(SettleKey, float.Parse(Arg("-streamSettle", "15"), CultureInfo.InvariantCulture));
         SessionState.SetInt(WorkersKey, int.Parse(Arg("-streamWorkers", "0")));
         if (Arg("-streamExpect", "growing") == "device")  // the model here makes everything, without a server
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
-                model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu", precision = "fp32",
-                encoder = "start", attempts = 1, all_objects = true, objects = Arg("-streamObjects", "box_01,lamp_01").Split(','),
+                model = Arg("-streamModel", "meshinpainting"), package = Path.GetFullPath(Arg("-streamPackage", "")),
+                backend = Arg("-streamBackend", "cpu"), precision = Arg("-streamBackend", "cpu") == "gpu" ? "fp16" : "fp32",
+                max_new_tokens = int.Parse(Arg("-streamTokens", "4000")), encoder = "start", attempts = 1, all_objects = true, objects = Arg("-streamObjects", "box_01,lamp_01").Split(','),
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
         if (Arg("-streamExpect", "growing") is "reserve" or "return" or "split")  // as quest.py writes it on the headset
@@ -367,6 +558,8 @@ public static class StreamingSelfTest
         public int Requests, Growths, Triangles;  // requests sent, times the growing mesh got more triangles, how many
         public double First = double.NaN, End = double.NaN;  // seconds after the first request of the scene
         public bool Shrank, PlaceholderOver;      // it lost triangles; the sketch was visible together with the mesh
+        public int Cloud = -1, CloudAtFirst;      // points shown while the mesh grows: now, and with its first piece
+        public bool CloudGrew;                    // some came back
     }
 
     static readonly Dictionary<string, Track> Tracks = new Dictionary<string, Track>();
@@ -480,7 +673,8 @@ public static class StreamingSelfTest
             if (_settled >= 0 && now - _settled > (Expect == "partial" ? QuietSeconds : 1))
             {
                 TakePicture("end");
-                _comparing = Expect is "growing" or "restart" or "reserve" or "return" or "split" or "device" ? CompareWithServer() : Task.CompletedTask;
+                _comparing = Expect is "growing" or "restart" or "reserve" or "return" or "split" ||
+                             (Expect == "device" && SessionState.GetString(MeshesKey, "").Length > 0) ? CompareWithServer() : Task.CompletedTask;
             }
             else if (now - _start > GiveUpSeconds)
                 throw new TimeoutException($"not finished after {GiveUpSeconds} s: " + string.Join(", ",
@@ -493,8 +687,8 @@ public static class StreamingSelfTest
         }
     }
 
-    /// <summary>device: the objects the model here was not given.</summary>
-    static bool NotAsked(SceneObject o) => Expect == "device" && o.NotServedByChoice;
+    /// <summary>The objects that the server, or the model here, was not given.</summary>
+    static bool NotAsked(SceneObject o) => o.NotServedByChoice;
 
     static string Expect => SessionState.GetString(ExpectKey, "growing");
 
@@ -511,12 +705,26 @@ public static class StreamingSelfTest
             t.Triangles = n;
             if (double.IsNaN(t.First))
                 t.First = now;
+            var points = PointsShown(o);
+            if (t.Cloud < 0)
+                t.CloudAtFirst = points;
+            t.CloudGrew |= t.Cloud >= 0 && points > t.Cloud;
+            t.Cloud = points;
         }
-        if (growing != null || o.transform.Find("GeneratedMesh") != null)
-            t.PlaceholderOver |= o.GetComponentInChildren<SketchCard>() is { Visible: true };
+        var whole = o.transform.Find("GeneratedMesh");
+        var finished = whole != null && whole.gameObject.activeSelf;  // not active: still being loaded
+        // a sketch gives way to the first piece, a cloud a point at a time, and nothing of it is left with the whole mesh
+        t.PlaceholderOver |= ((growing != null || finished) && o.GetComponentInChildren<SketchCard>() is { Visible: true }) ||
+                             (finished && PointsShown(o) > 0);
         if (double.IsNaN(t.End) && o.state is SceneObject.State.MeshReady or SceneObject.State.Failed)
             t.End = now;
     }
+
+    /// <summary>The last vertex of a mesh being written is marked: a particle more than the points left.</summary>
+    static bool Marked(SceneObject o) => o.GetComponentInChildren<PointCloudRenderer>() is { Visible: true } cloud &&
+                                         cloud.GetComponent<ParticleSystem>().particleCount > cloud.Left;
+
+    static int PointsShown(SceneObject o) => o.GetComponentInChildren<PointCloudRenderer>() is { } cloud ? cloud.Left : 0;
 
     /// <summary>The meshes the app built from the tokens against the .glb of the same sketches, asked for now without
     /// streaming and loaded as the app always did: the same triangles, in the object's frame.</summary>
@@ -531,7 +739,8 @@ public static class StreamingSelfTest
                 glb = File.ReadAllBytes(Directory.GetFiles(saved, "????????_" + o.objectId + ".glb").Single());
             else
             {
-                var r = await client.ReconstructSketchAsync(o.SketchPng, o.objectId);
+                var r = await (o.UsesSketch ? client.ReconstructSketchAsync(o.SketchPng, o.objectId)
+                                            : client.ReconstructAsync(PointCloudIO.ToBytes(o.DeviceInput.Points), o.objectId));
                 if (!r.Ok)
                 {
                     Check(false, $"{o.objectId}: no .glb to compare with: {r.Error}");
@@ -578,18 +787,22 @@ public static class StreamingSelfTest
         EditorApplication.update -= Follow;
         var inv = CultureInfo.InvariantCulture;
         var output = SessionState.GetString(OutputKey, "");
-        var table = new StringBuilder("object,state,requests,first_s,end_s,growths,triangles,partial\n");
+        var table = new StringBuilder("object,state,requests,first_s,end_s,growths,triangles,partial,points,points_at_first,points_at_end\n");
         if (_scene != null)
             foreach (var o in _scene.Objects.Where(o => !NotAsked(o)))
             {
                 var t = TrackOf(o.objectId);
                 table.AppendLine(string.Join(",", o.objectId, o.state, t.Requests, t.First.ToString("F2", inv),
                     t.End.ToString("F2", inv), t.Growths, o.state == SceneObject.State.MeshReady ? o.MeshTriangles : t.Triangles,
-                    o.ShowsPartialMesh));
+                    o.ShowsPartialMesh, o.PointCount, t.CloudAtFirst, t.Cloud));
                 // return: to the edge, then to the headset or to the edge that is back
                 Check(t.Requests == 1 || (Expect is "restart" or "reserve" or "return" && t.Requests == 2), $"{o.objectId}: asked for {t.Requests} times");
-                Check(!t.PlaceholderOver, $"{o.objectId}: the sketch was visible together with the mesh");
+                Check(!t.PlaceholderOver, $"{o.objectId}: the sketch (or the cloud) was visible together with the mesh");
                 Check(!t.Shrank, $"{o.objectId}: the growing mesh lost triangles");
+                if (!o.UsesSketch && t.Growths > 0)
+                    Check(t.CloudAtFirst > o.PointCount / 2 && !t.CloudGrew, $"{o.objectId}: {t.CloudAtFirst} of {o.PointCount} points " +
+                          $"left with the first piece{(t.CloudGrew ? ", some came back" : "")}");
+                Check(!Marked(o), $"{o.objectId}: marked as if somebody were still writing it ({o.state})");
                 var ready = o.state == SceneObject.State.MeshReady;
                 if (Expect == "whole")
                     Check(ready && t.Growths == 0, $"{o.objectId}: {o.state}, {t.Growths} pieces from a server that does not stream");
@@ -693,6 +906,18 @@ public static class StreamingSelfTest
         t.LookAt(new Vector3(0f, 0.55f, 1.6f));
         camera.fieldOfView = 55f;
         Render(camera, Path.Combine(output, $"view_{name}.png"));
+        foreach (var id in SessionState.GetString(CloseKey, "").Split(',', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var close = _scene.Objects.FirstOrDefault(o => o.objectId == id);
+            if (close == null)  // not loaded yet
+                continue;
+            var box = close.WorldBounds;  // seen from the middle of the room, from near
+            var towards = new Vector3(-box.center.x, 0f, -box.center.z).normalized;
+            t.position = box.center + towards * (1.6f * box.size.magnitude) + Vector3.up * (0.5f * box.size.magnitude);
+            t.LookAt(box.center);
+            camera.fieldOfView = 40f;
+            Render(camera, Path.Combine(output, $"close_{id}_{name}.png"));
+        }
         t.SetPositionAndRotation(position, rotation);
         camera.fieldOfView = fov;
         hidden.ForEach(go => go.SetActive(true));

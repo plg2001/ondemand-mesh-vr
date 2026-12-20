@@ -549,7 +549,7 @@ def test_meshpad_drops_the_object_of_a_client_that_left(tmp_path, monkeypatch):
             backend.reconstruct_sketch(np.ones((224, 224), bool), 0, on_tokens=lambda ids: False)
         assert e.value.status_code == 499
         assert backend.reconstruct_sketch(np.ones((224, 224), bool), 0).info["tokens"] > 0  # the others go on
-        assert backend.state() == {"generating": 0, "waiting": 0}
+        assert (backend.state()["generating"], backend.state()["waiting"]) == (0, 0)
     finally:
         backend.close()
 

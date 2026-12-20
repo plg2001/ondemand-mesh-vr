@@ -47,6 +47,8 @@ def _sketch_backend(wrapper):
     backend.wrapper, backend.input_kind, backend._torch = wrapper, "sketch", torch
     backend.device, backend.time_budget_s, backend.max_new_tokens = "cpu", None, None
     backend.timer = StageTimer("cpu")
+    backend.keep, backend.kept, backend._first_try = False, None, {}  # the encoder at each request: the fake has none
+    backend._init_encodings()
     return backend
 
 

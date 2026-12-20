@@ -25,6 +25,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
     native_points = 8192
     needs_normals = True
     downsample = "random"
+    pieces = "strips"
     output_scale = 0.9995 / 0.5  # pc max-abs -> 0.9995 (main.py) while the mesh lives in [-0.5, 0.5]
     weights_file: Optional[str] = None  # another checkpoint with the same keys (export_ondevice.py --random-weights)
 
@@ -102,16 +103,22 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
                 ("decoder_step", m.transformer.model.decoder, "forward"),
                 ("detokenize", m, "adjacent_detokenize")]
 
+    def encoder_calls(self):
+        m = self.model
+        return [(m.point_encoder, "encode_latents"), (m, "process_point_feature")]
+
+    def encode(self, xyz, normals) -> None:
+        m = self.model
+        with torch.no_grad(), self.autocast():
+            m.process_point_feature(m.point_encoder.encode_latents(self.cloud_tensor(xyz, normals)))
+
     def generate(self, xyz, normals, max_new_tokens: Optional[int], seed: int) -> GenerationResult:
         m = self.model
         torch.manual_seed(seed)
         full = int(m.n_max_triangles * m.face_per_token * m.max_seq_ratio + 3 + m.cond_length)
         m.max_length = full if not max_new_tokens else min(full, m.cond_length + int(max_new_tokens))
-        pc = np.concatenate([xyz, normals], axis=1).astype(np.float32)
-        dtype = self.weight_dtype() or (torch.float16 if self.device.startswith("cuda") and self.precision != "fp32" else torch.float32)
-        t = torch.from_numpy(pc).unsqueeze(0).to(self.device, dtype=dtype)
         with self.autocast():
-            out = m(t, sampling=False)  # greedy, as main.py default
+            out = m(self.cloud_tensor(xyz, normals), sampling=False)  # greedy, as main.py default
         tri = out[0].float().cpu().numpy()  # (nf, 3, 3) with NaN padding
         return GenerationResult(triangles=tri, n_tokens=-1, truncated=False,
                                 extra={"max_new_tokens": m.max_length - m.cond_length})

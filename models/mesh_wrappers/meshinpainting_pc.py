@@ -110,10 +110,16 @@ class MeshInPaintingPCWrapper(MeshInPaintingWrapper):
     def generate_sketch(self, strokes, max_new_tokens=None, seed=0, sampling=None):
         raise NotImplementedError("MeshInPainting (points) is conditioned on a point cloud: use generate()")
 
+    def _cloud(self, xyz: np.ndarray, normals: np.ndarray) -> torch.Tensor:
+        return torch.from_numpy(np.concatenate([xyz, normals], axis=1).astype(np.float32)).unsqueeze(0).to(self.device)
+
+    def encode(self, xyz: np.ndarray, normals: Optional[np.ndarray]) -> None:
+        with torch.no_grad(), self.autocast():
+            self.model.process_points(self._cloud(xyz, normals))
+
     def generate(self, xyz: np.ndarray, normals: Optional[np.ndarray], max_new_tokens: Optional[int],
                  seed: int):
-        pc = np.concatenate([xyz, normals], axis=1).astype(np.float32)
-        data = {"point_cloud": torch.from_numpy(pc).unsqueeze(0).to(self.device),
+        data = {"point_cloud": self._cloud(xyz, normals),
                 "image": torch.zeros(1, 1, device=self.device)}  # only its batch size is read
         out = self._run(data, max_new_tokens, seed, None)
         out.extra["n_tokens"] = out.n_tokens

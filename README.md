@@ -305,6 +305,8 @@ The profiler reads the GPU's energy through NVML (if the card provides it); the 
    and its loading screen shows the start. The log and the meshes are copied here during the session; when the server is
    stopped, or the connection is lost, the container stops. From a terminal: `quest.py --edge-ssh user@address:/folder
    session wifi --server-args "..."`. That PC must hold the repository (with `docker/serve.sh`), the weights and the scene: `docker/README.md`.
+   It updates itself from GitHub at each start, so it runs the code that was pushed: when the server's files here are not
+   the same (not committed, or not pushed), the first step of the start says how many and the console names them.
 
 ## 8. On-demand prototype: Edge server + Unity client
 
@@ -331,6 +333,7 @@ python -m edge.server --backend model --model fastmesh --time-budget-s 300   # a
 python -m edge.server --backend model --model meshanything --objects box_01  # serves only these objects, 409 for the others
 python -m edge.server --save-meshes out/meshes              # also saves every mesh sent (.glb)
 python -m edge.server --no-quality                          # no accuracy measurement (pure latency)
+python -m edge.server --backend model --model fastmesh --encode-on-request   # the encoder for each request (to measure it)
 ```
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
@@ -343,10 +346,28 @@ python -m edge.server --no-quality                          # no accuracy measur
   that wait for a 200 keep waiting.
 - **The app starts in a loading space**, not in the room: dark, with a grid on the floor (`LoadingSpace.cs`) and a log of
   what is being loaded on the headset and on the Edge (`LoadingScreen.cs`: file, size, parameters, device, precision,
-  count and time of each step, then the room's sketches from `preparing` / `preparing_total`). When the start is over it
+  count and time of each step, then the room's objects from `preparing` / `preparing_total`). When the start is over it
   fades to black and into the room, and only then are objects asked for, with the Edge as with the model on the headset.
   If the Edge does not answer, the room opens only when the reserve can make at least one object by itself.
   `quest.py session usb|wifi` opens the app at once instead of after the server.
+- **The room is encoded before it opens**, with every model (since 19 December): at start, in the background, the server
+  encodes the scene's objects, sketches or point clouds (those of `--scene`'s `scene.json`; only those of `--objects` when
+  given), once each, and keeps the result in RAM (1-3 MB per object). The headset's log counts them (`/health`
+  `preparing`, `preparing_total`, `preparing_text`) and the room opens at 0: the requests start from the decoder. An
+  object that is not of the scene is encoded when it is asked for, then kept too. The authors' code is not changed: the
+  methods of each network whose result depends only on the object answer with what they returned the first time
+  (`models/mesh_wrappers/kept.py`, `encoder_calls` of each wrapper). In the log `encoder_ms` is therefore 0 for the
+  scene's objects: to measure the encoder, `--encode-on-request` runs it for each request, as before.
+- **The mesh grows while it is generated**, with every model (`/health` `"stream": true`; `&stream=1`, one JSON object per
+  line, section 9.3b): triangle by triangle with MeshPad, MeshInPainting, MeshAnything V2 and TreeMeshGPT. FastMesh
+  generates all its vertices first and finds the faces in a single pass at the end: its vertices appear one by one, as
+  dots, then the whole mesh. From point clouds the first line, `{"start": {"pieces", "centre", "scale"}}`, says what
+  the tokens are and where they go in the object's frame (`models/mesh_wrappers/pieces.py`, `VertexDecoder.cs`); the
+  last one carries the `.glb` (base64) when the mesh is not made of the tokens' triangles (FastMesh). In the app a point
+  cloud gives way to the mesh **a point at a time**: each piece takes the points it reaches, the others stay, smaller and
+  dimmer, to show what is missing, and an amber mark follows the last vertex written. (MeshAnything V2 often begins with
+  triangles of a few millimetres: with the whole cloud gone at the first one, the object seemed to vanish.) A sketch
+  leaves its place to the first piece. An object whose mesh is cut short keeps the points that were not reached.
 - The **mock** backend is for developing the protocol on the PC: it answers within a few ms with the convex hull of
   the points, at the same position and size as the object. The **model** backend loads the network only once at
   startup and reuses it for every request.
@@ -359,7 +380,8 @@ python -m edge.server --no-quality                          # no accuracy measur
 |---|---|
 | `GET /health` | server status, loaded backend and model |
 | `POST /reconstruct?format=xyz&object_id=...` | body = little-endian float32 points (N×3, or N×6 with `format=xyzn`) → `.glb` |
-| `POST /reconstruct?format=sketch&object_id=...` | body = a sketch (PNG; MeshPad, MeshInPainting, the mock) → `.glb`; with `&stream=1` the tokens while they are generated (section 9.3b) |
+| `POST /reconstruct?format=sketch&object_id=...` | body = a sketch (PNG; MeshPad, MeshInPainting, the mock) → `.glb` |
+| `...&stream=1` | either of the two: the tokens while the mesh is generated (section 9.3b) |
 | `GET /shapes` | clouds stored on the server (`data/inputs/manifest.json`) |
 | `GET /shapes/{name}/points?points=2048` | points of a cloud stored on the Edge ("the scene lives on the Edge" scenario) |
 | `GET /shapes/{name}/mesh?points=2048` | mesh reconstructed from a cloud stored on the Edge |
@@ -810,11 +832,11 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
   are short, 1280 positions (about 1070 tokens, 56 MB; the 12 objects of `demo_room` take 43 to 885), so that 8 fit next
   to the desktop's own programs; a sequence that outgrows its row is set aside and goes on, with the same tokens, when
   the others have finished, in the same memory laid out as fewer rows of 2048. Larger GPUs have rows of 2048 only.
-- **What depends on the sketch only is done before anybody looks**: at start, in the background, the scene's sketches
-  (`data/scenes/<--scene>/*_sketch.png`) are encoded and the start of their generation (the prefill and the first step)
-  is computed and kept, 9.5 MB per sketch, so a request joins the group in 5 ms instead of 250. `/health`: `engine:
-  passes`, `max_batch` (the rows), `graphs`, `conditions` (sketches already encoded), `preparing` (the scene's sketches
-  not ready yet: `quest.py session` waits for them before it starts the app).
+- **What depends on the sketch only is done before anybody looks**: at start, in the background, the scene's sketches are
+  encoded (as with every model, section 8) and the start of their generation (the prefill and the first step) is computed
+  and kept, 9.5 MB per sketch, so a request joins the group in 5 ms instead of 250. `/health`: `engine: passes`,
+  `max_batch` (the rows), `graphs`, `conditions` (sketches already encoded), `preparing` (the scene's sketches not ready
+  yet).
 - **The mesh grows in the headset** (12 December, `"stream": true` in `/health`): `POST
   /reconstruct?format=sketch&stream=1` answers while it generates, one JSON object per line: `{"t": [token ids]}` after
   every pass, `{"wait": n}` after a second of silence, and at the end `{"done": {...}}` (times, tokens, accuracy, and the
@@ -835,8 +857,9 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
 - **The app without a headset**: `Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod
   StreamingSelfTest.RunFromCommandLine` checks the decoder, the lines split at any byte and the growing mesh;
   `StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamExpect growing|whole|partial|restart|reserve
-  -streamOutput DIR` runs the scene in Play mode against a running server (every mesh against the server's `.glb`,
-  pictures while they grow; a server that does not stream, one that gives up, one stopped and started again).
+  -streamOutput DIR [-streamClose ID,ID]` runs the scene in Play mode against a running server (every mesh against the
+  server's `.glb`, pictures while they grow, also from close to the objects named; a server that does not stream, one that
+  gives up, one stopped and started again).
 
 The 12 objects of `demo_room` on the GT 1030 (11-12 December, `benchmarks/results/passaggi_scena_*`), from the request
 (the object entering the view), without the headset's network and loading; the waits are medians over the objects:

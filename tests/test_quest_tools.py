@@ -556,21 +556,26 @@ def test_events_of_a_mesh_the_headset_takes_over():
     assert (e["event"], e["object"], e["restart_s"]) == ("resumed", "chair_01", 4.21)
 
 
-def test_session_waits_for_the_scene_sketches(monkeypatch, capsys):
-    """The pass engine prepares the scene's sketches in the background at start (/health preparing): the app starts when
-    they are all ready, as with an Edge that is always on. The other servers have nothing to prepare."""
+def test_session_waits_for_the_scene(monkeypatch, capsys):
+    """The edge encodes the scene's objects in the background at start (/health preparing): the measures start when they
+    are all ready, as with an Edge that is always on. The mock and the classical methods have nothing to prepare."""
     answers = [{"preparing": 3}, {}, {"preparing": 3}, {"preparing": 1}, {"preparing": 0}]  # {}: an answer missed
     asked = []
     monkeypatch.setattr(quest, "server_health", lambda url: asked.append(url) or answers.pop(0))
     monkeypatch.setattr(quest.time, "sleep", lambda s: None)
-    assert quest.wait_for_sketches("http://edge")
+    assert quest.wait_for_scene("http://edge")
     assert len(asked) == 5
     out = capsys.readouterr().out
     assert out.count("3 sketches") == 1 and out.count("1 sketch ") == 1
     answers[:] = [{"status": "ok"}]
-    assert quest.wait_for_sketches("http://edge") and not answers
+    assert quest.wait_for_scene("http://edge") and not answers
     answers[:] = [{"preparing": 2}] * 400
-    assert not quest.wait_for_sketches("http://edge", seconds=0)
+    assert not quest.wait_for_scene("http://edge", seconds=0)
+    answers[:] = [{"preparing": 2, "input": "points"}, {"preparing": 1, "input": "points"}, {"preparing": 0, "input": "points"}]
+    capsys.readouterr()
+    assert quest.wait_for_scene("http://edge")
+    out = capsys.readouterr().out
+    assert "2 point clouds to go" in out and "1 point cloud to go" in out and "sketch" not in out
 
 
 def test_session_turns_the_wear_sensor_off_and_back_on():

@@ -17,6 +17,16 @@ public sealed class MeshSequence
     /// <summary>The mesh made of them so far (another object if the sequence had to be corrected).</summary>
     public GrowingMesh Growing { get; private set; } = new GrowingMesh();
 
+    /// <summary>What the tokens are and where they go, said before the first one (asked again, the server repeats it: the
+    /// pieces shown stay).</summary>
+    public void Place(PiecesFrame frame)
+    {
+        if (Growing.Frame.Same(frame))
+            return;
+        Growing = new GrowingMesh(frame);
+        Growing.Add(Ids.ToArray());
+    }
+
     /// <summary>How many times a repeated token was not the one already here.</summary>
     public int Corrections { get; private set; }
 
@@ -37,7 +47,7 @@ public sealed class MeshSequence
                     continue;
                 }
                 Ids.RemoveRange(at, Ids.Count - at);
-                Growing = new GrowingMesh();
+                Growing = new GrowingMesh(Growing.Frame);
                 Growing.Add(Ids.ToArray());
                 Corrections++;
             }

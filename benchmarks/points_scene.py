@@ -51,7 +51,8 @@ def cloud_body(scene: Path, entry: dict, true_points: bool, seed: int) -> tuple[
 def start_server(args, out: Path) -> subprocess.Popen:
     cmd = [sys.executable, "-m", "edge.server", "--backend", "model", "--model", args.model, "--port", str(args.port),
            "--time-budget-s", str(args.time_budget_s), "--scene", args.scene, "--log-csv", str(out / "server.csv"),
-           "--save-meshes", str(out / "meshes"), "--device", args.device]
+           "--save-meshes", str(out / "meshes"), "--device", args.device,
+           "--encode-on-request"]  # the encoder's time is part of what is measured: not prepared at start
     log = open(out / "server.log", "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
     t0 = time.time()

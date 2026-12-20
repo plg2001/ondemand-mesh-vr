@@ -556,6 +556,20 @@ namespace OnDevice
             return r;
         }
 
+        /// <summary>What the tokens of this object's mesh are and where they go while it is generated: a points model's, back by
+        /// the cloud's normalisation (as PointInput.ToObject does with the finished mesh).</summary>
+        public PiecesFrame Frame(string objectId)
+        {
+            if (!Points || !_frames.TryGetValue(objectId, out var f))
+                return PiecesFrame.Model;
+            var scale = _rt.PointsFrame.OutputScale / f.scale;
+            return new PiecesFrame
+            {
+                Vertices = _rt.IsFastMesh, Scale = scale,
+                Centre = new[] { -f.center[0] / scale, -f.center[1] / scale, -f.center[2] / scale }
+            };
+        }
+
         /// <summary>Triangles as a Unity mesh in the object's local frame, glTF -> Unity as glTFast does (x mirrored, so
         /// the winding is flipped). MeshPad's: bounding box centred, longest side 1 (the server's canonical frame);
         /// objectFrame (the points models', already mapped back to the cloud's frame as the server does): as they are.</summary>

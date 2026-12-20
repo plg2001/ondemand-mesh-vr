@@ -79,6 +79,8 @@ def test_sketch_backend_tries_a_greedy_model_once():
     backend.wrapper, backend.input_kind, backend._torch = wrapper, "sketch", torch
     backend.device, backend.time_budget_s, backend.max_new_tokens = "cpu", None, None
     backend.timer = StageTimer("cpu")
+    backend.keep, backend.kept, backend._first_try = False, None, {}  # the encoder at each request: the fake has none
+    backend._init_encodings()
     with pytest.raises(ReconstructionError) as e:
         backend.reconstruct_sketch(np.ones((224, 224), bool), seed=3)
     assert wrapper.seeds == [3] and "1 attempts" in str(e.value)

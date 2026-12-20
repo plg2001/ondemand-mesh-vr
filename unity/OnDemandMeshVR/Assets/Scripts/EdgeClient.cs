@@ -59,7 +59,7 @@ public class EdgeClient
         public bool ConnectionFailed;  // the server could not be reached at all (off, wrong address, firewall)
         public long StatusCode;        // HTTP status of the answer (0 = no answer)
         public string Error = "";
-        public byte[] Glb;             // null when the mesh was streamed (Done tells how to place its tokens' triangles)
+        public byte[] Glb;             // null when the mesh is made of the tokens streamed (Done tells how to place them)
         public StreamDone Done;
         public int BytesUp, BytesDown;
         public double RoundTripMs;
@@ -87,14 +87,15 @@ public class EdgeClient
         public float typical_s;    // median server time of the last meshes (mock: its delay); 0 = no idea yet
         public float budget_s;     // the server gives up on a mesh after this many seconds; 0 = never
         public string input = "";  // what the backend takes: "points", "sketch" (MeshPad) or "both" (mock); "" = older server: points
-        public int preparing;      // sketches of the scene the server is still encoding (just started)
+        public int preparing;      // objects of the scene the server is still encoding (just started)
         public bool condition;     // POST /condition gives the encoder's output, for the model on the headset (reserve)
-        public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated (MeshInPainting, --batch)
+        public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated
         public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
-        public int preparing_total;  // sketches the server was given to prepare at start (preparing counts down from it)
+        public int preparing_total;  // objects the server was given to prepare at start (preparing counts down from it)
+        public string preparing_text = "";  // the line about it: how many, which encoder, where; "" = older server
         public string device = "";   // where the model runs (cuda, cpu)
         public string device_name = "";  // the GPU's name (or "cpu")
-        public float encode_mean_s;  // the scene's sketches: mean seconds of one encoding (RADIO on the CPU); 0 = none yet
+        public float encode_mean_s;  // the scene's objects: mean seconds of one encoding; 0 = none yet
         // only while status is "starting" (HTTP 503, edge/startup.py): the step it is loading now
         public string phase = "";    // torch, package, encoder, decoder, speculator, cache, graphs, warmup, references, api...
         public string detail = "";   // what it loads: file, size, parameters, device, precision
@@ -207,24 +208,26 @@ public class EdgeClient
         _countedFrame = Time.frameCount;
     }
 
-    /// <summary>POST /reconstruct?format=sketch&amp;stream=1: the tokens as they are generated, then Response.Done.
-    /// onTokens runs on the main thread. A server that gives up in the middle (time budget) answers Ok = false with its
+    /// <summary>POST /reconstruct?format=sketch|xyz&amp;stream=1, the body as for ReconstructSketchAsync or ReconstructAsync:
+    /// the tokens as they are generated, then Response.Done (and Glb when the mesh is not made of them). onStart (from
+    /// points: what the tokens are) and onTokens run on the main thread. A server that gives up in the middle (time budget) answers Ok = false with its
     /// status and message, after the tokens already received. The server sends something every second even when it has
     /// no tokens: after silenceSeconds without anything it is lost, whatever the connection says (a Wi-Fi that drops does
     /// not close it).</summary>
-    public async Task<Response> ReconstructSketchStreamAsync(byte[] png, string objectId, Action<int[]> onTokens,
-                                                             double silenceSeconds)
+    public async Task<Response> ReconstructStreamAsync(byte[] body, bool sketch, string objectId, Action<StreamStart> onStart,
+                                                       Action<int[]> onTokens, double silenceSeconds)
     {
-        var url = $"{BaseUrl}/reconstruct?format=sketch&stream=1&object_id={UnityWebRequest.EscapeURL(objectId)}";
+        var url = $"{BaseUrl}/reconstruct?format={(sketch ? "sketch" : "xyz")}&stream=1&object_id={UnityWebRequest.EscapeURL(objectId)}";
         var handler = new TokenDownloadHandler();
         using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
         {
-            uploadHandler = new UploadHandlerRaw(png) { contentType = "image/png" },
+            uploadHandler = new UploadHandlerRaw(body) { contentType = sketch ? "image/png" : "application/octet-stream" },
             downloadHandler = handler, timeout = TimeoutSeconds
         };
-        var r = new Response { BytesUp = png.Length };
+        var r = new Response { BytesUp = body.Length };
         string failure = null;
         var status = 0;
+        handler.Parser.Started += onStart;
         handler.Parser.Tokens += onTokens;
         handler.Parser.Done += d => r.Done = d;
         handler.Parser.Failed += (message, code) => (failure, status) = (message, code);
@@ -293,6 +296,8 @@ public class EdgeClient
         r.Precision = d2.precision;
         r.Recall = d2.recall;
         r.ChamferL2 = d2.chamfer_l2;
+        if (!string.IsNullOrEmpty(d2.glb))
+            r.Glb = Convert.FromBase64String(d2.glb);
         r.Ok = true;
         return r;
     }

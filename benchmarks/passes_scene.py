@@ -61,8 +61,8 @@ def start_server(server_args: list[str], port: int, scene: str, out: Path) -> su
 
 
 def wait_sketches(base: str, timeout_s: float = 600) -> float:
-    """With the pass engine: until the scene's sketches are encoded and the start of their generation is ready (the
-    server does it in the background at start). Seconds waited."""
+    """Until the scene's objects are encoded (the server does it in the background at start; not with
+    --encode-on-request). Seconds waited."""
     t0 = time.time()
     while time.time() - t0 < timeout_s:
         health = json.loads(get(f"{base}/health"))

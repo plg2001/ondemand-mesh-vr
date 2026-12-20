@@ -115,6 +115,7 @@ public class RuntimeMeshLoader : MonoBehaviour
             return false;
         }
         var root = new GameObject("GeneratedMesh");
+        root.SetActive(false);  // it may take some frames: not drawn together with what it replaces
         root.transform.SetParent(transform, false);
         if (!await gltf.InstantiateMainSceneAsync(root.transform))
         {
@@ -130,11 +131,12 @@ public class RuntimeMeshLoader : MonoBehaviour
         }
 
         if (overrideMaterial != null)
-            foreach (var r in root.GetComponentsInChildren<MeshRenderer>())
+            foreach (var r in root.GetComponentsInChildren<MeshRenderer>(true))  // it is not active yet
                 r.sharedMaterial = overrideMaterial;
 
         // replace the previous mesh only now, so it stays visible while the new one is loading
         Clear();
+        root.SetActive(true);
         _current = root;
         _currentImport = gltf;
 
@@ -149,7 +151,7 @@ public class RuntimeMeshLoader : MonoBehaviour
     static (int triangles, int vertices) CountGeometry(GameObject root)
     {
         long indices = 0, vertices = 0;
-        foreach (var f in root.GetComponentsInChildren<MeshFilter>())
+        foreach (var f in root.GetComponentsInChildren<MeshFilter>(true))
         {
             var mesh = f.sharedMesh;
             if (mesh == null) continue;

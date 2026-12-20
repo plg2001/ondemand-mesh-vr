@@ -45,7 +45,8 @@ CONFIGS = {  # name: (server arguments, streamed, {pattern: repetitions})
     "rows4": (ENGINE.format(4), True, {"all": 2, "every2": 2, "tour": 2}),
     "rows2": (ENGINE.format(2), True, {"all": 2, "every2": 2, "tour": 2}),
     "rows1": (ENGINE.format(1), True, {"all": 2, "every2": 2, "tour": 2}),
-    "before": ("--backend model --model meshinpainting --time-budget-s 300", False, {"all": 2, "every2": 2, "tour": 2}),
+    # since 19 December the server encodes the scene at start: here the encoder is part of the request, as it was then
+    "before": ("--backend model --model meshinpainting --time-budget-s 300 --encode-on-request", False, {"all": 2, "every2": 2, "tour": 2}),
 }
 PORT = 8013
 

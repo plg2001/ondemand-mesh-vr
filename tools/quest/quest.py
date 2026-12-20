@@ -1133,16 +1133,18 @@ def wait_for_server(url: str, seconds: float = 30, proc: Optional[subprocess.Pop
     return False
 
 
-def wait_for_sketches(url: str, seconds: float = 300) -> bool:
-    """MeshInPainting with --batch prepares the scene's sketches in the background at start (/health preparing: how many
-    are left): waits for them, as an Edge that is always on would have them ready when somebody looks at an object."""
+def wait_for_scene(url: str, seconds: float = 300) -> bool:
+    """The edge encodes the scene's objects, sketches or point clouds, in the background at start (/health preparing: how
+    many are left): waits for them, as an Edge that is always on would have them ready when somebody looks at one."""
     deadline, shown = time.time() + seconds, None
     while True:
-        left = server_health(url).get("preparing", shown or 0)  # an answer missed: as before
+        health = server_health(url)
+        left = health.get("preparing", shown or 0)  # an answer missed: as before
         if not left:
             return True
         if left != shown:
-            print(f"The edge server is preparing the scene: {left} sketch{'es' if left > 1 else ''} to go.", flush=True)
+            one, many = ("point cloud", "point clouds") if health.get("input") == "points" else ("sketch", "sketches")
+            print(f"The edge server is preparing the scene: {left} {many if left > 1 else one} to go.", flush=True)
             shown = left
         if time.time() >= deadline:
             return False
@@ -1386,7 +1388,7 @@ def cmd_session(adb: Adb, args) -> int:
     print("Wear sensor off until the end of the session: the headset keeps running when put down "
           "(leave it facing the objects).")
 
-    if not ondevice and not wait_for_sketches(remote or local):
+    if not ondevice and not wait_for_scene(remote or local):
         print("Some sketches are not ready yet: the app keeps showing what the edge server is doing until they "
               "are.")
     info = {} if ondevice else server_health(remote or local)  # what serves it: at the end it may be off

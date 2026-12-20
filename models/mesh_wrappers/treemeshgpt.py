@@ -10,6 +10,7 @@ import torch
 
 from .base import GenerationResult, MeshModelWrapper
 from .loading import CHECKPOINTS, load_state_dict_lowmem, put_upstream_on_path, read_lock
+from .ondevice import EOS
 from .pointcloud import normalizer_treemeshgpt
 from .progress import Part
 
@@ -23,6 +24,7 @@ class TreeMeshGPTWrapper(MeshModelWrapper):
     weight_parts = (Part("encoder", "point encoder", ("pc_encoder.", "pc_adapter.")),
                     Part("decoder", "decoder + coordinate heads"))
     needs_normals = False
+    pieces_grid = (-1 / 256, 128 / 127)  # it counts 127 steps over [-0.5, 0.5], the strips' vocabulary 128
     output_scale = 1.0  # cloud and mesh share the same bbox-diagonal normalisation
 
     @property
@@ -36,6 +38,10 @@ class TreeMeshGPTWrapper(MeshModelWrapper):
     @property
     def quant_bit(self) -> int:
         return 7 if self.variant == "7bit" else 9
+
+    @property
+    def pieces(self):  # 9 bits do not fit the strips' vocabulary
+        return "strips" if self.quant_bit == 7 else None
 
     def ckpt_path(self):
         return CHECKPOINTS / "treemeshgpt" / f"treemeshgpt_{self.variant}.pt"
@@ -89,14 +95,49 @@ class TreeMeshGPTWrapper(MeshModelWrapper):
         m = self.model
         return [("encoder", m.pc_encoder, "forward"), ("decoder_step", m.decoder, "forward")]
 
+    def _cloud(self, xyz) -> torch.Tensor:
+        return torch.from_numpy(np.ascontiguousarray(np.clip(xyz, -0.5, 0.5))).unsqueeze(0).float().to(self.device)
+
+    def encode(self, xyz, normals) -> None:
+        with torch.no_grad(), self.autocast():
+            self.model.pc_encoder(self._cloud(xyz))
+
+    @contextlib.contextmanager
+    def listening(self, on_tokens):
+        """A triangle per step. Its own loop (no transformers) asks check_duplicate at every step with all the triangles so
+        far: those not told yet are told then, the last ones when generate() returns them."""
+        from .pieces import Teller, strips_of
+
+        m, tell, told = self.model, Teller(on_tokens), 0
+        original = m.check_duplicate
+
+        def check_duplicate(prev_faces, cur_face):
+            nonlocal told
+            if len(prev_faces) > told:
+                new, told = prev_faces[told:].tolist(), len(prev_faces)
+                tell(strips_of(new))
+            return original(prev_faces, cur_face)
+
+        def rest(triangles: np.ndarray) -> None:
+            last = np.rint((triangles[told:] + 0.5) * (2 ** self.quant_bit - 1)).astype(int).tolist()
+            tell(strips_of(last) + [EOS])
+
+        m.check_duplicate, self._tell_rest = check_duplicate, rest
+        try:
+            yield
+        finally:
+            del m.check_duplicate
+            self._tell_rest = None
+
+    _tell_rest = None  # listening: takes the finished triangles
+
     def generate(self, xyz, normals, max_new_tokens: Optional[int], seed: int) -> GenerationResult:
         m = self.model
         torch.manual_seed(seed)
         np.random.seed(seed)
-        xyz = np.clip(xyz, -0.5, 0.5)
         limit = max_new_tokens or self.max_seq_len or 30000
         m.max_seq_len = limit
-        pc = torch.from_numpy(np.ascontiguousarray(xyz)).unsqueeze(0).float().to(self.device)
+        pc = self._cloud(xyz)
         sink = io.StringIO()  # upstream prints a progress line per step
         with contextlib.redirect_stdout(sink), self.autocast():
             tri = m.generate(pc, n=0.25)
@@ -108,5 +149,7 @@ class TreeMeshGPTWrapper(MeshModelWrapper):
             except ValueError:
                 pass
         tri = tri.float().cpu().numpy()
+        if self._tell_rest is not None:
+            self._tell_rest(tri)
         return GenerationResult(triangles=tri, n_tokens=-1, truncated=bool(n_seq is not None and n_seq + 1 >= limit),
                                 extra={"last_progress": progress, "sequence_length": n_seq})

@@ -1010,17 +1010,18 @@ sealed class SessionPage : Page
         ClearRoom();
     }
 
-    /// <summary>Sketches of the scene the Edge has still to prepare (MeshInPainting with «Insieme»): quest.py waits for
-    /// them before it starts the app.</summary>
-    int SketchesLeft => !replaying && sessionChoices?.UsesServer == true && App.Server.Up && App.Server.Health != null &&
+    /// <summary>Objects of the scene the Edge has still to encode: the headset's room opens when they are done.</summary>
+    int ObjectsLeft => !replaying && sessionChoices?.UsesServer == true && App.Server.Up && App.Server.Health != null &&
                         Json.Num(App.Server.Health, "preparing") is double n ? (int)n : 0;
 
     void ShowWaiting()
     {
         now.Waiting = true;
         now.Title = "in attesa";
-        int left = SketchesLeft;
-        now.State = left > 0 ? Format.Count(left, "schizzo da preparare", "schizzi da preparare") : "";
+        int left = ObjectsLeft;
+        bool clouds = left > 0 && Json.Str(App.Server.Health, "input") == "points";
+        now.State = left <= 0 ? "" : clouds ? Format.Count(left, "nuvola da codificare", "nuvole da codificare")
+                                            : Format.Count(left, "schizzo da codificare", "schizzi da codificare");
         now.Readings = new (string, string, string)[0];
         now.Progress = -1;
         now.Invalidate();
@@ -1213,7 +1214,7 @@ sealed class SessionPage : Page
         gBattery.Set(App.Headset.BatteryLevel?.ToString(It) ?? "–", "%");
         double? appMb = replaying ? replayRssMb : App.Headset.AppRssMb;
         gApp.Set(appMb is double mb ? (mb / 1024.0).ToString("0.0", It) : "–", "GB");
-        bool starting = s.UsesServer && (!App.Server.Up || SketchesLeft > 0);  // the app starts after the Edge
+        bool starting = s.UsesServer && (!App.Server.Up || ObjectsLeft > 0);  // the app starts after the Edge
         var stale = !replaying && !starting && o.HeadsetStale ? "il visore non risponde" : "";
         if (lblStale.Text != stale) lblStale.Text = stale;
     }

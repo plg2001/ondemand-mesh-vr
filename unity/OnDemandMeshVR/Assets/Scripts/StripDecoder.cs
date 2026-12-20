@@ -1,8 +1,8 @@
 using System.Collections.Generic;
 
 /// <summary>
-/// MeshInPainting's tokens turned into triangles one token at a time, for a mesh shown while it is generated
-/// (GrowingMesh). Same rules as MeshPad's loop_detokenize (OnDevice/MeshPadSampling.Detokenize) and as its Python twin
+/// The tokens of MeshInPainting, MeshPad and MeshAnything V2 (one vocabulary) turned into triangles one token at a time,
+/// for a mesh shown while it is generated (GrowingMesh). Same rules as MeshPad's loop_detokenize (OnDevice/MeshPadSampling.Detokenize) and as its Python twin
 /// models/mesh_wrappers/ondevice.py StripDecoder: a strip is 3 vertices and then one more vertex per triangle, "&"
 /// starts a new strip, and a break (a strip ended before 3 whole vertices, a special token) stops it for good.
 /// </summary>
@@ -16,17 +16,19 @@ public sealed class StripDecoder
     readonly float[] _strip = new float[6];  // the strip's last two whole vertices
     readonly float[] _vertex = new float[3];  // the vertex being read
     int _coordinates;                         // coordinates of this strip so far
-    bool _stopped;
+    bool _started, _stopped;
 
-    /// <summary>Takes a raw token id in the order they are generated (the bos a sequence starts with is implicit);
-    /// true when it completes a triangle.</summary>
+    /// <summary>Takes a raw token id in the order they are generated (the bos a sequence starts with is implicit; MeshPad
+    /// and MeshAnything V2 generate theirs: skipped); true when it completes a triangle.</summary>
     public bool Add(int token)
     {
         if (_stopped)
             return false;
+        var first = !_started;
+        _started = true;
         if (token == Bos || token == Eos || token == Pad)
         {
-            _stopped = true;
+            _stopped = !first || token != Bos;
             return false;
         }
         if (token == Separator)
