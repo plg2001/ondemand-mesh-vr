@@ -40,6 +40,8 @@ from typing import Optional
 
 from edge.startup import StartupStatus
 
+ROOT = Path(__file__).resolve().parents[1]
+SERVER_CODE = ("edge", "models", "docker", "data/scenes", "requirements.txt")
 PASSWORD = "EDGE_SSH_PASSWORD"
 REMOTE_PORT_SHIFT = 10000  # 8000 here is 18000 there: another server of that PC on 8000 is left alone
 REMOTE_MESHES = "benchmarks/results/tmp/remote_meshes"  # there, git-ignored; GET /meshes/<file> serves them
@@ -105,6 +107,21 @@ def askpass(folder: Path, password: str) -> dict:
         program.chmod(0o700)
     return {PASSWORD: password, "SSH_ASKPASS": str(program), "SSH_ASKPASS_REQUIRE": "force", "PYTHONUTF8": "1",
             "DISPLAY": os.environ.get("DISPLAY") or ":0"}
+
+
+def only_here(repo: Path = ROOT) -> list[str]:
+    """The server's files that are not as on GitHub: changed, new, or committed and not pushed. The other PC takes its
+    code from there and works without them, and nothing else would say it."""
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+
+    def git(*args: str) -> list[str]:
+        return subprocess.run(["git", *args, "--", *SERVER_CODE], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8",
+                              stdin=subprocess.DEVNULL, timeout=20, **flags).stdout.splitlines()
+
+    try:
+        return sorted({*git("diff", "--name-only", "origin/main"), *git("ls-files", "--others", "--exclude-standard")})
+    except (OSError, subprocess.SubprocessError):
+        return []  # no git here, or not a repository
 
 
 def free_port() -> int:
@@ -231,12 +248,16 @@ def main(argv=None) -> int:
         print(f"[edge] cannot start: port {args.port} on {args.host} is not free ({e}): is another edge server "
               f"running?", file=sys.stderr)
         return 1
-    status.begin("ssh", f"SSH {target}")
+    missing = only_here()
+    status.begin("ssh", f"SSH {target}" + (f" · {len(missing)} files not on GitHub" if missing else ""))
     local, remote = free_port(), args.port + REMOTE_PORT_SHIFT if args.port + REMOTE_PORT_SHIFT < 65536 else args.port
     if args.save_meshes is not None:
         server_args = [*server_args, "--save-meshes", REMOTE_MESHES]
     base = f"http://127.0.0.1:{local}"
     print(f"[edge] SSH to {target}: edge.server in Docker there, {args.host}:{args.port} here", flush=True)
+    if missing:
+        print("[edge] the other PC runs the code on GitHub, without this PC's " + ", ".join(missing[:4])
+              + (f" and {len(missing) - 4} more" if len(missing) > 4 else ""), flush=True)
 
     with tempfile.TemporaryDirectory(prefix="edge_remote_") as tmp:
         env = {**os.environ, **(askpass(Path(tmp), password) if password else {})}

@@ -28,7 +28,9 @@ line = sys.stdin.readline().rstrip("\\n")
 open(r"{seen}", "w").write(line + "\\n" + command + "\\n" + " ".join(args[:-1]))
 server = shlex.split(command.split("exec bash docker/serve.sh ")[1])[1:]
 server[server.index("--save-meshes") + 1] = r"{there}"
-p = subprocess.Popen([sys.executable, "-m", "edge.server", "--port", local, "--no-log", *server], cwd=r"{root}")
+# not this program's stdin: on Windows a process that inherits a pipe somebody is reading starts only when data arrives (55 s)
+p = subprocess.Popen([sys.executable, "-m", "edge.server", "--port", local, "--no-log", *server], cwd=r"{root}",
+                     stdin=subprocess.DEVNULL)
 while sys.stdin.readline():
     pass
 p.terminate()
@@ -112,6 +114,36 @@ def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
         p.terminate()
         p.wait(timeout=20)
     assert wait_until(lambda: not _open(port), 10)
+
+
+def test_the_server_code_that_github_lacks_is_named(tmp_path):
+    """The other PC takes its code from GitHub: what is only here would be missing there without a word."""
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *args], cwd=tmp_path, check=True,
+                       capture_output=True, stdin=subprocess.DEVNULL)
+
+    if shutil.which("git") is None:
+        pytest.skip("no git")
+    for name in ("edge/server.py", "edge/same.py", "models/a.py", "docs/notes.md"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text("1\n", encoding="utf-8", newline="\n")
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-q", "-m", "on GitHub")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    assert remote.only_here(tmp_path) == []
+    (tmp_path / "models/a.py").write_text("2\n", encoding="utf-8", newline="\n")
+    git("commit", "-q", "-a", "-m", "not pushed")
+    (tmp_path / "edge/server.py").write_text("2\n", encoding="utf-8", newline="\n")  # not committed
+    (tmp_path / "models/new.py").write_text("1\n", encoding="utf-8", newline="\n")  # not even added
+    (tmp_path / "docs/notes.md").write_text("2\n", encoding="utf-8", newline="\n")  # the server does not use it
+    assert remote.only_here(tmp_path) == ["edge/server.py", "models/a.py", "models/new.py"]
+
+
+def test_without_git_nothing_is_said_about_github(tmp_path, monkeypatch):
+    assert remote.only_here(tmp_path) == []  # not a repository
+    monkeypatch.setenv("PATH", "")
+    assert remote.only_here(ROOT) == []  # no git
 
 
 def _open(port):
