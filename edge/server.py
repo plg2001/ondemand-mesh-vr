@@ -542,6 +542,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--encode-on-request", action="store_true",
                    help="the encoder runs for each request, as when one measures it, instead of once per object, the "
                         "scene's ones at start (MeshInPainting with --batch: nothing prepared at start, kept once encoded)")
+    p.add_argument("--raw-points", action="store_true",
+                   help="MeshAnything V2: the client's points as they are, repeated up to 8192 and with estimated normals, as "
+                        "until 20 December 2026, instead of points spread on the faces found in them (mesh_wrappers/surface.py)")
+    p.add_argument("--samples", type=int, default=None, metavar="N",
+                   help="MeshAnything V2: random samples of the object's surface generated together, until the first that ends "
+                        "with a mesh that covers the cloud (mesh_wrappers/race.py); default 8, 4 on a GPU under 6 GB, 1 on the CPU")
     p.add_argument("--no-quality", action="store_true", help="do not measure the accuracy of the meshes")
     p.add_argument("--save-meshes", type=Path, default=None, help="also write every mesh sent to this folder")
     p.add_argument("--objects", default=None,
@@ -577,7 +583,7 @@ def make_backend(args: argparse.Namespace, log=print, progress=None):
     log(f"[edge] loading {args.model} on {args.device} (this takes a while)...")
     return ModelBackend(args.model, args.variant, args.device, args.precision, args.attn, args.time_budget_s,
                         args.max_new_tokens, encoder_device=args.encoder_device, progress=progress, log=log,
-                        keep=not args.encode_on_request)
+                        keep=not args.encode_on_request, raw_points=args.raw_points, samples=args.samples)
 
 
 def torch_step(startup: StartupStatus, device: str) -> None:

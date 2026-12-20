@@ -30,6 +30,7 @@ import trimesh
 
 from mesh_wrappers.mesh_io import cleanup, transform_vertices, triangles_to_mesh
 from mesh_wrappers.pointcloud import estimate_normals, resample, unit
+from mesh_wrappers.surface import surface_clouds
 
 # ----------------------------------------------------------------------------- wire format
 # A point cloud travels as raw little-endian float32: N x 3 (xyz) or N x 6 (xyz + normals), no header.
@@ -383,11 +384,18 @@ class _Followed:
 class _Cloud:
     """A point cloud as its model takes it."""
 
-    xyz: np.ndarray                  # the model's number of points, normalised
+    xyz: np.ndarray                  # the model's number of points, normalised; (samples, points, 3) of a surface
     normals: Optional[np.ndarray]
     normalizer: object
     normals_source: str
     resample: str
+    sent: Optional[np.ndarray] = None  # of a surface: the points the client sent, normalised as the samples
+
+
+def samples_for(gpu_bytes: float) -> int:
+    """How many samples of an object MeshAnything V2 generates together (mesh_wrappers/race.py): with room on the GPU a
+    decoder pass costs about the same for one or for eight; on a small one each costs, on the CPU one is slow enough."""
+    return 8 if gpu_bytes >= 6e9 else 4 if gpu_bytes > 0 else 1
 
 
 class ModelBackend(SceneEncodings):
@@ -401,8 +409,12 @@ class ModelBackend(SceneEncodings):
 
     def __init__(self, model: str, variant: Optional[str] = None, device: str = "auto", precision: str = "auto",
                  attn: str = "auto", time_budget_s: Optional[float] = None, max_new_tokens: Optional[int] = None,
-                 upsample: str = "repeat", encoder_device: str = "auto", progress=None, log=print, keep: bool = True):
-        """progress: told each step of the load (edge.startup.StartupStatus: begin / advance). keep: see SceneEncodings."""
+                 upsample: str = "repeat", encoder_device: str = "auto", progress=None, log=print, keep: bool = True,
+                 raw_points: bool = False, samples: Optional[int] = None):
+        """progress: told each step of the load (edge.startup.StartupStatus: begin / advance). keep: see SceneEncodings.
+        raw_points: the client's points as they are, repeated up to the model's number and with estimated normals, also for
+        a model that wants those of a surface (wants_surface): what every model got until 20 December 2026. samples: of
+        that surface, generated together until the first good one (None: as many as the GPU takes, samples_for)."""
         import mesh_wrappers.loading  # noqa: F401  (points HF_HUB_CACHE at checkpoints/ before transformers loads)
         import torch
 
@@ -461,8 +473,12 @@ class ModelBackend(SceneEncodings):
         self._clouds: dict = {}     # the points models' inputs, prepared: kept with their encoding
         self._first_try: dict = {}  # (sketch, seed) -> the attempts already known to fail, skipped
         points = self.input_kind != "sketch"
+        self.surface = points and w.wants_surface and not raw_points
+        room = torch.cuda.get_device_properties(device).total_memory if device.startswith("cuda") else 0
+        self.samples = max(1, samples or samples_for(room)) if self.surface else 1
         self.inputs = ("point cloud", "point clouds") if points else SceneEncodings.inputs
-        self.encoder_name = (f"{'normals + ' if points and w.needs_normals else ''}{w.encoder_name()} · "
+        made = f"{self.samples} x {w.native_points} surface points + " if self.surface else "normals + " if points and w.needs_normals else ""
+        self.encoder_name = (f"{made}{w.encoder_name()} · "
                              f"{device if points else w.resolved_encoder_device()}")
         self.streams = w.pieces is not None  # reconstruct(on_tokens=...): the mesh can be shown while it is generated
         self.kept = KeptCalls(w.encoder_calls()) if keep else None  # inside the timers: a known object costs them nothing
@@ -480,6 +496,8 @@ class ModelBackend(SceneEncodings):
                "input": self.input_kind}
         if self.input_kind == "sketch":
             out["encoder_device"] = w.resolved_encoder_device()
+        else:
+            out.update(points="surface" if self.surface else "raw", samples=self.samples)  # how the input is made (_cloud)
         return out
 
     def progress(self) -> dict:
@@ -594,17 +612,23 @@ class ModelBackend(SceneEncodings):
         w = self.wrapper
         if key in self._clouds:
             return self._clouds[key]
-        normals_source = "unused"
-        if w.needs_normals:
-            if normals is None:  # the headset keeps xyz only: normals are estimated here, on the edge
-                normals, normals_source = estimate_normals(xyz), "estimated-open3d"
-            else:
-                normals, normals_source = unit(normals), "client"
-        rng = np.random.default_rng(seed)
-        rx, rn, rinfo = resample(xyz, normals, w.native_points, self.upsample, rng,
-                                 downsample=getattr(w, "downsample", "random"))
-        normalizer = w.normalizer(rx)
-        cloud = _Cloud(normalizer.apply(rx), rn, normalizer, normals_source, rinfo["resample"])
+        # the headset keeps xyz only: what is missing is made here, on the edge
+        surface = surface_clouds(xyz, self.samples, w.native_points, seed) if self.surface and normals is None else None
+        if surface is not None:
+            normalizer = w.normalizer(xyz)  # one frame for all the samples, and for the points they come from
+            cloud = _Cloud(normalizer.apply(surface.xyz), surface.normals, normalizer, "surface", "surface", normalizer.apply(xyz))
+        else:
+            normals_source = "unused"
+            if w.needs_normals:
+                if normals is None:
+                    normals, normals_source = estimate_normals(xyz), "estimated-open3d"
+                else:
+                    normals, normals_source = unit(normals), "client"
+            rng = np.random.default_rng(seed)
+            rx, rn, rinfo = resample(xyz, normals, w.native_points, self.upsample, rng,
+                                     downsample=getattr(w, "downsample", "random"))
+            normalizer = w.normalizer(rx)
+            cloud = _Cloud(normalizer.apply(rx), rn, normalizer, normals_source, rinfo["resample"])
         if self.keep:
             self._clouds[key] = cloud
         return cloud
@@ -629,8 +653,15 @@ class ModelBackend(SceneEncodings):
             followed = _Followed(w.pieces, on_tokens, t0)
             if on_start is not None:
                 on_start({"pieces": w.pieces, "centre": centre, "scale": scale})
-        gen, steps, waited_s = self._make(key, lambda: w.encode(cloud.xyz, cloud.normals),
-                                          lambda: w.generate(cloud.xyz, cloud.normals, self.max_new_tokens, seed), followed)
+
+        def generate():
+            if cloud.sent is None:
+                return w.generate(cloud.xyz, cloud.normals, self.max_new_tokens, seed)
+            # a little before the time budget, which would leave nothing but an error, the samples give what they have
+            until = self.timer.deadline and self.timer.deadline - max(1.0, 0.01 * self.time_budget_s)
+            return w.generate(cloud.xyz, cloud.normals, self.max_new_tokens, seed, sent=cloud.sent, until=until)
+
+        gen, steps, waited_s = self._make(key, lambda: w.encode(cloud.xyz, cloud.normals), generate, followed)
         t2 = time.perf_counter()
 
         if gen.mesh is not None:
@@ -646,6 +677,7 @@ class ModelBackend(SceneEncodings):
         t3 = time.perf_counter()
 
         info = {"normals_source": cloud.normals_source, "resample": cloud.resample, "truncated": bool(gen.truncated),
+                "samples": 1 if cloud.sent is None else len(cloud.xyz), "sample": gen.extra.get("sample", 0),
                 "tokens": gen.extra.get("n_tokens"),  # None: the model does not say (one token per decoder step)
                 "decode_steps": steps.get("decode_steps"), "ms_per_token_p50": steps.get("ms_per_token_p50"),
                 "encoder_s": steps.get("encoder_s"), "prefill_s": steps.get("prefill_s"), "decode_s": steps.get("decode_s"),

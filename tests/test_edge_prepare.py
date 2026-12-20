@@ -17,6 +17,7 @@ from mesh_wrappers.base import GenerationResult, MeshModelWrapper
 from mesh_wrappers.pointcloud import normalizer_meshanything
 from mesh_wrappers.progress import Part
 from test_pieces import tiny_opt
+from test_surface import board
 
 pytest.importorskip("httpx")
 
@@ -99,6 +100,30 @@ class TinyVertices(TinyPoints):
         return GenerationResult(triangles=None, n_tokens=-1, mesh=trimesh.creation.icosphere(1, 0.31234))
 
 
+class TinySurface(TinyPoints):
+    """As MeshAnything V2: trained on points sampled from a mesh, with the surface's normals."""
+
+    wants_surface, got, winner = True, [], 1
+
+    def encode(self, xyz, normals):
+        several = xyz.ndim == 3
+        super().encode(xyz[0] if several else xyz, normals[0] if several else normals)
+
+    def generate(self, xyz, normals, max_new_tokens, seed, sent=None, until=None):
+        """Several samples when the server made them (sent: the client's points): the second one wins."""
+        self.got.append((np.array(xyz), np.array(normals), sent, until))
+        if sent is None:
+            return super().generate(xyz, normals, max_new_tokens, seed)
+        made = super().generate(xyz[0], normals[0], max_new_tokens, seed)  # the one who watches sees it grow
+        if self.winner:
+            followed = vars(self.model.transformer).pop("generate", None)  # nobody sees the others
+            made = super().generate(xyz[self.winner], normals[self.winner], max_new_tokens, seed + self.winner)
+            if followed is not None:
+                self.model.transformer.generate = followed
+        made.extra.update(n_tokens=made.n_tokens, sample=self.winner)
+        return made
+
+
 def cloud(seed, n=80):
     return np.random.default_rng(seed).uniform(-0.5, 0.5, (n, 3)).astype(np.float32)
 
@@ -106,7 +131,7 @@ def cloud(seed, n=80):
 @pytest.fixture
 def tiny(monkeypatch):
     """Model names -> wrapper classes."""
-    classes = {"tiny": TinyPoints, "vertices": TinyVertices}
+    classes = {"tiny": TinyPoints, "vertices": TinyVertices, "surface": TinySurface}
     real = registry.get_wrapper_class
     monkeypatch.setattr(registry, "get_wrapper_class", lambda name: classes.get(name) or real(name))
     return classes
@@ -302,3 +327,73 @@ def test_the_option_turns_the_preparation_off(tiny):
     backend = server.make_backend(args)
     assert backend.keep is False
     assert server.make_backend(server.parse_args(["--backend", "model", "--model", "tiny", "--device", "cpu"])).keep is True
+
+
+# ------------------------------------------------------------------------------ what MeshAnything V2 was trained on
+def test_the_faces_of_the_cloud_for_a_model_trained_on_surfaces(tiny):
+    xyz, _, _ = board()
+    backend = rec.ModelBackend("surface", device="cpu", samples=3)
+    info = backend.reconstruct(xyz).info
+    points, normals, sent, until = TinySurface.got[-1]
+    assert until is None                                # no time budget
+    assert info["normals_source"] == "surface" and points.shape == normals.shape == (3, 64, 3)
+    assert (np.abs(normals).max(2) > 0.9999).all()      # the board's own normals: estimated ones bend at its edges
+    assert sent.shape == xyz.shape and np.abs(sent).max() == pytest.approx(0.9995, abs=1e-4)  # in the model's frame, as they
+    assert np.abs(points).max() <= 0.9995 + 1e-4
+    assert info["samples"] == 3 and info["sample"] == 1 and info["tokens"] == 90
+    assert (backend.describe()["points"], backend.describe()["samples"]) == ("surface", 3)
+
+
+def test_the_samples_winner_comes_whole_when_another_was_shown(tiny):
+    xyz, _, _ = board()
+    client = TestClient(server.create_app(rec.ModelBackend("surface", device="cpu", samples=2), log_csv=None, verbose=False))
+    lines = stream(client, xyz)
+    done = lines[-1]["done"]
+    assert any("t" in x for x in lines) and done["raw_triangles"] == 0 and done["glb"]  # shown: the first sample's tokens
+    TinySurface.winner = 0
+    try:
+        done = stream(client, xyz)[-1]["done"]
+        assert done["raw_triangles"] > 0 and not done.get("glb")      # the one shown won: its pieces are the mesh
+    finally:
+        TinySurface.winner = 1
+
+
+def test_the_samples_know_when_the_time_is_over(tiny):
+    """A little before the budget would end the request with an error: the best mesh so far is then the answer."""
+    xyz, _, _ = board()
+    rec.ModelBackend("surface", device="cpu", samples=2, time_budget_s=200).reconstruct(xyz)
+    left = TinySurface.got[-1][3] - time.perf_counter()
+    assert 180 < left < 199
+
+
+@pytest.mark.parametrize("gpu_gb, samples", [(0, 1), (2, 4), (24, 8)])
+def test_how_many_samples_a_gpu_takes(gpu_gb, samples):
+    assert rec.samples_for(gpu_gb * 1e9) == samples
+
+
+def test_normals_the_client_sends_are_used_as_they_are(tiny):
+    xyz, _, _ = board()
+    sent = np.tile(np.array([0.6, 0.8, 0.0], np.float32), (len(xyz), 1))
+    info = rec.ModelBackend("surface", device="cpu").reconstruct(xyz, sent).info
+    assert info["normals_source"] == "client" and np.allclose(TinySurface.got[-1][1], [0.6, 0.8, 0.0])
+    assert TinySurface.got[-1][2] is None and info["samples"] == 1
+
+
+def test_a_cloud_without_flat_faces_goes_as_before(tiny):
+    ball = np.random.default_rng(0).normal(size=(2048, 3)).astype(np.float32)
+    ball /= np.linalg.norm(ball, axis=1, keepdims=True)
+    surface, plain = (rec.ModelBackend(name, device="cpu") for name in ("surface", "tiny"))
+    a, b = surface.reconstruct(ball), plain.reconstruct(ball)
+    assert a.info["normals_source"] == "estimated-open3d" and np.array_equal(a.mesh.triangles, b.mesh.triangles)
+
+
+def test_raw_points_gives_the_old_input_back(tiny):
+    xyz, _, _ = board()
+    options = ["--backend", "model", "--model", "surface", "--device", "cpu"]
+    raw = server.make_backend(server.parse_args([*options, "--raw-points"]))
+    assert raw.describe()["points"] == "raw"
+    assert server.make_backend(server.parse_args(options)).describe()["points"] == "surface"
+    assert server.make_backend(server.parse_args([*options, "--samples", "5"])).describe()["samples"] == 5
+    old = rec.ModelBackend("tiny", device="cpu")
+    assert old.describe()["points"] == "raw"            # a model that does not ask for it
+    assert np.array_equal(raw.reconstruct(xyz).mesh.triangles, old.reconstruct(xyz).mesh.triangles)

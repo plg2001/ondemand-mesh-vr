@@ -39,6 +39,8 @@ class MeshModelWrapper(abc.ABC):
     variants: tuple[str, ...] = ("default",)
     native_points: int = 8192
     needs_normals: bool = True
+    # Trained on points sampled from a mesh: a sparse cloud with flat faces is made into that first (surface.py).
+    wants_surface: bool = False
     # The decoders emit vertices in [-0.5, 0.5]; the point encoders were trained on clouds normalised to a
     # different range. output_scale maps model-output coordinates into the *normalised input* frame.
     output_scale: float = 1.0
@@ -136,8 +138,9 @@ class MeshModelWrapper(abc.ABC):
         return {"fp16-full": torch.float16, "bf16-full": torch.bfloat16}.get(self.precision)
 
     def cloud_tensor(self, xyz: np.ndarray, normals: np.ndarray) -> torch.Tensor:
-        """(1, N, 6): points and normals as Michelangelo's encoder takes them, in the weights' precision."""
+        """(1, N, 6), or (samples, N, 6) from (samples, N, 3): points and normals as Michelangelo's encoder takes them, in
+        the weights' precision."""
         dtype = self.weight_dtype() or (torch.float16 if self.device.startswith("cuda") and self.precision != "fp32"
                                         else torch.float32)
-        pc = np.concatenate([xyz, normals], axis=1).astype(np.float32)
-        return torch.from_numpy(pc).unsqueeze(0).to(self.device, dtype=dtype)
+        pc = np.concatenate([xyz, normals], axis=-1).astype(np.float32)
+        return torch.from_numpy(pc if pc.ndim == 3 else pc[None]).to(self.device, dtype=dtype)

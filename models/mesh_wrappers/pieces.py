@@ -19,7 +19,7 @@ from typing import Callable, Iterable, Iterator, Optional, Sequence
 
 import numpy as np
 
-from .ondevice import BOS, EOS, PAD, SEP
+from .ondevice import BOS, EOS, PAD, SEP, StripDecoder
 
 Listener = Callable[[list], Optional[bool]]
 
@@ -46,9 +46,33 @@ class Teller:
 
 
 @contextlib.contextmanager
+def asked_after_each_pass(model, criterion: Callable) -> Iterator[None]:
+    """While inside, every ``model.generate`` (transformers) asks one more stopping criterion after each pass: what
+    ``criterion(tokens of the prompt)`` makes."""
+    from transformers import StoppingCriteriaList
+
+    generate, own = model.generate, "generate" in vars(model)
+
+    def asking(*args, **kwargs):
+        prompt = kwargs.get("input_ids")
+        criteria = [*(kwargs.pop("stopping_criteria", None) or []), criterion(0 if prompt is None else prompt.shape[1])]
+        return generate(*args, stopping_criteria=StoppingCriteriaList(criteria), **kwargs)
+
+    model.generate = asking
+    try:
+        yield
+    finally:
+        if own:
+            model.generate = generate
+        else:
+            del model.generate
+
+
+@contextlib.contextmanager
 def following_tokens(model, on_tokens: Listener) -> Iterator[None]:
-    """While inside, every ``model.generate`` (transformers) tells its new tokens after each pass."""
-    from transformers import StoppingCriteria, StoppingCriteriaList
+    """While inside, every ``model.generate`` (transformers) tells its new tokens after each pass (with several sequences,
+    the first one's)."""
+    from transformers import StoppingCriteria
 
     class Follower(StoppingCriteria):
         def __init__(self, seen: int):
@@ -60,21 +84,16 @@ def following_tokens(model, on_tokens: Listener) -> Iterator[None]:
             self.tell(new)
             return input_ids.new_zeros(input_ids.shape[0]).bool()
 
-    generate, own = model.generate, "generate" in vars(model)
-
-    def followed(*args, **kwargs):
-        prompt = kwargs.get("input_ids")
-        criteria = [*(kwargs.pop("stopping_criteria", None) or []), Follower(0 if prompt is None else prompt.shape[1])]
-        return generate(*args, stopping_criteria=StoppingCriteriaList(criteria), **kwargs)
-
-    model.generate = followed
-    try:
+    with asked_after_each_pass(model, Follower):
         yield
-    finally:
-        if own:
-            model.generate = generate
-        else:
-            del model.generate
+
+
+def strip_triangles(ids: Iterable[int]) -> np.ndarray:
+    """The triangles (n, 3, 3) of a whole sequence of strips, in the model's frame."""
+    decoder = StripDecoder()
+    for token in ids:
+        decoder.add(token)
+    return np.asarray(decoder.triangles, np.float32).reshape(-1, 3, 3)
 
 
 def strips_of(faces: Iterable) -> list[int]:

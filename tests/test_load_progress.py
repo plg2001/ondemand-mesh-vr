@@ -132,7 +132,7 @@ def test_a_model_alone_tells_its_build_and_its_weights(monkeypatch):
         def stage_targets(self):
             return []
 
-        pieces, needs_normals = None, False
+        pieces, needs_normals, wants_surface = None, False, False
 
         def encoder_calls(self):
             return []

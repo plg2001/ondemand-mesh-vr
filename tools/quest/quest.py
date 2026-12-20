@@ -1473,7 +1473,7 @@ def cmd_session(adb: Adb, args) -> int:
         session["edge_off"] = {"off_pc": outage.off_at, "back_pc": outage.back_at}
     if info:
         session["server"] = {k: info.get(k) for k in ("label", "backend", "model", "variant", "device", "device_name",
-                                                      "precision", "budget_s", "objects") if k in info}
+                                                      "precision", "points", "budget_s", "objects") if k in info}
     if remote or tunnelled:
         session.update(server_remote=True, server_clock_offset_s={"start": server_offset_start,
                                                                    "end": server_offset_end})

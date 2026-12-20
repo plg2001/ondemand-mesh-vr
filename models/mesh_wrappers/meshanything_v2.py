@@ -9,10 +9,14 @@ import torch
 from . import flash_shim
 from .base import GenerationResult, MeshModelWrapper
 from .loading import hf_file, pushd, put_upstream_on_path, stream_load_safetensors
+from .pieces import strip_triangles
 from .pointcloud import normalizer_meshanything
 from .progress import Part
+from .race import LONGEST, Race, racing
+from .surface import covered
 
 HF_REPO = "Yiwen-ntu/meshanythingv2"
+COVERED = 0.02  # a point is covered by the mesh within 2% of the object's longest side (the grid's step is 0.8%)
 
 
 class MeshAnythingV2Wrapper(MeshModelWrapper):
@@ -24,6 +28,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
     weight_parts = (Part("encoder", "Michelangelo encoder", ("point_encoder.",)), Part("decoder", "ShapeOPT decoder"))
     native_points = 8192
     needs_normals = True
+    wants_surface = True
     downsample = "random"
     pieces = "strips"
     output_scale = 0.9995 / 0.5  # pc max-abs -> 0.9995 (main.py) while the mesh lives in [-0.5, 0.5]
@@ -112,13 +117,26 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
         with torch.no_grad(), self.autocast():
             m.process_point_feature(m.point_encoder.encode_latents(self.cloud_tensor(xyz, normals)))
 
-    def generate(self, xyz, normals, max_new_tokens: Optional[int], seed: int) -> GenerationResult:
+    def generate(self, xyz, normals, max_new_tokens: Optional[int], seed: int, sent=None, until=None) -> GenerationResult:
+        """xyz, normals: (8192, 3). Or (samples, 8192, 3) with ``sent``, the points the client sent in the same frame: the
+        samples are generated together and the first that ends and covers those points is the mesh; nobody has by ``until``
+        (time.perf_counter()) or after race.LONGEST passes: the one that covers most, as it is (race.py)."""
         m = self.model
         torch.manual_seed(seed)
         full = int(m.n_max_triangles * m.face_per_token * m.max_seq_ratio + 3 + m.cond_length)
         m.max_length = full if not max_new_tokens else min(full, m.cond_length + int(max_new_tokens))
-        with self.autocast():
-            out = m(self.cloud_tensor(xyz, normals), sampling=False)  # greedy, as main.py default
-        tri = out[0].float().cpu().numpy()  # (nf, 3, 3) with NaN padding
-        return GenerationResult(triangles=tri, n_tokens=-1, truncated=False,
-                                extra={"max_new_tokens": m.max_length - m.cond_length})
+        extra = {"max_new_tokens": m.max_length - m.cond_length}
+        if sent is None:
+            with self.autocast():
+                out = m(self.cloud_tensor(xyz, normals), sampling=False)  # greedy, as main.py default
+            return GenerationResult(triangles=out[0].float().cpu().numpy(), n_tokens=-1, truncated=False,  # (nf, 3, 3), NaN padding
+                                    extra=extra)
+        within = COVERED * float(np.ptp(sent, axis=0).max())
+        race = Race(lambda ids: covered(strip_triangles(ids) * self.output_scale, sent, within), m.eos_token_id,
+                    LONGEST if len(xyz) > 1 else None, until)
+        with racing(m.transformer, race), self.autocast():
+            out = m(self.cloud_tensor(xyz, normals), sampling=False)
+        best = race.best()
+        extra.update(n_tokens=race.tokens(best), sample=best)
+        return GenerationResult(triangles=out[best].float().cpu().numpy(), n_tokens=race.tokens(best),
+                                truncated=not race.ended(best), extra=extra)

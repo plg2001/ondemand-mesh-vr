@@ -334,6 +334,8 @@ python -m edge.server --backend model --model meshanything --objects box_01  # s
 python -m edge.server --save-meshes out/meshes              # also saves every mesh sent (.glb)
 python -m edge.server --no-quality                          # no accuracy measurement (pure latency)
 python -m edge.server --backend model --model fastmesh --encode-on-request   # the encoder for each request (to measure it)
+python -m edge.server --backend model --model meshanything --raw-points      # the points as sent, as until 20 December 2026
+python -m edge.server --backend model --model meshanything --samples 1       # one sample per object instead of several
 ```
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
@@ -358,6 +360,25 @@ python -m edge.server --backend model --model fastmesh --encode-on-request   # t
   methods of each network whose result depends only on the object answer with what they returned the first time
   (`models/mesh_wrappers/kept.py`, `encoder_calls` of each wrapper). In the log `encoder_ms` is therefore 0 for the
   scene's objects: to measure the encoder, `--encode-on-request` runs it for each request, as before.
+- **MeshAnything V2 gets the points it was made for** (since 20 December, `models/mesh_wrappers/surface.py`): its authors'
+  `main.py` refuses clouds of fewer than 8192 points and their README asks for the normals; the headset sends 2048 points
+  without them. Until then the server repeated the points and estimated the normals with Open3D, which mixes the two faces
+  of a thin board: right on 24-55% of the points of the room's furniture, and the model wrote meshes many times longer
+  than needed, often broken. Now the server finds the flat faces of the cloud (the plane most neighbours of each point lie
+  on), their outside (a ray that starts inside a solid crosses its surface an odd number of times) and spreads 8192 points
+  evenly on them: the normals are right on 95-100% of the points, in 0.5 s per object, once, before the room opens. Curved
+  or noisy clouds, without flat faces, go as before, and so do normals sent by the client. The headset and what it stores
+  do not change. `/health` `points`: `surface` or `raw`; `--raw-points` gives the old input back, for comparisons: the
+  meshes and the times of MeshAnything V2 from before that date are with it.
+- **Several samples of the same object together, the first good one kept** (MeshAnything V2, `models/mesh_wrappers/race.py`):
+  the model is unstable. From one random sample of the same surface to another it either writes a clean mesh and ends, or
+  goes on for thousands of tokens; even with points and normals of the original box, 3 samples out of 6 had not ended after
+  600 tokens. So the server draws `--samples N` samples (default 8, 4 on a GPU under 6 GB, 1 on the CPU) and generates them
+  in one batch, with the authors' code: the first that ends with a mesh that covers at least 95% of the points the headset
+  sent (within 2% of the longest side) is the object's, and the others stop. When none has after 3000 passes, or just
+  before `--time-budget-s`, the one that covers most is sent as it is (`X-Truncated: 1` if it was still being written). The
+  original mesh is never looked at. The headset shows the first sample while it grows; when another one wins, its mesh
+  comes whole in the last line.
 - **The mesh grows while it is generated**, with every model (`/health` `"stream": true`; `&stream=1`, one JSON object per
   line, section 9.3b): triangle by triangle with MeshPad, MeshInPainting, MeshAnything V2 and TreeMeshGPT. FastMesh
   generates all its vertices first and finds the faces in a single pass at the end: its vertices appear one by one, as
@@ -997,7 +1018,8 @@ step) with F-score 0.70, precision 0.60, recall 0.85, Chamfer-L2 0.00101: the se
 **The normals, a limit of the input on the Edge too**: compared with the true normals of the scene's meshes, the
 normals estimated from 2048 points point the right way on 100% of the box's points but only on about 45-86% of the
 furniture's (thin boards: the 30 nearest points include both faces), whether estimated by Open3D on the server or on
-the headset. MeshAnything V2 was trained with true normals.
+the headset. MeshAnything V2 was trained with true normals. Since 20 December 2026 the Edge finds the faces of the cloud
+first (section 8); the app, with the model on the headset, still estimates the normals point by point.
 
 ### 9.5 FastMesh running *on* the headset
 
