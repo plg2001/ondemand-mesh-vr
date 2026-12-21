@@ -335,8 +335,11 @@ def summarize(folder: Path) -> str:
     cache_ev = [e for e in events if e.get("source") == "cache"]
     where = "sul visore" if link == "device" else "dall'Edge"
     if events:
-        lines += ["## Dall'ingresso in vista alla mesh", "",
-                  f"- {where[0].upper() + where[1:]} (in ordine): " +
+        lines += ["## Dall'ingresso in vista alla mesh", ""]
+        if all_objects(session):  # every object counted as in view from the moment the room opened
+            lines += ["Tutti gli oggetti, anche senza guardarli: per ognuno il tempo parte dall'apertura della stanza "
+                      "e comprende l'attesa degli oggetti generati prima.", ""]
+        lines += [f"- {where[0].upper() + where[1:]} (in ordine): " +
                   (", ".join(f"{e['object']} {_f(e, 'visible_to_mesh_ms') / 1e3:.1f} s"
                              + (" (visore)" if e.get("source") == "reserve" else "") for e in edge_ev) or "–"),
                   f"- Dalla cache: {_range([_f(e, 'visible_to_mesh_ms') for e in cache_ev], '{:.1f}')} ms", ""]
@@ -517,6 +520,13 @@ def reserve_fps(ses) -> Optional[float]:
 def is_split(session: dict) -> bool:
     """The edge only encoded the sketches: the headset generated every mesh (quest.py session --split)."""
     return bool((session.get("reserve") or {}).get("split"))
+
+
+def all_objects(session: dict) -> bool:
+    """The headset generated every object one after the other, in view or not (--all-objects: on the headset alone, or
+    with the split)."""
+    return bool((session.get("ondevice") or {}).get("all_objects") or
+                is_split(session) and (session.get("reserve") or {}).get("all_objects"))
 
 
 def reserve_lines(ses) -> list[str]:

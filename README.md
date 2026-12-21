@@ -527,9 +527,10 @@ Practical notes for sessions:
   put down facing the objects, it keeps running and generating; «Termina e salva» turns it back on (`automation_disable`;
   after «Termina senza salvare» a reboot of the headset does it). The console prints every object completed, with a
   count (`[3 done]`);
-- «anche senza guardarli» (Sessione, «Visore da solo»; `quest.py ondevice push|session device --all-objects`, ondevice.json
-  `all_objects`): the headset generates every object one after the other, in view or not, so it can rest on a table;
-  the times «from entering the view» then mean nothing, the generation times are the same;
+- «anche senza guardarli» (Sessione, «Visore da solo», also with «Encoding» Edge; `quest.py ondevice push|session device
+  --all-objects`, `session wifi|usb --split --all-objects`, ondevice.json `all_objects`): the headset generates every object
+  one after the other, in view or not, so it can rest on a table and two headsets get the objects in the same order;
+  the times «from entering the view» then start when the room opens (the summary says so), the generation times are the same;
 - for a real model: «Modello generativo» (generative model), MeshAnything V2, give up after 300 s, the box only. On the
   GT 1030 MeshAnything V2 reconstructs the box in about 70 s and does not finish the other shapes in 5 minutes;
   `--objects` («Solo questi», only these) refuses the other objects at once, instead of spending 5 minutes on each
@@ -936,7 +937,10 @@ and a Wi-Fi that really drops.
 With everything on the headset, the encoder is what hurts: about 10 s per sketch on the Quest 2, with the app at 24 fps. Here the
 Edge only encodes (`POST /condition`, 0.3 MB per sketch, `X-Encoder-Ms` = what it took) and the headset generates every mesh, one
 at a time, with the reserve's decoder. `quest.py session wifi|usb --split` (`ondevice.json`: `"reserve": true, "split": true`);
-EdgeControl: Sessione, «Visore da solo», MeshInPainting, «Encoding» Edge. Unity test: `-streamExpect split`.
+EdgeControl: Sessione, «Visore da solo», MeshInPainting, «Encoding» Edge. With «anche senza guardarli» (`--all-objects`, since
+21 December) the headset makes every object one after the other wherever it looks; before, only the objects in view, so the
+order, and the time each one waited, depended on where the wearer looked. Unity test: `-streamExpect split [-streamObjects ID,ID
+-streamAllObjects -streamLookAway]` (the last: the camera turned away from every object).
 
 The whole room on the Quest 2 (14 December, MeshInPainting; the Edge is a GT 1030):
 

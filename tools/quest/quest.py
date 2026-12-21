@@ -574,7 +574,10 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
                 "backend": "cpu", "precision": "fp32",  # on the Quest 2 the CPU is 6 times its GPU with this model
                 "frame_ms": args.frame_ms, "speculator": True, "sync_readback": False, "max_new_tokens": 4000,
                 "time_budget_s": 300, **split, "attempts": 1, "seed": 0, "scene": args.scene,
-                "objects": [o for o in objects.split(",") if o], "all_objects": False}
+                "objects": [o for o in objects.split(",") if o],
+                # the split makes every mesh on the headset, so it can make them all wherever the headset looks; the
+                # reserve only finishes what the edge was making
+                "all_objects": bool(args.split and getattr(args, "all_objects", False))}
     remote_dir = f"{files}/{ONDEVICE_DIR}/meshinpainting"
     names = [manifest["files"][part]["name"] for part in ("decoder", "speculator")]
     if copy_files(adb, folder, manifest, names, remote_dir) is None:
@@ -583,8 +586,11 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
             not push_text(adb, json.dumps(settings, indent=2), f"{files}/{ONDEVICE_FILE}"):
         print("Could not write the settings on the headset: start the app once (it creates its data folder).")
         return None
-    print("Split: the edge server encodes the sketches, the headset generates every mesh." if args.split else
-          "Reserve on the headset: it goes on by itself if the edge server is lost.")
+    if args.split:
+        print("Split: the edge server encodes the sketches, the headset generates every mesh"
+              + (", all of them one after the other, in view or not" if settings["all_objects"] else "") + ".")
+    else:
+        print("Reserve on the headset: it goes on by itself if the edge server is lost.")
     return settings
 
 
@@ -1398,7 +1404,10 @@ def cmd_session(adb: Adb, args) -> int:
     if not args.no_restart and not started_early:
         start_app(adb, package, restart=True)
         print("App restarted on the headset.")
-    print("\nPut on the headset and look around the room: first all objects in view, then away and back.")
+    if (ondevice or reserve or {}).get("all_objects"):
+        print("\nThe headset generates every object one after the other, wherever it looks: it can rest facing them.")
+    else:
+        print("\nPut on the headset and look around the room: first all objects in view, then away and back.")
     print("Press Enter here to end the session.\n")
 
     stop = threading.Event()
@@ -1502,7 +1511,8 @@ def add_ondevice_options(p) -> None:
     p.add_argument("--encode-again", action="store_true",
                    help="sketch models: encode also the sketches the headset keeps from an earlier run (to measure the encoder)")
     p.add_argument("--all-objects", action="store_true",
-                   help="generate every object one after the other, in view or not (no need to look at them)")
+                   help="generate every object one after the other, in view or not (no need to look at them): the "
+                        "model on the headset, also with session usb|wifi --split")
     p.add_argument("--precision", default=None, choices=("fp16", "fp32"),
                    help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32 (default fp16; with --split fp32)")
     p.add_argument("--encoder", default="start", choices=("start", "demand", "pc"),

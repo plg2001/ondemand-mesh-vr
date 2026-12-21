@@ -337,12 +337,14 @@ static class SelfTest
             var s = new SessionSettings
             {
                 Where = "headset", HeadsetModel = "meshinpainting", Backend = "cpu", Precision = "fp32", HeadsetBudget = 300, HeadsetTokens = 4000,
-                Link = "sim", SplitOn = true, HeadsetObjects = new List<string> { "box_01", "lamp_01" },
+                Link = "sim", SplitOn = true, HeadsetObjects = new List<string> { "box_01", "lamp_01" }, AllObjects = false,
                 EdgeBackend = "mock",  // the choices of «Server Edge» do not count
             };
             var line = Cmd.Join(s.SessionCommand());
             Expect(line == "tools\\quest\\quest.py --port 8000 session wifi \"--server-args=--backend model --model meshinpainting --time-budget-s 300 " +
                            "--batch 8 --objects box_01,lamp_01\" --split --backend cpu --precision fp32 --max-new-tokens 4000 --time-budget-s 300", line);
+            s.AllObjects = true;  // «anche senza guardarli»: the headset makes every mesh, wherever it looks
+            Expect(Cmd.Join(s.SessionCommand()) == line + " --all-objects", Cmd.Join(s.SessionCommand()));
             Expect(s.UsesServer && s.MadeBy == "split", "a server that encodes");
             s.Save(new Settings(dir));
             var again = new SessionSettings();

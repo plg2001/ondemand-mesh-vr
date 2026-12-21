@@ -790,7 +790,7 @@ sealed class SessionPage : Page
         rowReserve.Visible = choices.CanReserve;
         rowEncoding.Visible = choices.CanSplit;
         rowSplitLink.Visible = choices.Splitting;
-        rowEncoder.Visible = chkUnseen.Visible = !choices.Splitting;  // the Edge encodes, for the objects in view
+        rowEncoder.Visible = !choices.Splitting;  // the Edge encodes the sketches, before the room opens
         was = loading;
         loading = true;
         keySplitLink.Value = choices.SessionLink;

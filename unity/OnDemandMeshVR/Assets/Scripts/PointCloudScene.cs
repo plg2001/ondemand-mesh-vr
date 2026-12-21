@@ -654,9 +654,14 @@ public class PointCloudScene : MonoBehaviour
         }
     }
 
+    /// <summary>What generates the meshes on the headset: the model alone, or the split's, which makes every mesh from
+    /// what the edge encoded; null when the edge makes them (the reserve only finishes those it lost).</summary>
+    OnDeviceReconstructor Generator => _onDevice ?? (_split ? _reserve : null);
+
     /// <summary>ondevice.json all_objects: every object counts as in view, so the headset generates them all one after
-    /// the other wherever it looks (a measured run nobody watches; the visible-to-mesh times then mean nothing).</summary>
-    bool AllObjects => _onDevice != null && _onDevice.Settings.all_objects;
+    /// the other wherever it looks (a measured run nobody watches; the visible-to-mesh times then start when the room
+    /// opens): with the model on the headset alone, and in the split.</summary>
+    bool AllObjects => Generator != null && Generator.Settings.all_objects;
 
     void OnDemandStep()
     {
@@ -667,13 +672,14 @@ public class PointCloudScene : MonoBehaviour
         GeometryUtility.CalculateFrustumPlanes(cam, _planes);
         var camPos = cam.transform.position;
         var now = Time.realtimeSinceStartupAsDouble;
+        var everyObject = AllObjects ? Generator.Settings : null;
         foreach (var o in _objects)
         {
             if (o == null)
                 continue;
             var b = o.WorldBounds;
             b.Expand(2f * viewMargin);
-            var visible = (AllObjects && _onDevice.Settings.Serves(o.objectId)) ||  // not the objects left out
+            var visible = (everyObject != null && everyObject.Serves(o.objectId)) ||  // not the objects left out
                           (Vector3.Distance(camPos, b.center) <= maxDistance && GeometryUtility.TestPlanesAABB(_planes, b));
             if (visible)
             {
@@ -1091,6 +1097,8 @@ public class PointCloudScene : MonoBehaviour
         if (_reserve != null)
             parts.Add($"{(_split ? "split: decoder" : "reserve")} on the headset " +
                       $"{_reserve.Settings.backend.ToUpperInvariant()} {_reserve.Settings.precision}");
+        if (AllObjects)
+            parts.Add("all objects");
         return string.Join(" · ", parts);
     }
 

@@ -143,6 +143,26 @@ def test_summary_tells_which_objects_were_generated_together(tmp_path):
     assert "| obj0 | meshpad | 120 | 20.0 | 0.70 | 0.60 | 0.80 | 0.00100 | 3 | 1.8 |" in text
 
 
+REAL_SPLIT_SESSION = REAL_CPU_SESSION.parent / "20261216_102209_wifi"  # Quest 3S: the edge encodes, the headset makes all
+
+
+def test_summary_says_when_the_objects_were_made_without_looking(tmp_path):
+    """«anche senza guardarli» (all_objects), on the headset alone or with the split: the visible-to-mesh times start when
+    the room opens, so the summary says so; with the objects in view (16 Dec) nothing changes."""
+    folder = tmp_path / REAL_SPLIT_SESSION.name
+    shutil.copytree(REAL_SPLIT_SESSION, folder)
+    note = "Tutti gli oggetti, anche senza guardarli"
+    assert note not in summarize(folder)
+    session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    session["reserve"]["all_objects"] = True
+    (folder / "session.json").write_text(json.dumps(session), encoding="utf-8")
+    text = summarize(folder)
+    assert note in text and text.index(note) > text.index("## Dall'ingresso in vista alla mesh")
+    session["reserve"]["split"] = False  # a reserve only finishes what the edge was making
+    (folder / "session.json").write_text(json.dumps(session), encoding="utf-8")
+    assert note not in summarize(folder)
+
+
 def test_clocks_line_up_a_server_on_another_pc_in_another_time_zone(tmp_path):
     from benchmarks.quest_report import Clocks
 

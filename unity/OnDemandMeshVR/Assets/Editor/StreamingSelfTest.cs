@@ -482,7 +482,7 @@ public static class StreamingSelfTest
     // ------------------------------------------------------------------ the app against a server
     const string ServerKey = "StreamingSelfTest.server", ExpectKey = "StreamingSelfTest.expect",
                  OutputKey = "StreamingSelfTest.output", MeshesKey = "StreamingSelfTest.meshes", WorkersKey = "StreamingSelfTest.workers", SettleKey = "StreamingSelfTest.settle",
-                 CloseKey = "StreamingSelfTest.close";
+                 CloseKey = "StreamingSelfTest.close", ObjectsKey = "StreamingSelfTest.objects";
     const double GiveUpSeconds = 400, QuietSeconds = 12;  // no object is asked for again in the last QuietSeconds
     static readonly double[] PictureTimes = { 0.6, 1.5, 3, 6, 10, 15, 20, 30 };  // seconds after the first request
 
@@ -502,6 +502,9 @@ public static class StreamingSelfTest
     ///    begun; every mesh ends equal to the server's .glb in -streamMeshes (*_object.glb of an earlier run);
     ///  - split: the server only encodes; the model here generates every mesh, without receiving a token.
     ///  - return: as reserve, but the server is started again while the model here is generating, and makes the rest.
+    /// -streamObjects ID,ID: the objects the model here serves (device: box_01,lamp_01 unless given; split: all unless
+    /// given), as quest.py writes them; -streamAllObjects: split, «anche senza guardarli» (device always has it);
+    /// -streamLookAway: the camera turned away from every object, so that only all_objects can have them made.
     /// DIR gets the app's CSVs and "[Progress]" lines, a table of the times and pictures of the scene meanwhile.
     /// </summary>
     public static void RunSceneFromCommandLine()
@@ -521,19 +524,24 @@ public static class StreamingSelfTest
         SessionState.SetString(CloseKey, Arg("-streamClose", ""));
         SessionState.SetFloat(SettleKey, float.Parse(Arg("-streamSettle", "15"), CultureInfo.InvariantCulture));
         SessionState.SetInt(WorkersKey, int.Parse(Arg("-streamWorkers", "0")));
+        var split = Arg("-streamExpect", "growing") == "split";
+        var objects = Arg("-streamObjects", Arg("-streamExpect", "growing") == "device" ? "box_01,lamp_01" : "")
+            .Split(',', StringSplitOptions.RemoveEmptyEntries);
+        SessionState.SetString(ObjectsKey, Arg("-streamExpect", "growing") is "device" or "split" ? string.Join(",", objects) : "");
         if (Arg("-streamExpect", "growing") == "device")  // the model here makes everything, without a server
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
                 model = Arg("-streamModel", "meshinpainting"), package = Path.GetFullPath(Arg("-streamPackage", "")),
                 backend = Arg("-streamBackend", "cpu"), precision = Arg("-streamBackend", "cpu") == "gpu" ? "fp16" : "fp32",
-                max_new_tokens = int.Parse(Arg("-streamTokens", "4000")), encoder = "start", attempts = 1, all_objects = true, objects = Arg("-streamObjects", "box_01,lamp_01").Split(','),
+                max_new_tokens = int.Parse(Arg("-streamTokens", "4000")), encoder = "start", attempts = 1, all_objects = true, objects = objects,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
         if (Arg("-streamExpect", "growing") is "reserve" or "return" or "split")  // as quest.py writes it on the headset
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
-                reserve = true, split = Arg("-streamExpect", "") == "split", model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu",
-                precision = "fp32", encoder = "edge", attempts = 1,
+                reserve = true, split = split, model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu",
+                precision = "fp32", encoder = "edge", attempts = 1, objects = split ? objects : Array.Empty<string>(),
+                all_objects = split && Array.IndexOf(args, "-streamAllObjects") >= 0,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
 
@@ -543,7 +551,8 @@ public static class StreamingSelfTest
                 UnityEngine.Object.DestroyImmediate(root);
         var camera = new GameObject("Test camera") { tag = "MainCamera" }.AddComponent<Camera>();
         camera.transform.position = new Vector3(0f, 3.4f, -7.5f);
-        camera.transform.LookAt(new Vector3(0f, 0.4f, 0f));
+        // the room is around the origin: from behind it, looking out, no object is in view
+        camera.transform.LookAt(Array.IndexOf(args, "-streamLookAway") >= 0 ? new Vector3(0f, 3.4f, -20f) : new Vector3(0f, 0.4f, 0f));
         camera.fieldOfView = 55f;
         var scene = UnityEngine.Object.FindFirstObjectByType<PointCloudScene>();
         scene.serverUrl = SessionState.GetString(ServerKey, "");
@@ -687,8 +696,10 @@ public static class StreamingSelfTest
         }
     }
 
-    /// <summary>The objects that the server, or the model here, was not given.</summary>
-    static bool NotAsked(SceneObject o) => o.NotServedByChoice;
+    /// <summary>The objects that the server, or the model here, was not given (its ondevice.json objects: those it does
+    /// not serve are never asked for in the split, nor out of view on the headset alone).</summary>
+    static bool NotAsked(SceneObject o) => o.NotServedByChoice ||
+        SessionState.GetString(ObjectsKey, "") is { Length: > 0 } served && !served.Split(',').Contains(o.objectId);
 
     static string Expect => SessionState.GetString(ExpectKey, "growing");
 
@@ -850,7 +861,7 @@ public static class StreamingSelfTest
         var rows = File.Exists(path) ? File.ReadAllLines(path).Skip(1).Select(l => l.Split(',')).ToList() : new List<string[]>();
         var begun = rows.Count(r => int.Parse(r[2]) > 0);
         if (Expect == "split")
-            Check(begun == 0 && rows.Count == _scene.Objects.Count, $"{rows.Count} meshes made here, {begun} of them begun by the edge");
+            Check(begun == 0 && rows.Count == _scene.Objects.Count(o => !NotAsked(o)), $"{rows.Count} meshes made here, {begun} of them begun by the edge");
         else
             Check(begun > 0, "no mesh passed from the edge to the model here: was the server stopped while it was generating?");
         Debug.Log($"[StreamingSelfTest] reserve: {begun} meshes finished here, {rows.Count - begun} made here\n" +

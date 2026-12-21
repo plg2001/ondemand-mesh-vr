@@ -255,6 +255,7 @@ sealed class SessionSettings
         var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", SessionLink, ServerArgsOption(server), "--split",
                                    "--backend", Backend, "--precision", Precision, "--max-new-tokens", Cmd.Num(HeadsetTokens),
                                    "--time-budget-s", Cmd.Num(HeadsetBudget) };
+        if (AllObjects) a.Add("--all-objects");  // the headset makes every mesh: all of them, wherever it looks
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;
     }

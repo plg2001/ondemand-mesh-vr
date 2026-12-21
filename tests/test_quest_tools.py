@@ -463,6 +463,28 @@ def test_session_with_the_reserve_copies_the_decoder_only(tmp_path, monkeypatch)
                                             "--max-new-tokens", "2000", "--server-args", RESERVE_ARGS])
     asked = quest.push_reserve(headset, args, PACKAGE)
     assert (asked["backend"], asked["precision"], asked["max_new_tokens"]) == ("gpu", "fp16", 2000)
+    assert not asked["all_objects"]  # the objects in view, unless asked
+
+
+def test_the_split_can_make_every_object_without_looking(tmp_path, monkeypatch):
+    """«anche senza guardarli» with the encoder on the edge: the headset makes every mesh, so it can make them all one
+    after the other wherever it looks (comparable runs on two headsets). The reserve only finishes what the edge was
+    making: there the option means nothing."""
+    import json
+    folder = tmp_path / "meshinpainting"
+    folder.mkdir()
+    for part in ("decoder", "speculator"):
+        (folder / f"{part}.safetensors").write_bytes(b"x")
+    (folder / "manifest.json").write_text(json.dumps({"id": "abc", "files": {
+        k: {"name": f"{k}.safetensors"} for k in ("encoder", "decoder", "speculator")}}), encoding="utf-8")
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path)
+    monkeypatch.setattr(quest.subprocess, "call", lambda cmd, **kw: 0)
+    headset = _Headset()
+    for options, every in ((["--split", "--all-objects"], True), (["--split"], False), (["--reserve", "--all-objects"], False)):
+        args = quest.build_parser().parse_args(["session", "wifi", *options, "--server-args", RESERVE_ARGS])
+        settings = quest.push_reserve(headset, args, PACKAGE)
+        assert settings["all_objects"] is every, options
+        assert json.loads(headset.files[ONDEVICE_JSON])["all_objects"] is every, options
 
 
 def test_a_session_sets_the_reserve_before_the_app_starts(tmp_path, monkeypatch):
