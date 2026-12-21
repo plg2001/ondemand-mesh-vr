@@ -41,6 +41,8 @@ class MeshModelWrapper(abc.ABC):
     needs_normals: bool = True
     # Trained on points sampled from a mesh: a sparse cloud with flat faces is made into that first (surface.py).
     wants_surface: bool = False
+    # Generates several samples of one object together and keeps the first good one (race.py): generate(..., sent=, until=).
+    races: bool = False
     # The decoders emit vertices in [-0.5, 0.5]; the point encoders were trained on clouds normalised to a
     # different range. output_scale maps model-output coordinates into the *normalised input* frame.
     output_scale: float = 1.0

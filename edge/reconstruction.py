@@ -475,7 +475,7 @@ class ModelBackend(SceneEncodings):
         points = self.input_kind != "sketch"
         self.surface = points and w.wants_surface and not raw_points
         room = torch.cuda.get_device_properties(device).total_memory if device.startswith("cuda") else 0
-        self.samples = max(1, samples or samples_for(room)) if self.surface else 1
+        self.samples = max(1, samples or samples_for(room)) if self.surface and w.races else 1
         self.inputs = ("point cloud", "point clouds") if points else SceneEncodings.inputs
         made = f"{self.samples} x {w.native_points} surface points + " if self.surface else "normals + " if points and w.needs_normals else ""
         self.encoder_name = (f"{made}{w.encoder_name()} · "
@@ -616,7 +616,10 @@ class ModelBackend(SceneEncodings):
         surface = surface_clouds(xyz, self.samples, w.native_points, seed) if self.surface and normals is None else None
         if surface is not None:
             normalizer = w.normalizer(xyz)  # one frame for all the samples, and for the points they come from
-            cloud = _Cloud(normalizer.apply(surface.xyz), surface.normals, normalizer, "surface", "surface", normalizer.apply(xyz))
+            if w.races:
+                cloud = _Cloud(normalizer.apply(surface.xyz), surface.normals, normalizer, "surface", "surface", normalizer.apply(xyz))
+            else:
+                cloud = _Cloud(normalizer.apply(surface.xyz[0]), surface.normals[0], normalizer, "surface", "surface")
         else:
             normals_source = "unused"
             if w.needs_normals:

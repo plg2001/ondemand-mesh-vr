@@ -10,7 +10,10 @@ of MeshInPaintingWrapper:
 * her generate() reads the batch size from ``data_dict["image"]`` also for point clouds: a one-row placeholder.
 
 Input frame as her training (meshpad/models/point_encoder.point_cloud_from_mesh): bbox centred, largest |coordinate|
-0.9995, true face normals there; here the headset's sparse points repeated to 8192, normals estimated on the edge.
+0.9995, 8192 points sampled from the mesh with its face normals. The server makes them from the headset's sparse points
+(surface.py, wants_surface); until 21 December 2026 it repeated those points and estimated the normals, and sequences ran to
+the 10,083-token limit. Her normals point inwards on half of the faces (her dataset sorts the vertices of every face), so
+their side does not decide much: the model itself is weak on our objects, as her README says of point-cloud conditioning.
 """
 from __future__ import annotations
 
@@ -26,6 +29,10 @@ from .pointcloud import normalizer_meshanything
 from .progress import Part
 
 MAV2 = THIRD_PARTY / "MeshAnythingV2"
+# Her training stops sequences at args.yaml's max_token (1790 = 2048 positions of her Llama minus the condition's): one
+# that goes past it has lost its way (on 21 December the monitor and the trash can ran to 10,083 tokens, 70 s each on the
+# RTX 3090). When args.yaml does not say, this.
+LONGEST = 1790
 
 
 class MeshInPaintingPCWrapper(MeshInPaintingWrapper):
@@ -37,6 +44,7 @@ class MeshInPaintingPCWrapper(MeshInPaintingWrapper):
     spec_file = "meshinpainting_pc.yaml"
     native_points = 8192
     needs_normals = True
+    wants_surface = True  # one sample: her generate() makes one object at a time
     downsample = "random"
     output_scale = 0.9995 / 0.5  # cloud's largest |coordinate| 0.9995, her meshes in [-0.5, 0.5]
 
@@ -117,10 +125,20 @@ class MeshInPaintingPCWrapper(MeshInPaintingWrapper):
         with torch.no_grad(), self.autocast():
             self.model.process_points(self._cloud(xyz, normals))
 
+    def longest(self) -> int:
+        """The longest sequence of her training (args.yaml max_token)."""
+        path = self.weights_dir / "args.yaml"
+        if path.exists():
+            import yaml
+
+            return int((yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("max_token") or LONGEST)
+        return LONGEST
+
     def generate(self, xyz: np.ndarray, normals: Optional[np.ndarray], max_new_tokens: Optional[int],
                  seed: int):
         data = {"point_cloud": self._cloud(xyz, normals),
                 "image": torch.zeros(1, 1, device=self.device)}  # only its batch size is read
-        out = self._run(data, max_new_tokens, seed, None)
+        longest = self.longest()
+        out = self._run(data, min(int(max_new_tokens or longest), longest), seed, None)
         out.extra["n_tokens"] = out.n_tokens
         return out

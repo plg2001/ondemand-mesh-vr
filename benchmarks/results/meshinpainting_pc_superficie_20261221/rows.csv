@@ -1,0 +1,13 @@
+object,status,tokens,steps,triangles,seconds,fscore,precision,recall,normals
+box_01,ok,62,22,14,4.2,0.551,0.48,0.64,surface
+chair_01,ok,1000,384,102,28.7,0.172,0.25,0.13,surface
+table_01,ok,264,96,58,7.8,0.514,0.58,0.46,surface
+bookcase_01,ok,337,127,5,9.9,0.074,0.15,0.05,surface
+lamp_01,ok,201,77,14,6.4,0.254,0.62,0.16,surface
+bench_01,ok,971,371,7,27.3,0.25,0.56,0.16,surface
+cylinder_01,ok,1237,487,15,36.8,0.074,0.07,0.08,surface
+microwave_01,ok,514,188,111,14.1,0.244,0.28,0.21,surface
+trashcan_01,time budget of 300 s exceeded (time budget exceeded after 22,,,,300.6,,,,
+monitor_01,ok,595,217,131,16.2,0.381,0.38,0.39,surface
+laptop_01,ok,139,51,28,4.6,0.385,0.39,0.38,surface
+roundtable_01,ok,628,248,17,18.1,0.03,0.06,0.02,surface

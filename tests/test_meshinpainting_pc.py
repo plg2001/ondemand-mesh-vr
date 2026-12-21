@@ -103,3 +103,20 @@ def test_generate_sends_xyz_and_normals_and_reports_the_tokens():
     assert seen["env"] == "1" and seen["length"] == 257 + 100
     assert os.environ.get("MESHPAD_SPECULATOR") == old  # restored
     assert res.n_tokens == 5 and res.extra["n_tokens"] == 5 and res.triangles.shape == (4, 3, 3)
+
+    # her training stops sequences at args.yaml's max_token: a longer one has lost its way, it is cut there
+    w.longest = lambda: 1790
+    for asked, cut in ((None, 1790), (20000, 1790), (1000, 1000)):
+        w.generate(xyz, normals, max_new_tokens=asked, seed=0)
+        assert seen["length"] == 257 + cut
+
+
+def test_the_longest_sequence_is_her_trainings(tmp_path, monkeypatch):
+    import mesh_wrappers.meshinpainting_pc as pc
+
+    w = pc.MeshInPaintingPCWrapper()
+    monkeypatch.setattr(pc, "WEIGHTS_ROOT", tmp_path)
+    (tmp_path / w.variant).mkdir()
+    assert w.longest() == pc.LONGEST                       # no args.yaml: the default
+    (tmp_path / w.variant / "args.yaml").write_text("max_token: 1234\ncond_mode: point_cloud\n", encoding="utf-8")
+    assert w.longest() == 1234

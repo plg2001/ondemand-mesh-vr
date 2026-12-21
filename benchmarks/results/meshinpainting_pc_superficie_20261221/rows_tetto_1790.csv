@@ -1,0 +1,2 @@
+object,status,tokens,steps,triangles,seconds,fscore,precision,recall,normals
+trashcan_01,ok,1788,712,4,59.6,0.0,0.0,0.0,surface

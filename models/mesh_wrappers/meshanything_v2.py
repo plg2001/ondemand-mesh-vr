@@ -29,6 +29,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
     native_points = 8192
     needs_normals = True
     wants_surface = True
+    races = True
     downsample = "random"
     pieces = "strips"
     output_scale = 0.9995 / 0.5  # pc max-abs -> 0.9995 (main.py) while the mesh lives in [-0.5, 0.5]

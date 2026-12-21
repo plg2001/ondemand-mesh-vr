@@ -103,7 +103,7 @@ class TinyVertices(TinyPoints):
 class TinySurface(TinyPoints):
     """As MeshAnything V2: trained on points sampled from a mesh, with the surface's normals."""
 
-    wants_surface, got, winner = True, [], 1
+    wants_surface, races, got, winner = True, True, [], 1
 
     def encode(self, xyz, normals):
         several = xyz.ndim == 3
@@ -124,6 +124,16 @@ class TinySurface(TinyPoints):
         return made
 
 
+class TinySurfaceAlone(TinySurface):
+    """As MeshInPainting from points: the surface's points, but one sample at a time (no race)."""
+
+    races = False
+
+    def generate(self, xyz, normals, max_new_tokens, seed):
+        self.got.append((np.array(xyz), np.array(normals), None, None))
+        return TinyPoints.generate(self, xyz, normals, max_new_tokens, seed)
+
+
 def cloud(seed, n=80):
     return np.random.default_rng(seed).uniform(-0.5, 0.5, (n, 3)).astype(np.float32)
 
@@ -131,7 +141,7 @@ def cloud(seed, n=80):
 @pytest.fixture
 def tiny(monkeypatch):
     """Model names -> wrapper classes."""
-    classes = {"tiny": TinyPoints, "vertices": TinyVertices, "surface": TinySurface}
+    classes = {"tiny": TinyPoints, "vertices": TinyVertices, "surface": TinySurface, "alone": TinySurfaceAlone}
     real = registry.get_wrapper_class
     monkeypatch.setattr(registry, "get_wrapper_class", lambda name: classes.get(name) or real(name))
     return classes
@@ -369,6 +379,16 @@ def test_the_samples_know_when_the_time_is_over(tiny):
 @pytest.mark.parametrize("gpu_gb, samples", [(0, 1), (2, 4), (24, 8)])
 def test_how_many_samples_a_gpu_takes(gpu_gb, samples):
     assert rec.samples_for(gpu_gb * 1e9) == samples
+
+
+def test_a_model_that_does_not_race_gets_one_sample_of_the_surface(tiny):
+    xyz, _, _ = board()
+    backend = rec.ModelBackend("alone", device="cpu", samples=5)
+    info = backend.reconstruct(xyz).info
+    points, normals, _, _ = TinySurface.got[-1]
+    assert points.shape == normals.shape == (64, 3) and (np.abs(normals).max(1) > 0.9999).all()
+    assert info["normals_source"] == "surface" and info["samples"] == 1
+    assert (backend.describe()["points"], backend.describe()["samples"]) == ("surface", 1)
 
 
 def test_normals_the_client_sends_are_used_as_they_are(tiny):

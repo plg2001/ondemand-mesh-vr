@@ -110,6 +110,9 @@ def test_clouds_without_faces_are_left_to_the_estimate(xyz):
     assert surface.surface_cloud(xyz.astype(np.float32)) is None
 
 
-def test_only_meshanything_asks_for_it():
-    wants = {name: get_wrapper_class(name).wants_surface for name in ("meshanything", "fastmesh", "treemeshgpt", "meshinpainting_pc")}
-    assert wants == {"meshanything": True, "fastmesh": False, "treemeshgpt": False, "meshinpainting_pc": False}
+def test_who_asks_for_it_and_who_races():
+    """MeshInPainting from points takes the same encoder's input; her generate() makes one object at a time."""
+    wants = {name: (get_wrapper_class(name).wants_surface, get_wrapper_class(name).races)
+             for name in ("meshanything", "meshinpainting_pc", "fastmesh", "treemeshgpt")}
+    assert wants == {"meshanything": (True, True), "meshinpainting_pc": (True, False), "fastmesh": (False, False),
+                     "treemeshgpt": (False, False)}

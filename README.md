@@ -1268,6 +1268,14 @@ On the six-plus-six objects of `demo_room` (GT 1030, 180 s limit) it finishes 9 
 0.17 (0.24 from 8192 true points and normals). FastMesh on the CPU finishes 12 of 12 in 52-254 s with 0.60;
 MeshAnything V2 on the GPU finishes only the box. The wrapper produces the same tokens as the author's pipeline.
 
+Since 21 December 2026 the server gives it the same input as MeshAnything V2 (section 8: 8192 points spread on the faces
+found in the headset's cloud, one sample) and stops a sequence at the longest of her training, `max_token` in `args.yaml`
+(1790 tokens: her Llama has 2048 positions). Before, the monitor, the bench and the trash can ran to 10,083 tokens, 70 s
+each on the RTX 3090. Mean F-score of the room 0.14 -> 0.24 (GT 1030). Even given clouds made exactly as in her training
+(her dataset's processing and her `point_cloud_from_mesh`) it stays between 0.05 and 0.38 on most objects: as her README
+says, point-cloud conditioning did not improve on the sketches. Her training normals point inwards on half of the faces,
+because her dataset sorts the vertices of every face.
+
 ## Notes and known limits
 
 - **Windows and VRAM**: with the driver's "CUDA Sysmem Fallback Policy" (on by default), allocations beyond the VRAM
