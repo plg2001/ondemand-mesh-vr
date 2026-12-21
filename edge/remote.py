@@ -4,9 +4,11 @@
         --backend model --model meshinpainting --batch 12
 
 The options are edge.server's: this module takes its place in the commands that start it (quest.py --edge-ssh,
-EdgeControl's «PC remoto»). One ssh process does everything: it updates the repository there (git pull, if it can),
-runs docker/serve.sh, which starts edge.server in the container, and carries the tunnel to its port. Only this PC needs
-to reach the other one (a VPN is enough): the headset asks this PC, over Wi-Fi or the cable, as always.
+EdgeControl's «PC remoto»). A first ssh updates the repository there, as one would by hand (cd there && git pull --ff-only
+&& git log --oneline -1: the commit it runs is printed, and shown on the headset's loading screen; a pull that fails is
+said, and its files are used as they are). Then one ssh process does the rest: it runs docker/serve.sh, which starts
+edge.server in the container, and carries the tunnel to its port. Only this PC needs to reach the other one (a VPN is
+enough): the headset asks this PC, over Wi-Fi or the cable, as always.
 
 This PC's port is taken at once by StartupStatus (/health 503 "starting"), so that the headset shows what is going on
 while ssh connects; when the server there answers, the same listening socket relays every connection to the tunnel. It
@@ -76,22 +78,49 @@ def ssh_program() -> str:
     return found
 
 
+PULL_TIMEOUT_S = 90  # a GitHub that does not answer must not hold the start for ever
+SSH_FAILED = 255     # ssh's own exit code: no connection, or the password refused
+COMMIT = "[commit] "  # the line of pull_command with `git log --oneline -1`
+
+
+def pull_command(folder: str) -> str:
+    """The update of the repository there, before its server starts: what one would type by hand (cd there, git pull
+    --ff-only, git log --oneline -1). The commit is printed also when the pull fails, and the pull's exit code is kept."""
+    return (f"cd {shlex.quote(folder)} && {{ timeout {PULL_TIMEOUT_S} git pull --ff-only </dev/null 2>&1; pulled=$?; "
+            f"printf '{COMMIT}%s\\n' \"$(git log --oneline -1 2>/dev/null)\"; exit $pulled; }}")
+
+
 def remote_command(folder: str, port: int, server_args: list[str]) -> str:
-    """What the shell there runs; the pull may fail (no network, local changes): the files are used as they are."""
-    return (f"cd {shlex.quote(folder)} && {{ timeout 20 git pull -q --ff-only </dev/null || "
-            f"echo '[remote] git pull skipped: the files there are used as they are'; }} && "
+    """What the shell there runs to serve (pull_command has updated the repository just before)."""
+    return (f"cd {shlex.quote(folder)} && "
             f"{{ [ -f docker/serve.sh ] || {{ echo '[remote] docker/serve.sh is missing there: that repository is older than "
             f"this one (push from this PC, git pull there)' >&2; exit 5; }}; }} && "
             f"exec bash docker/serve.sh {port} " + " ".join(shlex.quote(a) for a in server_args))
 
 
-def ssh_command(target: str, local_port: int, remote_port: int, command: str, password: bool) -> list[str]:
+def ssh_command(target: str, local_port: Optional[int], remote_port: Optional[int], command: str, password: bool) -> list[str]:
+    """ssh running command there; with local_port, the tunnel from this PC's local_port to remote_port there."""
     options = ["ExitOnForwardFailure=yes", "ConnectTimeout=15", "ServerAliveInterval=5", "ServerAliveCountMax=3",
                "StrictHostKeyChecking=accept-new", "NumberOfPasswordPrompts=1"]
     if not password:
         options.append("BatchMode=yes")  # a key, or an error: never a question nobody can answer
-    return [ssh_program(), "-T", *[x for o in options for x in ("-o", o)],
-            "-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}", target, command]
+    tunnel = ["-L", f"127.0.0.1:{local_port}:127.0.0.1:{remote_port}"] if local_port is not None else []
+    return [ssh_program(), "-T", *[x for o in options for x in ("-o", o)], *tunnel, target, command]
+
+
+def pull(target: str, folder: str, env: dict, password: bool) -> tuple[int, str, str]:
+    """git pull in the repository there: (exit code, the commit it is at, what git said). Exit code 255 = ssh failed."""
+    flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+    try:
+        r = subprocess.run(ssh_command(target, None, None, pull_command(folder), password), env=env, capture_output=True,
+                           stdin=subprocess.DEVNULL, timeout=PULL_TIMEOUT_S + 30, **flags)
+    except subprocess.TimeoutExpired:
+        return SSH_FAILED, "", f"no answer from {target} in {PULL_TIMEOUT_S + 30} s"
+    lines = [line.strip() for line in r.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+    commit = next((line[len(COMMIT):].strip() for line in lines if line.startswith(COMMIT.strip())), "")
+    said = "\n".join([line for line in lines if not line.startswith(COMMIT.strip())] +
+                     [r.stderr.decode("utf-8", "replace").strip()]).strip()
+    return r.returncode, commit, said
 
 
 def askpass(folder: Path, password: str) -> dict:
@@ -249,12 +278,10 @@ def main(argv=None) -> int:
               f"running?", file=sys.stderr)
         return 1
     missing = only_here()
-    status.begin("ssh", f"SSH {target}" + (f" · {len(missing)} files not on GitHub" if missing else ""))
     local, remote = free_port(), args.port + REMOTE_PORT_SHIFT if args.port + REMOTE_PORT_SHIFT < 65536 else args.port
     if args.save_meshes is not None:
         server_args = [*server_args, "--save-meshes", REMOTE_MESHES]
     base = f"http://127.0.0.1:{local}"
-    print(f"[edge] SSH to {target}: edge.server in Docker there, {args.host}:{args.port} here", flush=True)
     if missing:
         print("[edge] the other PC runs the code on GitHub, without this PC's " + ", ".join(missing[:4])
               + (f" and {len(missing) - 4} more" if len(missing) > 4 else ""), flush=True)
@@ -262,6 +289,26 @@ def main(argv=None) -> int:
     with tempfile.TemporaryDirectory(prefix="edge_remote_") as tmp:
         env = {**os.environ, **(askpass(Path(tmp), password) if password else {})}
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        # 1. the code there brought up to date, as by hand: cd, git pull --ff-only, git log --oneline -1
+        status.begin("pull", f"git pull · {target}")
+        print(f"[edge] git pull --ff-only in {folder} on {target}...", flush=True)
+        code, commit, said = pull(target, folder, env, bool(password))
+        for line in said.splitlines():
+            print(f"[remote] {line}", flush=True)
+        if code == SSH_FAILED or not commit:  # no connection, password refused, or no repository there
+            print(f"[edge] cannot reach the repository {folder} on {target} (exit code {code}): "
+                  f"{said.splitlines()[-1] if said else 'no answer'}", file=sys.stderr, flush=True)
+            status.close()
+            return 1
+        if code == 0:
+            print(f"[edge] the other PC is up to date: {commit}", flush=True)
+        else:  # no network there, local changes, a history that does not follow GitHub's: its files as they are
+            print(f"[edge] git pull failed there (exit code {code}): its server runs {commit}, not GitHub's latest",
+                  file=sys.stderr, flush=True)
+        status.advance(text=f"git pull · {commit}" if code == 0 else f"git pull FAILED · runs {commit}")
+        # 2. its server, through the tunnel
+        status.begin("ssh", f"SSH {target}" + (f" · {len(missing)} files not on GitHub" if missing else ""))
+        print(f"[edge] SSH to {target}: edge.server in Docker there, {args.host}:{args.port} here", flush=True)
         ssh = subprocess.Popen(ssh_command(target, local, remote, remote_command(folder, remote, server_args), bool(password)),
                                stdin=subprocess.PIPE, env=env, **flags)
         try:

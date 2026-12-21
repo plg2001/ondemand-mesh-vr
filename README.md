@@ -305,8 +305,11 @@ The profiler reads the GPU's energy through NVML (if the card provides it); the 
    and its loading screen shows the start. The log and the meshes are copied here during the session; when the server is
    stopped, or the connection is lost, the container stops. From a terminal: `quest.py --edge-ssh user@address:/folder
    session wifi --server-args "..."`. That PC must hold the repository (with `docker/serve.sh`), the weights and the scene: `docker/README.md`.
-   It updates itself from GitHub at each start, so it runs the code that was pushed: when the server's files here are not
-   the same (not committed, or not pushed), the first step of the start says how many and the console names them.
+   It updates itself from GitHub at each start, so it runs the code that was pushed: before the server, a first SSH
+   connection runs there `cd <folder> && git pull --ff-only && git log --oneline -1`; the console and the headset's loading
+   screen («git pull · <commit>») name the commit it runs, a pull that fails is said (its files are then used as they are),
+   and no connection or no repository there stops the start. When the server's files here are not the same (not
+   committed, or not pushed), the SSH step of the start says how many and the console names them.
 
 ## 8. On-demand prototype: Edge server + Unity client
 

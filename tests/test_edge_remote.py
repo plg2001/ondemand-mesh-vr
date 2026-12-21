@@ -22,8 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 FAKE_SSH = '''
 import os, shlex, subprocess, sys
 args = sys.argv[1:]
-local = args[args.index("-L") + 1].split(":")[1]
 command = args[-1]
+if "-L" not in args:  # the update before the server: what git would say there
+    open(r"{pulled}", "w").write(command)
+    print("Updating 1111111..2222222")
+    print("Fast-forward")
+    print("[commit] 2222222 The commit on GitHub")
+    sys.exit(0)
+local = args[args.index("-L") + 1].split(":")[1]
 line = sys.stdin.readline().rstrip("\\n")
 open(r"{seen}", "w").write(line + "\\n" + command + "\\n" + " ".join(args[:-1]))
 server = shlex.split(command.split("exec bash docker/serve.sh ")[1])[1:]
@@ -72,12 +78,16 @@ def test_server_options_reach_the_other_pc_quoted():
     with_password = remote.ssh_command("me@pc", 5000, 18000, command, True)
     assert "BatchMode=yes" not in with_password and "BatchMode=yes" in remote.ssh_command("me@pc", 5000, 18000, command, False)
     assert with_password[-2:] == ["me@pc", command] and "127.0.0.1:5000:127.0.0.1:18000" in with_password
+    pull = remote.pull_command(args.ssh[1])  # as by hand: cd there && git pull --ff-only && git log --oneline -1
+    assert pull.startswith("cd '/my repo' && ") and "git pull --ff-only" in pull and "git log --oneline -1" in pull
+    assert "-L" not in remote.ssh_command("me@pc", None, None, pull, True)  # no tunnel for the update
 
 
 def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
     seen, there, here, log = tmp_path / "seen.txt", tmp_path / "there", tmp_path / "here", tmp_path / "log" / "edge.csv"
+    pulled = tmp_path / "pulled.txt"
     fake = tmp_path / "fake_ssh.py"
-    fake.write_text(FAKE_SSH.format(seen=seen, there=there, root=ROOT), encoding="utf-8")
+    fake.write_text(FAKE_SSH.format(seen=seen, there=there, root=ROOT, pulled=pulled), encoding="utf-8")
     run = tmp_path / "run.py"  # edge.remote with the fake ssh in place of the real one
     run.write_text("import sys\nfrom edge import remote\nreal = remote.ssh_command\n"
                    f"remote.ssh_command = lambda *a: [sys.executable, r'{fake}', *real(*a)[1:]]\n"
@@ -90,15 +100,22 @@ def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
     try:
         base = f"http://127.0.0.1:{port}"
 
+        bodies = []
+
         def starting():  # before the server there exists this PC already answers 503 with what it is doing
             try:
                 get(f"{base}/health")
                 return False
             except urllib.error.HTTPError as e:
                 body = json.loads(e.read())
+                bodies.append(body)
                 return e.code == 503 and body["status"] == "starting" and body["phase"] == "ssh"
 
         assert wait_until(starting, 20)
+        # first the code there was brought up to date: the headset's loading screen names the commit it runs
+        assert pulled.read_text().startswith("cd /repo && ") and "git pull --ff-only" in pulled.read_text()
+        assert {"phase": "pull", "text": "git pull · 2222222 The commit on GitHub"} in \
+            [{k: s[k] for k in ("phase", "text")} for s in bodies[-1]["steps"]]
         assert wait_until(lambda: json.loads(get(f"{base}/health"))["status"] == "ok")
         points = np.random.default_rng(0).random((200, 3), dtype=np.float32)
         request = urllib.request.Request(f"{base}/reconstruct?object_id=box_01", data=points.tobytes(), method="POST")
@@ -190,6 +207,36 @@ def test_an_older_repository_there_says_so(tmp_path):
     folder = tmp_path.as_posix()
     r = subprocess.run([BASH, "-c", remote.remote_command(folder, 18000, [])], capture_output=True, text=True, stdin=subprocess.DEVNULL)
     assert r.returncode == 5 and "docker/serve.sh is missing" in r.stderr, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(BASH is None or "system32" in BASH.lower() or shutil.which("git") is None, reason="needs a POSIX bash and git")
+def test_the_repository_there_is_pulled_and_its_commit_named(tmp_path, monkeypatch):
+    """The update before the server, on real repositories (bash in place of ssh): GitHub's new commit arrives and is
+    named; a history there that cannot be fast-forwarded is said, with the commit its server will run."""
+    def git(cwd, *args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, check=True,
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL).stdout.strip()
+
+    github, there = tmp_path / "github", tmp_path / "there"
+    github.mkdir()
+    git(github, "init", "-q")
+    (github / "a.txt").write_text("1\n", encoding="utf-8")
+    git(github, "add", ".")
+    git(github, "commit", "-q", "-m", "first")
+    git(tmp_path, "clone", "-q", str(github), str(there))
+    (github / "a.txt").write_text("2\n", encoding="utf-8")
+    git(github, "commit", "-q", "-am", "pushed from the other PC")
+    monkeypatch.setattr(remote, "ssh_command", lambda target, local, port, command, password: [BASH, "-c", command])
+    code, commit, said = remote.pull("me@pc", there.as_posix(), dict(os.environ), False)
+    assert code == 0 and commit == git(there, "log", "--oneline", "-1") and commit.endswith("pushed from the other PC"), said
+    (there / "a.txt").write_text("3\n", encoding="utf-8")
+    git(there, "commit", "-q", "-am", "made there")
+    (github / "a.txt").write_text("4\n", encoding="utf-8")
+    git(github, "commit", "-q", "-am", "and here")
+    code, commit, said = remote.pull("me@pc", there.as_posix(), dict(os.environ), False)
+    assert code != 0 and commit.endswith("made there") and said, said  # git said why; its server runs this commit
+    code, commit, said = remote.pull("me@pc", (tmp_path / "nowhere").as_posix(), dict(os.environ), False)
+    assert code != 0 and commit == ""  # no repository there: main() stops before starting anything
 
 
 @pytest.mark.skipif(BASH is None or "system32" in BASH.lower(), reason="needs a POSIX bash")
