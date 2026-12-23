@@ -1,0 +1,1 @@
+timestamp,request_id,source,object_id,status,backend,model,points_in,bytes_in,bytes_out,vertices,triangles,queue_ms,preprocess_ms,inference_ms,postprocess_ms,export_ms,server_ms,decode_steps,detail,client,user_agent,quality_ms,fscore,precision,recall,chamfer_l2,mesh_file,t_epoch,batch_mean,batch_max,encoder_ms,prefill_ms,decode_ms,tokens,first_triangle_ms

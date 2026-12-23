@@ -966,12 +966,13 @@ headset, **72 frames per second (median; 57-73) while it generates**, 111-112 ms
 tokens 1.8 s from nothing, 2.5 s after 42 tokens of the Edge's, 9.7 s after 775 (they are fed again). Not tried yet: a whole room,
 and a Wi-Fi that really drops.
 
-With MeshPad, in Unity on this PC only (22 December, `benchmarks/results/riserva_meshpad_20261222`, up to five objects, the server
+With MeshPad, in Unity on this PC (22 December, `benchmarks/results/riserva_meshpad_20261222`, up to five objects, the server
 killed or made silent 3 s after the first request): the headset's side goes on 2.4-3.1 s after its turn, 153-181 ms per pass, 71
 frames per second, 1350 MB of weights. Box, lamp, table and bench are the server's, triangle for triangle. The chair is not (217
 triangles against 219): at its token 931 the speculator has two choices almost equal (8.178 and 8.164), and the server, in fp16, takes
-the other one; the headset's is what PyTorch gives in fp32. Not tried on a headset yet: there MeshPad's pass took 180-285 ms
-(section 9.2), so its reserve should be about half as fast as MeshInPainting's.
+the other one; the headset's is what PyTorch gives in fp32. On the Quest 2 (23 December, the server on an RTX 3090, stopped after
+2 s): the headset finished the box in 22.5 s, 236 ms per pass, twice MeshInPainting's, at **72 frames per second**, 33-50 in the
+5 s of each object's first pass.
 
 ### 9.3d The encoder on the Edge, the decoder on the headset (split)
 
@@ -998,6 +999,10 @@ The whole room on the Quest 2 (14 December, MeshInPainting; the Edge is a GT 103
 
 With the Edge the sketches are encoded before the app opens (about 1.8 s each): not in these times. On the 11 objects in common
 the headset takes 306 and 301 s: moving the encoder removes the wait at the start, it does not make the generation faster.
+
+MeshPad the same way (23 December, the Edge on an RTX 3090, three objects): cylinder and box 23 s each, the bench 92 s (899
+tokens), 236-264 ms per pass; tokens, triangles and F-scores are those of the Edge's own meshes. 72 frames per second, but
+for the 6-7 s of the warm-up and of each object's first pass (median 45, 37 at the lowest).
 
 Also since 14 December, whenever a model runs on the headset: the app asks for fast CPU clocks while it works (`HeadsetPower`,
 XR_EXT_performance_settings: level 5 throughout, 125 ms per pass instead of 124-166), the meshes of MeshPad and MeshInPainting
@@ -1042,8 +1047,9 @@ The 12 objects of `demo_room` on the GT 1030, all asked for at once as the app d
 
 "One at a time" is the run of 20 December, its waits computed from each object's time in the same order. With twelve objects
 the last four wait for one of the eight places, and the short ones pay for the company: the box is ready after 44 s instead of
-25. With three (lamp, monitor, laptop) each is ready in 15-21 s, against 20-32 s alone in the authors' loop. Not measured yet
-on the RTX 3090, nor seen on the headset (the app does not change).
+25. With three (lamp, monitor, laptop) each is ready in 15-21 s, against 20-32 s alone in the authors' loop. On the Quest 2 with
+the server on an RTX 3090 (23 December): all twelve 37.5 s after the first request, against 104 s one at a time on 20 December,
+each one's first piece after 0.2-0.4 s, median F-score 0.64 (0.66), 72 frames per second.
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

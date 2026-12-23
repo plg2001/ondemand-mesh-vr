@@ -1,0 +1,30 @@
+{
+  "label": "",
+  "link": "wifi",
+  "server_url": "http://192.168.1.29:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1797681240.9860811,
+  "ended_pc": 1797681404.1126642,
+  "clock_offset_s": {
+    "start": 17.307,
+    "end": 17.312
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshpad --time-budget-s 300 --batch 12",
+  "app_restarted": true,
+  "fps_rows": 163,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "server": {
+    "label": "MeshPad",
+    "backend": "model",
+    "model": "meshpad",
+    "variant": null,
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce GT 1030",
+    "precision": "fp16",
+    "budget_s": 300.0,
+    "objects": "all"
+  }
+}

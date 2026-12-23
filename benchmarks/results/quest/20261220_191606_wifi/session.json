@@ -1,0 +1,36 @@
+{
+  "label": "",
+  "link": "wifi",
+  "server_url": "http://192.168.1.34:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1797790581.7269933,
+  "ended_pc": 1797790715.011861,
+  "clock_offset_s": {
+    "start": 19.629,
+    "end": 19.635
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model fastmesh --time-budget-s 300",
+  "app_restarted": true,
+  "fps_rows": 141,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "server": {
+    "label": "FastMesh",
+    "backend": "model",
+    "model": "fastmesh",
+    "variant": "V1K",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 3090",
+    "precision": "fp16-full",
+    "points": "raw",
+    "budget_s": 300.0,
+    "objects": "all"
+  },
+  "server_remote": true,
+  "server_clock_offset_s": {
+    "start": 18.4,
+    "end": 18.396
+  }
+}

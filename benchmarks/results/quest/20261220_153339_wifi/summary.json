@@ -1,0 +1,94 @@
+{
+ "session": "20261220_153339_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshanything",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-20T15:33:52",
+ "duration_s": 232.32531642913818,
+ "ready_s": null,
+ "first_s": 0.1738,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "reserve": null,
+ "objects": [
+  {
+   "id": "lamp_01",
+   "by": "edge",
+   "seconds": 41.741,
+   "first_s": 0.22190000000000001,
+   "tokens": null,
+   "steps": 7607,
+   "step_ms": null,
+   "triangles": 1306,
+   "fscore": 0.7115,
+   "mesh": "meshes/24dad4b8_lamp_01.glb"
+  },
+  {
+   "id": "monitor_01",
+   "by": "edge",
+   "seconds": 17.1907,
+   "first_s": 0.30569999999999997,
+   "tokens": null,
+   "steps": 3372,
+   "step_ms": null,
+   "triangles": 689,
+   "fscore": 0.4893,
+   "mesh": "meshes/2e2497b4_monitor_01.glb"
+  },
+  {
+   "id": "bookcase_01",
+   "by": "edge",
+   "seconds": 39.988099999999996,
+   "first_s": 0.1956,
+   "tokens": null,
+   "steps": 7305,
+   "step_ms": null,
+   "triangles": 1094,
+   "fscore": 0.2282,
+   "mesh": "meshes/2c3e2ac2_bookcase_01.glb"
+  },
+  {
+   "id": "trashcan_01",
+   "by": "edge",
+   "seconds": 60.1181,
+   "first_s": 0.1388,
+   "tokens": null,
+   "steps": 10082,
+   "step_ms": null,
+   "triangles": 1798,
+   "fscore": 0.6912,
+   "mesh": "meshes/666ab64d_trashcan_01.glb"
+  },
+  {
+   "id": "roundtable_01",
+   "by": "edge",
+   "seconds": 60.2006,
+   "first_s": 0.152,
+   "tokens": null,
+   "steps": 10082,
+   "step_ms": null,
+   "triangles": 1668,
+   "fscore": 0.5291,
+   "mesh": "meshes/cc7f4c9b_roundtable_01.glb"
+  },
+  {
+   "id": "box_01",
+   "by": "edge",
+   "seconds": 7.228800000000001,
+   "first_s": 0.1255,
+   "tokens": null,
+   "steps": 1440,
+   "step_ms": null,
+   "triangles": 340,
+   "fscore": 0.7011,
+   "mesh": "meshes/5551b68f_box_01.glb"
+  }
+ ]
+}

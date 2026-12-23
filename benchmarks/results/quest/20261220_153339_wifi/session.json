@@ -1,0 +1,35 @@
+{
+  "label": "",
+  "link": "wifi",
+  "server_url": "http://192.168.1.34:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1797777232.8616629,
+  "ended_pc": 1797777465.1869793,
+  "clock_offset_s": {
+    "start": 19.215,
+    "end": 19.222
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshanything --time-budget-s 300",
+  "app_restarted": true,
+  "fps_rows": 234,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "server": {
+    "label": "MeshAnything V2",
+    "backend": "model",
+    "model": "meshanything",
+    "variant": "default",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 3090",
+    "precision": "fp16-full",
+    "budget_s": 300.0,
+    "objects": "all"
+  },
+  "server_remote": true,
+  "server_clock_offset_s": {
+    "start": 18.313,
+    "end": 18.318
+  }
+}

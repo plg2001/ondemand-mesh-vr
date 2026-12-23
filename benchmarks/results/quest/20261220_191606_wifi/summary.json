@@ -1,0 +1,106 @@
+{
+ "session": "20261220_191606_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "fastmesh",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-20T19:16:21",
+ "duration_s": 133.2848677635193,
+ "ready_s": null,
+ "first_s": 1.5041,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "reserve": null,
+ "objects": [
+  {
+   "id": "monitor_01",
+   "by": "edge",
+   "seconds": 11.0852,
+   "first_s": 1.5041,
+   "tokens": null,
+   "steps": 1457,
+   "step_ms": null,
+   "triangles": 8062,
+   "fscore": 0.7288,
+   "mesh": "meshes/94415d7b_monitor_01.glb"
+  },
+  {
+   "id": "trashcan_01",
+   "by": "edge",
+   "seconds": 7.578,
+   "first_s": 2.5641,
+   "tokens": null,
+   "steps": 736,
+   "step_ms": null,
+   "triangles": 2684,
+   "fscore": 0.5802,
+   "mesh": "meshes/0eeb4a91_trashcan_01.glb"
+  },
+  {
+   "id": "chair_01",
+   "by": "edge",
+   "seconds": 8.0091,
+   "first_s": 2.6754000000000002,
+   "tokens": null,
+   "steps": 807,
+   "step_ms": null,
+   "triangles": 4121,
+   "fscore": 0.6726,
+   "mesh": "meshes/7e3f8ea9_chair_01.glb"
+  },
+  {
+   "id": "microwave_01",
+   "by": "edge",
+   "seconds": 11.4993,
+   "first_s": 1.3500999999999999,
+   "tokens": null,
+   "steps": 1513,
+   "step_ms": null,
+   "triangles": 6344,
+   "fscore": 0.2535,
+   "mesh": "meshes/4ff57336_microwave_01.glb"
+  },
+  {
+   "id": "bench_01",
+   "by": "edge",
+   "seconds": 8.4032,
+   "first_s": 0.1569,
+   "tokens": null,
+   "steps": 1329,
+   "step_ms": null,
+   "triangles": 8028,
+   "fscore": 0.621,
+   "mesh": "meshes/88af0a84_bench_01.glb"
+  },
+  {
+   "id": "roundtable_01",
+   "by": "edge",
+   "seconds": 11.991200000000001,
+   "first_s": 1.9672,
+   "tokens": null,
+   "steps": 1270,
+   "step_ms": null,
+   "triangles": 8471,
+   "fscore": 0.7159,
+   "mesh": "meshes/93614b35_roundtable_01.glb"
+  },
+  {
+   "id": "cylinder_01",
+   "by": "edge",
+   "seconds": 3.9831999999999996,
+   "first_s": 0.11270000000000001,
+   "tokens": null,
+   "steps": 583,
+   "step_ms": null,
+   "triangles": 1929,
+   "fscore": 0.413,
+   "mesh": "meshes/00ca18b5_cylinder_01.glb"
+  }
+ ]
+}

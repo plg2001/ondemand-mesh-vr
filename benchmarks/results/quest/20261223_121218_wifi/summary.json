@@ -1,0 +1,68 @@
+{
+ "session": "20261223_121218_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshpad",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-23T12:12:29",
+ "duration_s": 150.12560653686523,
+ "ready_s": 12.14,
+ "first_s": 29.9206,
+ "app_rss_mb": 2144.0,
+ "job_threads": 2,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 48.5
+ },
+ "reserve": {
+  "split": true,
+  "finished": 0,
+  "made": 3,
+  "restart_s": null,
+  "fps_median": 71.0
+ },
+ "objects": [
+  {
+   "id": "cylinder_01",
+   "by": "reserve",
+   "edge_tokens": 0,
+   "seconds": 23.3796,
+   "first_s": 6.1396999999999995,
+   "tokens": 216,
+   "steps": 79,
+   "step_ms": 236.2,
+   "triangles": 46,
+   "fscore": 0.03814344692005242,
+   "mesh": "meshes/20261223_121325_cylinder_01_a1.obj"
+  },
+  {
+   "id": "box_01",
+   "by": "reserve",
+   "edge_tokens": 0,
+   "seconds": 46.7234,
+   "first_s": 29.9206,
+   "tokens": 202,
+   "steps": 75,
+   "step_ms": 237.6,
+   "triangles": 37,
+   "fscore": 0.7409094893673754,
+   "mesh": "meshes/20261223_121348_box_01_a1.obj"
+  },
+  {
+   "id": "bench_01",
+   "by": "reserve",
+   "edge_tokens": 0,
+   "seconds": 138.367,
+   "first_s": 53.4526,
+   "tokens": 899,
+   "steps": 336,
+   "step_ms": 263.7,
+   "triangles": 168,
+   "fscore": 0.6911329626286334,
+   "mesh": "meshes/20261223_121520_bench_01_a1.obj"
+  }
+ ]
+}

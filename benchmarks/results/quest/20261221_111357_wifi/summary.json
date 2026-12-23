@@ -1,0 +1,106 @@
+{
+ "session": "20261221_111357_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshinpainting_pc",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-21T11:14:11",
+ "duration_s": 153.65702056884766,
+ "ready_s": null,
+ "first_s": 0.09659999999999999,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "reserve": null,
+ "objects": [
+  {
+   "id": "lamp_01",
+   "by": "edge",
+   "seconds": 1.1613,
+   "first_s": 0.36510000000000004,
+   "tokens": 221,
+   "steps": 85,
+   "step_ms": null,
+   "triangles": 20,
+   "fscore": 0.4254,
+   "mesh": "meshes/e71bff88_lamp_01.glb"
+  },
+  {
+   "id": "laptop_01",
+   "by": "edge",
+   "seconds": 0.7495,
+   "first_s": 0.09659999999999999,
+   "tokens": 139,
+   "steps": 51,
+   "step_ms": null,
+   "triangles": 26,
+   "fscore": 0.0913,
+   "mesh": "meshes/df975a0d_laptop_01.glb"
+  },
+  {
+   "id": "monitor_01",
+   "by": "edge",
+   "seconds": 70.09089999999999,
+   "first_s": 0.0837,
+   "tokens": 10081,
+   "steps": 4059,
+   "step_ms": null,
+   "triangles": 50,
+   "fscore": 0.0118,
+   "mesh": "meshes/9508c8e9_monitor_01.glb"
+  },
+  {
+   "id": "bookcase_01",
+   "by": "edge",
+   "seconds": 5.4575,
+   "first_s": 0.0829,
+   "tokens": 1217,
+   "steps": 483,
+   "step_ms": null,
+   "triangles": 13,
+   "fscore": 0.0203,
+   "mesh": "meshes/ba46f9d4_bookcase_01.glb"
+  },
+  {
+   "id": "trashcan_01",
+   "by": "edge",
+   "seconds": 70.9699,
+   "first_s": 2.6175,
+   "tokens": 10081,
+   "steps": 4020,
+   "step_ms": null,
+   "triangles": 55,
+   "fscore": 0.0504,
+   "mesh": "meshes/32c81abd_trashcan_01.glb"
+  },
+  {
+   "id": "microwave_01",
+   "by": "edge",
+   "seconds": 1.1436,
+   "first_s": 0.0974,
+   "tokens": 227,
+   "steps": 85,
+   "step_ms": null,
+   "triangles": 18,
+   "fscore": 0.0058,
+   "mesh": "meshes/e3fc4f32_microwave_01.glb"
+  },
+  {
+   "id": "table_01",
+   "by": "edge",
+   "seconds": 2.7723,
+   "first_s": 0.0832,
+   "tokens": 631,
+   "steps": 245,
+   "step_ms": null,
+   "triangles": 39,
+   "fscore": 0.317,
+   "mesh": "meshes/5160dfa8_table_01.glb"
+  }
+ ]
+}

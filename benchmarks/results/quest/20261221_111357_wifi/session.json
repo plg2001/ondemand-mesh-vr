@@ -1,0 +1,36 @@
+{
+  "label": "",
+  "link": "wifi",
+  "server_url": "http://192.168.1.34:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1797848051.0792208,
+  "ended_pc": 1797848204.7362413,
+  "clock_offset_s": {
+    "start": 19.184,
+    "end": 19.191
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshinpainting_pc --time-budget-s 300",
+  "app_restarted": true,
+  "fps_rows": 161,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "server": {
+    "label": "MeshInPainting (points)",
+    "backend": "model",
+    "model": "meshinpainting_pc",
+    "variant": "spec_point_cloud_cong",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 3090",
+    "precision": "fp16-full",
+    "points": "raw",
+    "budget_s": 300.0,
+    "objects": "all"
+  },
+  "server_remote": true,
+  "server_clock_offset_s": {
+    "start": 19.012,
+    "end": 19.004
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "label": "",
+  "link": "wifi",
+  "server_url": "http://192.168.1.36:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1798019458.3852725,
+  "ended_pc": 1798019513.060976,
+  "clock_offset_s": {
+    "start": 21.477,
+    "end": 21.478
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshpad --time-budget-s 300 --batch 3 --objects box_01,bench_01,cylinder_01",
+  "app_restarted": true,
+  "fps_rows": 52,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "reserve": {
+    "model": "meshpad",
+    "package": "ondevice/meshpad",
+    "reserve": true,
+    "split": true,
+    "encoder": "edge",
+    "backend": "cpu",
+    "precision": "fp32",
+    "frame_ms": 4,
+    "speculator": true,
+    "sync_readback": false,
+    "max_new_tokens": 4000,
+    "time_budget_s": 300.0,
+    "attempts": 3,
+    "seed": 0,
+    "scene": "demo_room",
+    "objects": [
+      "box_01",
+      "bench_01",
+      "cylinder_01"
+    ],
+    "all_objects": true
+  },
+  "server": {
+    "label": "MeshPad",
+    "backend": "model",
+    "model": "meshpad",
+    "variant": null,
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce RTX 3090",
+    "precision": "fp16",
+    "budget_s": 300.0,
+    "objects": [
+      "bench_01",
+      "box_01",
+      "cylinder_01"
+    ]
+  },
+  "server_remote": true,
+  "server_clock_offset_s": {
+    "start": 21.415,
+    "end": 21.413
+  }
+}

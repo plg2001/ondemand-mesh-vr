@@ -1,0 +1,26 @@
+{"t": 1797848072.295, "object": "lamp_01", "event": "requested", "where": "edge"}
+{"t": 1797848072.661, "object": "lamp_01", "event": "first", "first_s": 0.36}
+{"t": 1797848073.93, "object": "lamp_01", "event": "done", "seconds": 1.2, "triangles": 20, "view_s": 1.6}
+{"t": 1797848073.931, "object": "lamp_01", "event": "done", "view_s": 1.635}
+{"t": 1797848073.946, "object": "laptop_01", "event": "requested", "where": "edge"}
+{"t": 1797848074.043, "object": "laptop_01", "event": "first", "first_s": 0.1}
+{"t": 1797848074.697, "object": "laptop_01", "event": "done", "seconds": 0.7, "triangles": 26, "view_s": 2.4}
+{"t": 1797848074.697, "object": "laptop_01", "event": "done", "view_s": 2.402}
+{"t": 1797848074.806, "object": "monitor_01", "event": "requested", "where": "edge"}
+{"t": 1797848074.89, "object": "monitor_01", "event": "first", "first_s": 0.08}
+{"t": 1797848144.898, "object": "monitor_01", "event": "done", "seconds": 70.1, "triangles": 50, "view_s": 72.6}
+{"t": 1797848144.899, "object": "monitor_01", "event": "done", "view_s": 72.603}
+{"t": 1797848144.979, "object": "bookcase_01", "event": "requested", "where": "edge"}
+{"t": 1797848145.062, "object": "bookcase_01", "event": "first", "first_s": 0.08}
+{"t": 1797848150.438, "object": "bookcase_01", "event": "done", "seconds": 5.5, "triangles": 13, "view_s": 78.1}
+{"t": 1797848150.439, "object": "bookcase_01", "event": "done", "view_s": 78.143}
+{"t": 1797848150.546, "object": "trashcan_01", "event": "requested", "where": "edge"}
+{"t": 1797848153.164, "object": "trashcan_01", "event": "first", "first_s": 2.62}
+{"t": 1797848221.518, "object": "trashcan_01", "event": "done", "seconds": 70.9, "triangles": 55, "view_s": 76.1}
+{"t": 1797848221.52, "object": "trashcan_01", "event": "done", "view_s": 76.094}
+{"t": 1797848221.594, "object": "microwave_01", "event": "requested", "where": "edge"}
+{"t": 1797848221.692, "object": "microwave_01", "event": "first", "first_s": 0.1}
+{"t": 1797848222.739, "object": "microwave_01", "event": "done", "seconds": 1.1, "triangles": 18, "view_s": 10.7}
+{"t": 1797848222.74, "object": "microwave_01", "event": "done", "view_s": 10.724}
+{"t": 1797848222.82, "object": "table_01", "event": "requested", "where": "edge"}
+{"t": 1797848222.903, "object": "table_01", "event": "first", "first_s": 0.08}

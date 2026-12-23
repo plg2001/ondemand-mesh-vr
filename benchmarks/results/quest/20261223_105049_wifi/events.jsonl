@@ -1,0 +1,28 @@
+{"t": 1798019496.931, "object": "bench_01", "event": "requested", "where": "headset"}
+{"t": 1798019506.321, "object": "bench_01", "event": "generating", "seconds": 9.4, "tokens": 1, "steps": 1}
+{"t": 1798019506.622, "object": "bench_01", "event": "resumed", "restart_s": 9.69}
+{"t": 1798019507.261, "object": "bench_01", "event": "first", "first_s": 10.33}
+{"t": 1798019507.542, "object": "bench_01", "event": "generating", "seconds": 10.6, "tokens": 13, "steps": 5}
+{"t": 1798019508.676, "object": "bench_01", "event": "generating", "seconds": 11.7, "tokens": 23, "steps": 9}
+{"t": 1798019509.867, "object": "bench_01", "event": "generating", "seconds": 12.9, "tokens": 35, "steps": 13}
+{"t": 1798019511.069, "object": "bench_01", "event": "generating", "seconds": 14.1, "tokens": 47, "steps": 17}
+{"t": 1798019512.211, "object": "bench_01", "event": "generating", "seconds": 15.3, "tokens": 57, "steps": 21}
+{"t": 1798019513.405, "object": "bench_01", "event": "generating", "seconds": 16.5, "tokens": 69, "steps": 25}
+{"t": 1798019514.532, "object": "bench_01", "event": "generating", "seconds": 17.6, "tokens": 79, "steps": 29}
+{"t": 1798019515.66, "object": "bench_01", "event": "generating", "seconds": 18.7, "tokens": 89, "steps": 33}
+{"t": 1798019516.792, "object": "bench_01", "event": "generating", "seconds": 19.9, "tokens": 99, "steps": 37}
+{"t": 1798019517.99, "object": "bench_01", "event": "generating", "seconds": 21.1, "tokens": 111, "steps": 41}
+{"t": 1798019519.111, "object": "bench_01", "event": "generating", "seconds": 22.2, "tokens": 121, "steps": 45}
+{"t": 1798019520.232, "object": "bench_01", "event": "generating", "seconds": 23.3, "tokens": 131, "steps": 49}
+{"t": 1798019521.348, "object": "bench_01", "event": "generating", "seconds": 24.4, "tokens": 141, "steps": 53}
+{"t": 1798019522.545, "object": "bench_01", "event": "generating", "seconds": 25.6, "tokens": 153, "steps": 57}
+{"t": 1798019523.75, "object": "bench_01", "event": "generating", "seconds": 26.8, "tokens": 165, "steps": 61}
+{"t": 1798019524.945, "object": "bench_01", "event": "generating", "seconds": 28.0, "tokens": 177, "steps": 65}
+{"t": 1798019526.152, "object": "bench_01", "event": "generating", "seconds": 29.2, "tokens": 189, "steps": 69}
+{"t": 1798019527.35, "object": "bench_01", "event": "generating", "seconds": 30.4, "tokens": 201, "steps": 73}
+{"t": 1798019528.48, "object": "bench_01", "event": "generating", "seconds": 31.5, "tokens": 211, "steps": 77}
+{"t": 1798019529.609, "object": "bench_01", "event": "generating", "seconds": 32.7, "tokens": 221, "steps": 81}
+{"t": 1798019530.816, "object": "bench_01", "event": "generating", "seconds": 33.9, "tokens": 233, "steps": 85}
+{"t": 1798019532.018, "object": "bench_01", "event": "generating", "seconds": 35.1, "tokens": 245, "steps": 89}
+{"t": 1798019533.163, "object": "bench_01", "event": "generating", "seconds": 36.2, "tokens": 255, "steps": 93}
+{"t": 1798019534.286, "object": "bench_01", "event": "generating", "seconds": 37.4, "tokens": 265, "steps": 97}

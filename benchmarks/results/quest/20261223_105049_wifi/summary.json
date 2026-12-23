@@ -1,0 +1,27 @@
+{
+ "session": "20261223_105049_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshpad",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-23T10:50:58",
+ "duration_s": 54.67570352554321,
+ "ready_s": 17.04,
+ "first_s": null,
+ "app_rss_mb": null,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 20.0
+ },
+ "reserve": {
+  "split": true,
+  "finished": 0,
+  "made": 0,
+  "restart_s": null,
+  "fps_median": null
+ },
+ "objects": []
+}

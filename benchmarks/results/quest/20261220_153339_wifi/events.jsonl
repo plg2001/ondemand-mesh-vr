@@ -1,0 +1,26 @@
+{"t": 1797777254.004, "object": "lamp_01", "event": "requested", "where": "edge"}
+{"t": 1797777254.227, "object": "lamp_01", "event": "first", "first_s": 0.22}
+{"t": 1797777296.308, "object": "lamp_01", "event": "done", "seconds": 41.7, "triangles": 1306, "view_s": 42.3}
+{"t": 1797777296.309, "object": "lamp_01", "event": "done", "view_s": 42.304}
+{"t": 1797777296.342, "object": "monitor_01", "event": "requested", "where": "edge"}
+{"t": 1797777296.648, "object": "monitor_01", "event": "first", "first_s": 0.31}
+{"t": 1797777313.534, "object": "monitor_01", "event": "done", "seconds": 17.2, "triangles": 689, "view_s": 59.5}
+{"t": 1797777313.535, "object": "monitor_01", "event": "done", "view_s": 59.53}
+{"t": 1797777313.585, "object": "bookcase_01", "event": "requested", "where": "edge"}
+{"t": 1797777313.781, "object": "bookcase_01", "event": "first", "first_s": 0.2}
+{"t": 1797777353.574, "object": "bookcase_01", "event": "done", "seconds": 40.0, "triangles": 1094, "view_s": 99.6}
+{"t": 1797777353.575, "object": "bookcase_01", "event": "done", "view_s": 99.57}
+{"t": 1797777353.668, "object": "trashcan_01", "event": "requested", "where": "edge"}
+{"t": 1797777353.808, "object": "trashcan_01", "event": "first", "first_s": 0.14}
+{"t": 1797777413.788, "object": "trashcan_01", "event": "done", "seconds": 60.1, "triangles": 1798, "view_s": 116.6}
+{"t": 1797777413.789, "object": "trashcan_01", "event": "done", "view_s": 116.577}
+{"t": 1797777413.8, "object": "roundtable_01", "event": "requested", "where": "edge"}
+{"t": 1797777413.953, "object": "roundtable_01", "event": "first", "first_s": 0.15}
+{"t": 1797777474.003, "object": "roundtable_01", "event": "done", "seconds": 60.2, "triangles": 1668, "view_s": 100.0}
+{"t": 1797777474.003, "object": "roundtable_01", "event": "done", "view_s": 99.951}
+{"t": 1797777474.054, "object": "box_01", "event": "requested", "where": "edge"}
+{"t": 1797777474.18, "object": "box_01", "event": "first", "first_s": 0.13}
+{"t": 1797777481.285, "object": "box_01", "event": "done", "seconds": 7.2, "triangles": 340, "view_s": 107.2}
+{"t": 1797777481.286, "object": "box_01", "event": "done", "view_s": 107.234}
+{"t": 1797777481.297, "object": "bench_01", "event": "requested", "where": "edge"}
+{"t": 1797777481.435, "object": "bench_01", "event": "first", "first_s": 0.14}

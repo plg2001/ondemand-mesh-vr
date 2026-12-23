@@ -1,0 +1,15 @@
+headset_time,pid,process,fps,fps_target,stale,app_ms,cpu_gpu_ms,cpu_level,gpu_level,cpu_util,gpu_util,temp_c,free_mb
+1797682043.001,6113,com.DefaultCompany.VRTemplate,59,72,17,1.87,3.86,3,2,0.22,0.21,26.2,2559
+1797682044.001,6113,com.DefaultCompany.VRTemplate,66,72,5,1.96,5.98,2,2,0.19,0.22,26.2,2559
+1797682045.001,6113,com.DefaultCompany.VRTemplate,71,72,2,2.05,6.51,2,2,0.17,0.23,26.7,2559
+1797682046.001,6113,com.DefaultCompany.VRTemplate,71,72,4,8.56,14.03,2,2,0.2,0.42,26.7,2559
+1797682047.001,6113,com.DefaultCompany.VRTemplate,52,72,22,7.45,18.39,3,2,0.25,0.48,26.7,2559
+1797682048.001,6113,com.DefaultCompany.VRTemplate,72,72,0,6.42,12.03,2,2,0.19,0.55,26.7,2559
+1797682049.001,6113,com.DefaultCompany.VRTemplate,72,72,0,6.29,11.19,2,2,0.17,0.54,26.7,2559
+1797682050.001,6113,com.DefaultCompany.VRTemplate,72,72,0,6.98,13.0,2,2,0.17,0.59,26.7,2559
+1797682051.001,6113,com.DefaultCompany.VRTemplate,72,72,0,6.0,11.2,2,2,0.18,0.55,26.7,2559
+1797682052.001,6113,com.DefaultCompany.VRTemplate,72,72,0,6.05,11.32,2,2,0.16,0.53,26.7,2559
+1797682053.001,6113,com.DefaultCompany.VRTemplate,72,72,0,7.28,12.89,2,2,0.18,0.59,26.7,2559
+1797682054.001,6113,com.DefaultCompany.VRTemplate,72,72,0,6.15,11.36,2,2,0.2,0.56,26.7,2559
+1797682055.002,6113,com.DefaultCompany.VRTemplate,72,72,0,8.0,12.86,2,2,0.15,0.61,26.7,2559
+1797682056.002,6113,com.DefaultCompany.VRTemplate,72,72,0,8.26,13.67,2,2,0.16,0.66,26.7,2559
