@@ -89,8 +89,8 @@ sealed class HeadsetPage : Page
         btnStopApp = new FlatButton("Chiudi");
         btnInstall.Click += (s, e) => Install();
         btnPickApk.Click += (s, e) => PickApk();
-        btnStartApp.Click += (s, e) => AppAction("Avvio dell'app", StartCommand());
-        btnRestartApp.Click += (s, e) => AppAction("Riavvio dell'app", $"am force-stop {App.Monitors.Package}", StartCommand());
+        btnStartApp.Click += (s, e) => Quest("Avvio dell'app", "start");
+        btnRestartApp.Click += (s, e) => Quest("Riavvio dell'app", "start", "--restart");
         btnStopApp.Click += (s, e) => AppAction("Chiusura dell'app", $"am force-stop {App.Monitors.Package}");
         tips.SetToolTip(btnInstall, "quest.py install --run: installa l'APK (circa un minuto) e avvia l'app.");
         var appSection = Make.Section("App sul visore", lblApk, lblApkHint, Make.Row(btnPrepare, btnInstall, btnPickApk),
@@ -139,8 +139,6 @@ sealed class HeadsetPage : Page
         var root = Make.Column((Make.Columns((state, 56), (right, 44)), 0), (new Panel { BackColor = Color.Transparent }, 100));
         Install(root, 940, 420);
     }
-
-    string StartCommand() => $"monkey -p {App.Monitors.Package} -c android.intent.category.LAUNCHER 1";
 
     /// <summary>A quest.py command in the Commands console (with the port of the session page).</summary>
     void Quest(string title, string command, params string[] extra)
@@ -314,8 +312,8 @@ sealed class HeadsetPage : Page
         bool commandsFree = !App.IsRunning(ConsoleKind.Commands), session = App.IsRunning(ConsoleKind.Session);
         btnInstall.Enabled = btnPrepare.Enabled = device && apkExists && commandsFree && !session;
         bool canDrive = device && h.Installed == true && App.Monitors.Package != null;
-        btnStartApp.Enabled = canDrive && h.Running != true;
-        btnRestartApp.Enabled = canDrive;
+        btnStartApp.Enabled = canDrive && commandsFree && h.Running != true;
+        btnRestartApp.Enabled = canDrive && commandsFree;
         btnStopApp.Enabled = canDrive && h.Running == true;
         btnCheck.Enabled = commandsFree && h.State != "noadb";
         btnLinkWifi.Enabled = btnLinkUsb.Enabled = btnLinkOther.Enabled = device && commandsFree && !session;

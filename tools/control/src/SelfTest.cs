@@ -493,12 +493,20 @@ static class SelfTest
             Expect(mb.HasValue && Math.Abs(mb.Value - 0.5) < 1e-9, $"free {mb}");
             Expect(Adb.ParseStorageFree("df: /storage/emulated: No such file") == null, "free space from an error");
         });
+        Add("headset_lists_models_not_the_kept_encodings", _ =>
+        {
+            // ondevice/conditions holds the encoder outputs the Edge gave, not a model: it pushed the fifth row off the page
+            const string at = "\t/sdcard/Android/data/x/files/ondevice/";
+            var sizes = Adb.ParsePackageSizes($"16{at}conditions\n1762{at}fastmesh\n943{at}meshanything\n1538{at}meshinpainting\n1888{at}meshpad\n");
+            var names = string.Join(",", sizes.Keys.OrderBy(k => k));
+            Expect(names == "fastmesh,meshanything,meshinpainting,meshpad" && sizes["meshpad"] == 1888, names);
+        });
         Add("results_reads_summary_json", _ => WithFolder(dir =>
         {
             File.WriteAllText(Path.Combine(dir, "summary.json"),
                 "{\"session\": \"x_device\", \"link\": \"device\", \"where\": \"headset\", \"model\": \"meshinpainting\", " +
                 "\"backend\": \"cpu\", \"precision\": \"fp32\", \"started\": \"2026-12-04T15:24:16\", \"duration_s\": 213.3, " +
-                "\"ready_s\": 62.8, \"app_rss_mb\": 1422.0, \"fps\": {\"generating_median\": 19.0, \"idle_median\": 25.0}, " +
+                "\"ready_s\": 62.8, \"app_rss_mb\": 1422.0, \"job_threads\": 1, \"fps\": {\"generating_median\": 19.0, \"idle_median\": 25.0}, " +
                 "\"objects\": [{\"id\": \"lamp_01\", \"seconds\": 10.4, \"tokens\": 223, \"steps\": 82, \"step_ms\": 110.0, " +
                 "\"triangles\": 44, \"fscore\": 0.39, \"mesh\": null}, {\"id\": \"chair_01\", \"seconds\": 36.7, \"tokens\": 873, " +
                 "\"steps\": 320, \"step_ms\": 111.0, \"triangles\": 186, \"fscore\": 0.32, \"mesh\": \"meshes/c.obj\"}]}");
@@ -508,6 +516,7 @@ static class SelfTest
             Expect(report.Objects[0].Id == "lamp_01" && report.Objects[0].FScore == 0.39 && report.Objects[1].Tokens == 873,
                    $"{report.Objects[0].Id} F {report.Objects[0].FScore}");
             Expect(report.Model == "meshinpainting" && report.Backend == "cpu" && report.FpsGenerating == 19, $"{report.Model} {report.Backend}");
+            Expect(report.JobThreads == 1, $"{report.JobThreads} job threads");
             Expect(report.Objects[1].Mesh == null, "a mesh path for a file that is not there");
         }));
         Add("results_first_piece_and_total_of_several_together", _ => WithFolder(dir =>
@@ -523,6 +532,7 @@ static class SelfTest
                 "1970-01-01T00:17:06.000,box_01,on-demand,4000,600\n1970-01-01T00:17:14.000,chair_01,on-demand,10000,800\n" +
                 "1970-01-01T00:17:40.000,lamp_01,on-demand,5000,5000\n");
             var report = SessionReport.Load(dir);
+            Expect(report.JobThreads == null, "job threads of a session that does not say them");
             Expect(report.FirstS == 0.7 && report.Objects[1].FirstS == 0.8 && report.Objects[2].FirstS == null,
                    $"first {report.FirstS} {report.Objects[1].FirstS} {report.Objects[2].FirstS}");
             Expect(Math.Abs(report.TotalS.Value - 17) < 1e-6, $"total {report.TotalS}");  // 1022-1034, then 1055-1060

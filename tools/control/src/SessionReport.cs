@@ -102,6 +102,7 @@ sealed class SessionReport
     public DateTime? Started;
     public double? DurationS, ReadyS, AppRssMb, FpsGenerating, FpsIdle;
     public double? FirstS;                                                               // median over the objects
+    public int? JobThreads;  // of the app: with one, a model on the headset holds the frames back (quest.py start_app)
     public bool FromSummary;
     public bool Split;   // the Edge encoded the sketches, the headset generated the meshes
     public readonly List<ReportObject> Objects = new List<ReportObject>();
@@ -200,6 +201,7 @@ sealed class SessionReport
         ReadyS = Json.Num(s, "ready_s");
         FirstS = Json.Num(s, "first_s");
         AppRssMb = Json.Num(s, "app_rss_mb");
+        JobThreads = Json.Num(s, "job_threads") is double threads ? (int)threads : (int?)null;
         if (s.TryGetValue("fps", out var f) && f is Dictionary<string, object> fps)
         {
             FpsGenerating = Json.Num(fps, "generating_median");

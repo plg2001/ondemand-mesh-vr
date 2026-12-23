@@ -71,6 +71,13 @@ sealed class Adb
         return m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) / 10.0 : (double?)null;
     }
 
+    /// <summary>The MB of each model copied to the headset, from du -sm of its folders. "conditions" is no model: the
+    /// encoder outputs the Edge gave, kept by the app (ConditionStore).</summary>
+    public static Dictionary<string, int> ParsePackageSizes(string du) =>
+        Regex.Matches(du ?? "", @"^(\d+)\s+\S*/ondevice/([^/\s]+)\s*$", RegexOptions.Multiline).Cast<Match>()
+             .Where(m => m.Groups[2].Value != "conditions")
+             .ToDictionary(m => m.Groups[2].Value, m => int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture));
+
     /// <summary>The free space in GB from df -h (its Avail column: 11G, 512M, 1.5T), or null.</summary>
     public static double? ParseStorageFree(string df)
     {
@@ -165,8 +172,7 @@ sealed class Adb
             st.OnDevice = ondevice.StartsWith("{") ? ondevice : "";
             foreach (Match m in Regex.Matches(Section("odpackage"), @"/ondevice/([^/\s]+)/manifest\.json:\s*""id""\s*:\s*""([^""]+)"""))
                 st.OnDevicePackages[m.Groups[1].Value] = m.Groups[2].Value;
-            foreach (Match m in Regex.Matches(Section("odsize"), @"^(\d+)\s+\S*/ondevice/([^/\s]+)\s*$", RegexOptions.Multiline))
-                st.OnDeviceSizesMb[m.Groups[2].Value] = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            st.OnDeviceSizesMb = ParsePackageSizes(Section("odsize"));
         }
         var reverse = Run($"-s {serial} reverse --list", 5000);
         st.Reverse = reverse.Code == 0

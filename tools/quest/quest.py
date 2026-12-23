@@ -4,6 +4,7 @@ Windows: EdgeControl.exe in the repository root runs all of these from one windo
 (Windows, Linux, macOS), from the repository root:
     python tools/quest/quest.py check          # headset connected and authorised? Android recent enough? app installed?
     python tools/quest/quest.py install        # install Builds/OnDemandMeshVR.apk (--run also starts it)
+    python tools/quest/quest.py start          # open the app (--restart: close it first)
     python tools/quest/quest.py usb --serve    # the app reaches the edge server through the cable; start the server
     python tools/quest/quest.py wifi --serve   # the app reaches the edge server over Wi-Fi; start it on the LAN
     python tools/quest/quest.py logs           # live Unity logs of the app (Ctrl+C to stop)
@@ -74,6 +75,7 @@ from edge.remote import Copier  # noqa: E402
 from benchmarks.quest_report import FPS_FIELDS, object_quality, parse_vrapi_line, write_report  # noqa: E402
 
 PROJECT_SETTINGS = ROOT / "unity" / "OnDemandMeshVR" / "ProjectSettings" / "ProjectSettings.asset"
+ACTIVITY = "com.unity3d.player.UnityPlayerGameActivity"  # what opens the app: androidApplicationEntry 2 in that file
 OVERRIDE_FILE = "edge_server.txt"  # must match EdgeClient.ServerOverrideFile
 ONDEVICE_FILE = "ondevice.json"  # must match OnDevice.OnDeviceSettings.FileName: present = the app generates by itself
 ONDEVICE_DIR = "ondevice"  # packages on the headset: <files>/ondevice/<model>/ (models/export_ondevice.py)
@@ -257,8 +259,7 @@ def cmd_install(adb: Adb, args) -> int:
     package, _ = project_android_settings()
     print("Installed. In the headset: Library > filter 'Unknown sources' > OnDemandMeshVR.")
     if args.run and package:
-        start_app(adb, package)
-        print("Start requested: put the headset on.")
+        open_app(adb, package)
     return 0
 
 
@@ -358,11 +359,86 @@ def write_server_address(adb: Adb, url: str) -> bool:
     return True
 
 
+def job_threads(adb: Adb) -> Optional[int]:
+    """The job threads the app must have: Unity's own rule (one less than the big cores it may use, at least one; big =
+    from twice the capacity of the slowest) on the cores the headset gives to the app in front. None: it does not say."""
+    cores = []
+    for part in adb.shell("cat", "/dev/cpuset/immersive/cpus").split(","):
+        first, _, last = part.strip().partition("-")
+        if first.isdigit() and (last or first).isdigit():
+            cores += range(int(first), int(last or first) + 1)
+    capacity = [int(c) for c in adb.shell("cat", "/sys/devices/system/cpu/cpu[0-9]*/cpu_capacity").split() if c.isdigit()]
+    if cores and len(capacity) > max(cores):
+        cores = [c for c in cores if capacity[c] >= 2 * min(capacity)]
+    return max(len(cores) - 1, 1) if cores else None
+
+
 def start_app(adb: Adb, package: str, restart: bool = False) -> None:
-    """Starts the app on the headset; restart: closes it first, so that it reads its files again (address, model)."""
+    """Starts the app on the headset; restart: closes it first, so that it reads its files again (address, model).
+
+    Unity counts the cores once, as the app starts, and keeps that many job threads for the app's whole life. An app asked
+    for while the headset sleeps waits, and as the headset wakes up it may find itself in the background, with one big
+    core: one thread, which a model on the headset keeps busy while the frames wait behind it, 15-23 fps instead of 72
+    (23 December 2026, Quest 2). So the headset is woken first, and Unity is given the number. The error window of another
+    app (Meta's com.oculus.presence stops now and then) keeps every app from opening: it is closed."""
     if restart:
         adb.shell("am", "force-stop", package)
-    adb.shell("monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
+    adb.shell("input", "keyevent", "KEYCODE_WAKEUP")  # nothing when it is awake
+    adb.shell("am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS")
+    threads = job_threads(adb)
+    adb.shell("am", "start", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER",
+              "-n", f"{package}/{ACTIVITY}", *(("-e", "unity", f"'-job-worker-count {threads}'") if threads else ()))
+
+
+def app_threads(adb: Adb, package: str) -> Optional[dict]:
+    """What the running app has: its job threads and the cores it may use now. None while it is not open."""
+    out = adb.shell("cat", f"/proc/$(pidof {package})/status", f"/proc/$(pidof {package})/task/*/comm")
+    threads, cores = re.findall(r"^Job\.Worker", out, re.M), re.search(r"^Cpus_allowed_list:\s*(\S+)", out, re.M)
+    return {"job_threads": len(threads), "cores": cores[1] if cores else ""} if threads else None
+
+
+OPENING_S = 5  # at most, from asking for the app to its threads being there (1.2 s as a rule)
+ONE_THREAD = ("The app has one job thread only: with a model on the headset it runs at 15-23 fps instead of 72, and slower. "
+              "Restart the app, or the session.")
+
+
+def wait_for_app(adb: Adb, package: str) -> Optional[dict]:
+    """app_threads once the app has made its threads; None if it has not opened."""
+    deadline = time.monotonic() + OPENING_S
+    while app_threads(adb, package) is None:
+        if time.monotonic() > deadline:
+            return None
+        time.sleep(0.3)
+    time.sleep(0.5)  # they are made one after the other
+    return app_threads(adb, package)
+
+
+def open_app(adb: Adb, package: str, restart: bool = False) -> Optional[dict]:
+    """start_app, then a look at what the app got: when it has not opened, or has one job thread only, once more. None
+    when it still has not opened."""
+    for again in (False, True):
+        start_app(adb, package, restart or again)
+        app = wait_for_app(adb, package)
+        if again and app:
+            app["opened_again"] = True
+        if again or app and app["job_threads"] > 1:
+            break
+        print("The app has not opened" if app is None else "The app started with one job thread only", end=": once more.\n")
+    if app is None:
+        print("The app has not opened: the headset is probably showing a message. Put it on, close the message and open the "
+              "app from there.", flush=True)
+    else:
+        print(ONE_THREAD if app["job_threads"] == 1 else
+              f"App open on the headset: {app['job_threads']} job threads (cores {app['cores']}).", flush=True)
+    return app
+
+
+def cmd_start(adb: Adb, args) -> int:
+    """Opens the app as a session does."""
+    if not require_device(adb):
+        return 1
+    open_app(adb, project_android_settings()[0], restart=args.restart)
+    return 0
 
 
 def use_edge_server(adb: Adb, package: str, restart: bool = True) -> bool:
@@ -1396,11 +1472,12 @@ def cmd_session(adb: Adb, args) -> int:
     # address at start): its loading screen shows what the server is doing (loading the model, encoding the scene's
     # sketches) and it asks for no object before the server is ready. On the headset alone it starts at step 3
     started_early = not args.no_restart and not ondevice
+    app = None  # what the app got when it opened (its job threads), for session.json
     if not args.no_restart:
         adb.shell("am", "force-stop", package)
         if started_early:
-            start_app(adb, package)
-            print("App started on the headset: until the edge server is ready it shows what the server is doing.")
+            app = open_app(adb, package)
+            print("Until the edge server is ready the app shows what the server is doing.")
     server_log, outage = dest / "edge_requests.csv", None
     if remote or ondevice:
         pass  # running on the other PC, or no server at all
@@ -1461,8 +1538,9 @@ def cmd_session(adb: Adb, args) -> int:
     # 4. the session: on the headset alone, a fresh start of the app now
     started = time.time()
     if not args.no_restart and not started_early:
-        start_app(adb, package, restart=True)
-        print("App restarted on the headset.")
+        app = open_app(adb, package, restart=True)
+    elif args.no_restart and (app_threads(adb, package) or {}).get("job_threads") == 1:
+        print(ONE_THREAD)
     if (ondevice or reserve or {}).get("all_objects"):
         print("\nThe headset generates every object one after the other, wherever it looks: it can rest facing them.")
     else:
@@ -1499,6 +1577,7 @@ def cmd_session(adb: Adb, args) -> int:
     fps.stop()
     progress.stop()
     wait_for_headset(adb)  # the sensor and the files need it
+    app = {**(app or {}), **(app_threads(adb, package) or {})}  # the app may have opened late, or been opened by hand
     set_wear_sensor(adb, on=True)
     print("Wear sensor back on.")
 
@@ -1531,6 +1610,8 @@ def cmd_session(adb: Adb, args) -> int:
                "server_args": "(server on another PC)" if remote else "(no server)" if ondevice else args.server_args,
                "app_restarted": not args.no_restart, "fps_rows": fps.rows,
                "ended_by": ended_by, "early_enters_ignored": early}
+    if app:
+        session["app"] = app
     if ondevice:
         session["ondevice"] = ondevice
     if reserve:
@@ -1604,6 +1685,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("install", help="install the .apk built by Unity")
     p.add_argument("--apk", default=None, help=f"path of the .apk (default {APK.relative_to(ROOT)})")
     p.add_argument("--run", action="store_true", help="start the app after installing it")
+    p = sub.add_parser("start", help="open the app on the headset")
+    p.add_argument("--restart", action="store_true", help="close it first, so that it reads its files again")
     for name, text in (("usb", "reach the server through the USB cable"), ("wifi", "reach the server over Wi-Fi")):
         p = sub.add_parser(name, help=text)
         p.add_argument("--serve", action="store_true", help="then start the edge server in this window")
@@ -1655,7 +1738,8 @@ def main(argv=None) -> int:
               "if it says 'no permissions', add a udev rule for vendor 2833). " + f"See {GUIDE}")
         return 1
     commands = {"check": cmd_check, "install": cmd_install, "usb": cmd_usb, "wifi": cmd_wifi, "logs": cmd_logs,
-                "pull": cmd_pull, "ondevice": cmd_ondevice, "session": cmd_session, "prepare": cmd_prepare}
+                "pull": cmd_pull, "ondevice": cmd_ondevice, "session": cmd_session, "prepare": cmd_prepare,
+                "start": cmd_start}
     return commands[args.command](Adb(adb_path), args)
 
 

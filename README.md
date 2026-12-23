@@ -513,6 +513,7 @@ build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/Q
 |---|---|---|
 | `check` | headset connected and authorised? Android recent enough? app installed? | Visore → Controllo completo |
 | `install --run` | installs `Builds\OnDemandMeshVR.apk` (built by Unity) on the headset and starts it | Visore → Installa e avvia |
+| `start`, `start --restart` | opens the app (closing it first), the way a session does | Visore → Avvia, Riavvia |
 | `usb --serve` | the headset reaches the server **through the cable** (`adb reverse`), then starts the server | Sessione → Server Edge, Cavo USB, Avvia solo il server |
 | `wifi --serve` | writes the PC's network address on the headset (`edge_server.txt` in the app's data, read at start: no rebuild needed) and starts the server reachable over Wi-Fi; the address is the PC's one on the headset's Wi-Fi network (asked over the cable: a VPN may own the default route), `--ip` chooses another | Sessione → Server Edge, Wi-Fi, Avvia solo il server |
 | `logs` | the Console of the app on the headset, live | Visore → Log Unity dal vivo |
@@ -533,6 +534,12 @@ Practical notes for sessions:
   put down facing the objects, it keeps running and generating; «Termina e salva» turns it back on (`automation_disable`;
   after «Termina senza salvare» a reboot of the headset does it). The console prints every object completed, with a
   count (`[3 done]`);
+- open the app from here, not with `adb` or `monkey`. Unity counts the cores once, as the app starts, and an app opened
+  while the headset sleeps may be left with one job thread: with a model on the headset the frames then wait behind it,
+  15-23 fps instead of 72 on the Quest 2 (23 December 2026). So `quest.py` wakes the headset, closes the error window of
+  another app (it keeps every app from opening), gives Unity the number of threads (`-job-worker-count`, from the
+  headset's own cores) and looks at what the app got: it is in `session.json` (`app`) and in the summary, with a warning
+  when it was one thread;
 - «anche senza guardarli» (Sessione, «Visore da solo», also with «Encoding» Edge; `quest.py ondevice push|session device
   --all-objects`, `session wifi|usb --split --all-objects`, ondevice.json `all_objects`): the headset generates every object
   one after the other, in view or not, so it can rest on a table and two headsets get the objects in the same order;

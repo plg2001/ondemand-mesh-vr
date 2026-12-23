@@ -1,5 +1,6 @@
 """Quest helpers: project settings parsing, adb discovery, LAN addresses (no headset needed)."""
 import importlib.util
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -159,21 +160,48 @@ def test_session_device_and_ondevice_commands_parse():
 
 
 class _Headset:
-    """A fake adb with the app's data folder (remote path -> text): what quest.py reads, writes and runs there."""
+    """A fake adb with the app's data folder (remote path -> text): what quest.py reads, writes and runs there. The app
+    opens as on the Quest 2 (measured on 23 December 2026): Unity makes one job thread less than the big cores it finds as
+    it starts, unless it is given the number: three when the headset is awake. While it sleeps the app waits, and as it
+    wakes up may find itself in the background, with one. Nothing opens while the error window of another app is there."""
 
-    def __init__(self, files=None, running=True, sizes=None):
+    def __init__(self, files=None, running=True, sizes=None, asleep=False, error_window=False):
         self.path = "adb"
-        self.files = dict(files or {})
+        self.files = {"/dev/cpuset/immersive/cpus": "4-6\n", **(files or {})}
         self.sizes = dict(sizes or {})
-        self.running = running
+        self.running, self.asleep, self.error_window = running, asleep, error_window
+        self.job_threads, self.on_waking = 2, None
         self.calls = []
+
+    def opens(self, command):
+        asked = re.search(r"-job-worker-count (\d+)", command)
+        if not self.error_window:
+            self.running = True
+            self.job_threads = 0 if self.asleep else int(asked[1]) if asked else 3
+            self.on_waking = (int(asked[1]) if asked else 1) if self.asleep else None
 
     def run(self, *args, timeout=60):
         import subprocess
         self.calls.append(args)
         out, code = "", 0
-        if args[:2] == ("shell", "cat"):
+        if args[:2] == ("shell", "cat") and args[2].startswith("/proc/"):
+            if self.running:
+                out = "Cpus_allowed_list:\t4-6\nUnityMain\nCloudJob.Worker\n" + "".join(
+                    f"Job.Worker {i}\n" for i in range(self.job_threads))
+        elif args[:2] == ("shell", "cat"):
             code, out = (0, self.files[args[2]]) if args[2] in self.files else (1, "")
+        elif args[:3] == ("shell", "am", "force-stop"):
+            self.running = False
+        elif args[:3] == ("shell", "am", "start") or args[:2] == ("shell", "monkey"):
+            self.opens(" ".join(args))
+        elif args[:3] == ("shell", "am", "broadcast") and args[-1].endswith("CLOSE_SYSTEM_DIALOGS"):
+            self.error_window = False
+        elif args == ("shell", "input", "keyevent", "KEYCODE_WAKEUP"):
+            self.asleep = False
+            if self.on_waking:
+                self.job_threads, self.on_waking = self.on_waking, None
+        elif args[0] == "pull":
+            code = 1  # the app has written nothing
         elif args[:2] == ("shell", "rm"):
             for path in args[2:]:
                 self.files.pop(path, None)
@@ -200,6 +228,96 @@ ONDEVICE_JSON = f"{quest.app_files_dir(PACKAGE)}/{quest.ONDEVICE_FILE}"
 
 def _restarts(headset):
     return [c for c in headset.calls if c[1:3] == ("am", "force-stop")]
+
+
+def _starts(headset):
+    """Where in its calls the app was opened."""
+    return [i for i, c in enumerate(headset.calls) if c[1:3] == ("am", "start")]
+
+
+def test_the_app_has_its_job_threads_also_when_the_headset_sleeps():
+    """Unity counts the cores once, as the app starts. A session opened it while the headset, put down to click on
+    «Avvia sessione», was asleep: one job thread for the whole session, which the model kept busy while the frames waited
+    behind it, 15-23 fps instead of 72 (23 December 2026)."""
+    for asleep in (False, True):
+        headset = _Headset(running=False, asleep=asleep)
+        quest.start_app(headset, PACKAGE)
+        assert quest.app_threads(headset, PACKAGE) == {"job_threads": 2, "cores": "4-6"}, asleep
+
+
+def test_job_threads_leave_one_core_to_the_frames():
+    for cores, threads in (("4-6", 2), ("2-5", 3), ("0-3,7", 4), ("4,5,6", 2)):
+        assert quest.job_threads(_Headset({"/dev/cpuset/immersive/cpus": cores + "\n"})) == threads, cores
+    # the small cores do not count, as for Unity: the first three are what it did on the Quest 2 (masks 0x70, 0xf0, 0x8f)
+    capacities = {"/sys/devices/system/cpu/cpu[0-9]*/cpu_capacity": "351\n351\n351\n351\n871\n871\n871\n1024\n"}
+    for cores, threads in (("4-6", 2), ("4-7", 3), ("0-3,7", 1), ("0-6", 2)):
+        assert quest.job_threads(_Headset({"/dev/cpuset/immersive/cpus": cores + "\n", **capacities})) == threads, cores
+    unknown = _Headset({"/dev/cpuset/immersive/cpus": ""}, running=False)  # another headset: Unity counts by itself
+    assert quest.job_threads(unknown) is None
+    quest.start_app(unknown, PACKAGE)
+    assert len(_starts(unknown)) == 1 and "job-worker" not in " ".join(unknown.calls[_starts(unknown)[0]])
+
+
+def test_the_app_is_opened_through_its_real_activity():
+    settings = quest.PROJECT_SETTINGS.read_text(encoding="utf-8")
+    activity = {"1": "com.unity3d.player.UnityPlayerActivity", "2": "com.unity3d.player.UnityPlayerGameActivity"}
+    assert quest.ACTIVITY == activity[re.search(r"androidApplicationEntry: (\d)", settings)[1]]
+
+
+def test_the_error_window_of_another_app_does_not_keep_the_app_closed():
+    """com.oculus.presence, a service of Meta's, stops by itself now and then: until its error window is closed the headset
+    opens no app. The third session of 23 December started like that: the user closed it and opened the app by hand."""
+    headset = _Headset(running=False, error_window=True)
+    quest.start_app(headset, PACKAGE)
+    assert quest.app_threads(headset, PACKAGE)
+
+
+def _no_waiting(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(quest.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(quest.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    return now
+
+
+def test_an_app_that_opened_badly_is_opened_again(monkeypatch, capsys):
+    class WrongOnce(_Headset):  # one job thread the first time
+        def opens(self, command):
+            super().opens(command)
+            if len(_starts(self)) == 1:
+                self.job_threads = 1
+
+    class LostOnce(_Headset):  # an error window came just before the first request
+        def opens(self, command):
+            if len(_starts(self)) > 1:
+                super().opens(command)
+
+    _no_waiting(monkeypatch)
+    for headset in (WrongOnce(running=False), LostOnce(running=False)):
+        app = quest.open_app(headset, PACKAGE)
+        assert app == {"job_threads": 2, "cores": "4-6", "opened_again": True}, type(headset)
+        assert len(_starts(headset)) == 2 and "once more" in capsys.readouterr().out
+
+    class AlwaysWrong(_Headset):
+        def opens(self, command):
+            super().opens("-job-worker-count 1")
+
+    headset = AlwaysWrong(running=False)
+    assert quest.open_app(headset, PACKAGE)["job_threads"] == 1
+    assert len(_starts(headset)) == 2 and "15-23 fps" in capsys.readouterr().out  # not for ever
+
+    headset = _Headset(running=False, asleep=True)
+    assert quest.open_app(headset, PACKAGE) == {"job_threads": 2, "cores": "4-6"} and len(_starts(headset)) == 1
+    assert "2 job threads" in capsys.readouterr().out
+
+
+def test_an_app_that_does_not_open_is_said(monkeypatch, capsys):
+    class Holding(_Headset):  # a message that only who wears the headset can close, as the play area's
+        def opens(self, command):
+            pass
+
+    now = _no_waiting(monkeypatch)
+    assert quest.open_app(Holding(running=False), PACKAGE) is None
+    assert now[0] < 15 and "Put it on" in capsys.readouterr().out
 
 
 def test_pointing_the_app_at_a_server_turns_the_model_on_the_headset_off():
@@ -372,7 +490,7 @@ def test_session_restarts_the_app_before_the_server_gets_ready(monkeypatch, tmp_
         with pytest.raises(Reached):
             quest.cmd_session(headset, quest.build_parser().parse_args(["session", "usb", *options]))
         assert len(_restarts(headset)) == restarted, options
-        started = [i for i, c in enumerate(headset.calls) if c[1:2] == ("monkey",)]
+        started = _starts(headset)
         assert len(started) == restarted and all(i < launched[0] for i in started), options  # before the server
 
 
@@ -970,6 +1088,68 @@ def test_what_a_session_starts_does_not_share_its_input(tmp_path):
         assert p.communicate("\n", timeout=10)[0].strip() == "enter ''"
     finally:
         p.kill()
+
+
+def test_a_session_writes_down_the_job_threads_of_its_app(monkeypatch, tmp_path, capsys):
+    """From the first to the last line, with a fake headset: session.json says what the app had, whoever makes the meshes,
+    also when the app opened late (a message on the headset, closed during the session). An app left open
+    (--no-restart) is only looked at."""
+    import json
+    import shutil
+    import types
+    from benchmarks import measures
+
+    class Recorder:
+        rows, last_app, last_app_at = 0, None, 0.0
+
+        def __init__(self, *args, **kw):
+            pass
+
+        def start(self):
+            pass
+
+        stop = start
+
+    class Late(_Headset):
+        def opens(self, command):
+            pass
+
+    server = types.SimpleNamespace(poll=lambda: 0, terminate=lambda: None, kill=lambda: None, wait=lambda timeout=None: 0,
+                                   returncode=0, pid=0)
+    for name, fake in (("QUEST_RESULTS", tmp_path), ("clock_offset", lambda adb: None), ("server_answers", lambda url: False),
+                       ("headset_utc_offset", lambda adb: 3600), ("wait_for_server", lambda *a: True),
+                       ("wait_for_scene", lambda url: True), ("server_health", lambda url: {}), ("FpsRecorder", Recorder),
+                       ("ProgressPrinter", Recorder), ("warm_up_quality", lambda scene: None), ("drop_early_input", lambda: 0),
+                       ("push_package", lambda adb, args, package: {"model": "meshpad", "backend": "cpu"})):
+        monkeypatch.setattr(quest, name, fake)
+    monkeypatch.setattr(quest.subprocess, "Popen", lambda cmd, **kw: server)
+    monkeypatch.setattr(measures, "TABLE", tmp_path / "misure.csv")
+    _no_waiting(monkeypatch)
+    left_open = _Headset()
+    left_open.job_threads = 1
+    for options, headset, threads in ((["usb"], _Headset(asleep=True), 2), (["device"], _Headset(asleep=True), 2),
+                                      (["usb"], Late(running=False), 2), (["usb", "--no-restart"], left_open, 1)):
+        def user_ends_it():
+            headset.running = True  # by now the late one is open too
+            return "enter"
+
+        monkeypatch.setattr(quest, "wait_for_end", user_ends_it)
+        assert quest.cmd_session(headset, quest.build_parser().parse_args(["session", *options])) == 0
+        folder = max((p for p in tmp_path.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime_ns)
+        app = json.loads((folder / "session.json").read_text(encoding="utf-8"))["app"]
+        assert app == {"job_threads": threads, "cores": "4-6"}, (options, type(headset))
+        assert ("one job thread only" in capsys.readouterr().out) is (threads == 1), options
+        shutil.rmtree(folder)
+
+
+def test_the_app_can_be_opened_by_itself(monkeypatch, capsys):
+    """quest.py start, what EdgeControl's «Avvia» and «Riavvia» run: the same way of opening it as a session's."""
+    _no_waiting(monkeypatch)
+    for options, closed in (([], 0), (["--restart"], 1)):
+        headset = _Headset(running=False, asleep=True)
+        assert quest.cmd_start(headset, quest.build_parser().parse_args(["start", *options])) == 0
+        assert len(_restarts(headset)) == closed and headset.job_threads == 2, options
+        assert "2 job threads" in capsys.readouterr().out
 
 
 def test_the_server_of_a_session_has_no_input(monkeypatch, tmp_path):

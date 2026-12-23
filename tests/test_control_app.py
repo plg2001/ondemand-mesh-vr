@@ -43,6 +43,18 @@ def test_every_option_the_panel_passes_exists():
     assert not used - own - known, f"options that no script accepts: {sorted(used - own - known)}"
 
 
+def test_the_panel_opens_the_app_through_quest_py():
+    """«Avvia» and «Riavvia» are pressed with the headset put down, maybe asleep: only quest.py gives the app its job
+    threads then (quest.start_app)."""
+    for path in SOURCES:
+        text = path.read_text(encoding="utf-8")
+        assert "monkey -p" not in text and "am start" not in text, path.name
+    page = next(p for p in SOURCES if p.name == "HeadsetPage.cs").read_text(encoding="utf-8")
+    for command in (["start"], ["start", "--restart"]):
+        assert "Quest(\"" in page and ", ".join(f'"{c}"' for c in command) + ")" in page, command
+        assert quest.build_parser().parse_args(command).restart is (len(command) == 2)
+
+
 def test_server_options_reach_edge_server_intact():
     # quest.py takes them as one --server-args=... value, splits it with shlex, and edge.server must accept the result
     value = "--backend model --model meshanything --time-budget-s 300 --objects box_01 --no-quality"

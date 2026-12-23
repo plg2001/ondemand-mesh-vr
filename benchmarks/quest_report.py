@@ -281,6 +281,13 @@ def summarize(folder: Path) -> str:
                      "meglio ripetere la sessione.")
     if session.get("headset"):
         lines.append(f"- Visore: {session['headset']}")
+    opened = session.get("app") or {}  # what quest.py read when it opened the app (since 23 December 2026)
+    if opened.get("job_threads") == 1:
+        lines.append(f"- **Attenzione**: l'app ha avuto 1 thread di lavoro solo (core {opened.get('cores')}): un modello sul "
+                     "visore lo tiene occupato e i fotogrammi aspettano. Fps e tempi non si confrontano con le altre "
+                     "sessioni: meglio ripeterla.")
+    elif opened.get("job_threads"):
+        lines.append(f"- App: {opened['job_threads']} thread di lavoro, core {opened.get('cores')}")
     device_rows, device_load = ses.device_rows, ses.device_load
     if ses.reserve:
         by_headset = sum(1 for e in events if e.get("source") == "reserve")
@@ -763,6 +770,7 @@ def session_data(folder: Path) -> dict:
             "ready_s": _f(ready[-1], "seconds") if ready else None,
             "first_s": _median([o["first_s"] for o in objects]),  # the first piece of the meshes the Edge streamed
             "app_rss_mb": _median([_f(r, "rss_mb") for r in s.device_rows]),
+            "job_threads": (s.session.get("app") or {}).get("job_threads"),
             "fps": {"generating_median": generating, "idle_median": idle}, "reserve": reserve, "objects": objects}
 
 

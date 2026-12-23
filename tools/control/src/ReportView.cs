@@ -120,6 +120,7 @@ sealed class ReportView : Control
         if (r.DurationS.HasValue) facts.Add("durata " + Numbers.Duration(r.DurationS.Value));
         if (r.ReadyS.HasValue) facts.Add("pronta dopo " + Numbers.Seconds(r.ReadyS.Value) + " s");
         if (r.AppRssMb.HasValue) facts.Add("app " + (r.AppRssMb.Value / 1024).ToString("0.0", Numbers.It) + " GB");
+        if (r.JobThreads == 1) facts.Add("app con 1 solo thread: fps non confrontabili");
         if (!r.FromSummary && r.OnHeadset) facts.Add("F-score non calcolato");
         TextRenderer.DrawText(g, string.Join(", ", facts), Theme.Small, new Point(0, y), Theme.Muted, Theme.Sheet, Line);
         y += Theme.LineHeight(Theme.Small) + Theme.S(12);

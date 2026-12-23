@@ -146,6 +146,21 @@ def test_summary_tells_which_objects_were_generated_together(tmp_path):
 REAL_SPLIT_SESSION = REAL_CPU_SESSION.parent / "20261216_102209_wifi"  # Quest 3S: the edge encodes, the headset makes all
 
 
+def test_summary_says_how_many_job_threads_the_app_had(tmp_path):
+    """With one, a model on the headset leaves no thread to the frames: 15-23 fps whatever the model (23 December)."""
+    folder = tmp_path / REAL_SPLIT_SESSION.name
+    shutil.copytree(REAL_SPLIT_SESSION, folder)
+    assert "thread di lavoro" not in summarize(folder)  # the sessions before did not write it
+    assert session_data(folder)["job_threads"] is None
+    session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    for threads, warned in ((2, False), (1, True)):
+        session["app"] = {"job_threads": threads, "cores": "4-6"}
+        (folder / "session.json").write_text(json.dumps(session), encoding="utf-8")
+        line = next(r for r in summarize(folder).splitlines() if "thread di lavoro" in r)
+        assert f"{threads} thread di lavoro" in line and "4-6" in line and ("**Attenzione**" in line) is warned
+        assert session_data(folder)["job_threads"] == threads
+
+
 def test_summary_says_when_the_objects_were_made_without_looking(tmp_path):
     """«anche senza guardarli» (all_objects), on the headset alone or with the split: the visible-to-mesh times start when
     the room opens, so the summary says so; with the objects in view (16 Dec) nothing changes."""
