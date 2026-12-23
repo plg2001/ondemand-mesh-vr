@@ -1,7 +1,7 @@
 """MeshAnything V2 (buaacyw) wrapper — point cloud with normals -> artist-like mesh (<=1600 faces)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 import torch
@@ -103,6 +103,17 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
         self.model = model
         return info
 
+    def load_encoder(self, model=None) -> dict:
+        """The point encoder without the decoder, which runs elsewhere (race_passes.py): conditions() works, generate() does
+        not. model: instantiate_meta()'s, when there is one already (it loses its decoder)."""
+        model = model if model is not None else self.instantiate_meta()
+        del model.transformer
+        path = self.weights_file or hf_file(HF_REPO, "model.safetensors")
+        info = stream_load_safetensors(model, path, self.device, self.weight_dtype(), parts=(Part("encoder", "Michelangelo encoder"),))
+        model.eval()
+        self.model = model
+        return info
+
     def stage_targets(self):
         m = self.model
         return [("encoder", m.point_encoder, "encode_latents"),
@@ -113,10 +124,19 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
         m = self.model
         return [(m.point_encoder, "encode_latents"), (m, "process_point_feature")]
 
-    def encode(self, xyz, normals) -> None:
+    def conditions(self, xyz, normals) -> torch.Tensor:
+        """What the decoder starts from, a sequence per sample: (samples, 257, 1024)."""
         m = self.model
         with torch.no_grad(), self.autocast():
-            m.process_point_feature(m.point_encoder.encode_latents(self.cloud_tensor(xyz, normals)))
+            return m.process_point_feature(m.point_encoder.encode_latents(self.cloud_tensor(xyz, normals)))
+
+    def encode(self, xyz, normals) -> None:
+        self.conditions(xyz, normals)
+
+    def covers(self, sent: np.ndarray) -> Callable[[list], float]:
+        """For the race: the share of these points (normalised) that the mesh of a sequence's tokens covers."""
+        within = COVERED * float(np.ptp(sent, axis=0).max())
+        return lambda ids: covered(strip_triangles(ids) * self.output_scale, sent, within)
 
     def generate(self, xyz, normals, max_new_tokens: Optional[int], seed: int, sent=None, until=None) -> GenerationResult:
         """xyz, normals: (8192, 3). Or (samples, 8192, 3) with ``sent``, the points the client sent in the same frame: the
@@ -132,9 +152,7 @@ class MeshAnythingV2Wrapper(MeshModelWrapper):
                 out = m(self.cloud_tensor(xyz, normals), sampling=False)  # greedy, as main.py default
             return GenerationResult(triangles=out[0].float().cpu().numpy(), n_tokens=-1, truncated=False,  # (nf, 3, 3), NaN padding
                                     extra=extra)
-        within = COVERED * float(np.ptp(sent, axis=0).max())
-        race = Race(lambda ids: covered(strip_triangles(ids) * self.output_scale, sent, within), m.eos_token_id,
-                    LONGEST if len(xyz) > 1 else None, until)
+        race = Race(self.covers(sent), m.eos_token_id, LONGEST if len(xyz) > 1 else None, until)
         with racing(m.transformer, race), self.autocast():
             out = m(self.cloud_tensor(xyz, normals), sampling=False)
         best = race.best()

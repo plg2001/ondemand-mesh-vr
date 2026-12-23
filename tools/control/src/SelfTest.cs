@@ -326,8 +326,22 @@ static class SelfTest
             s.ReserveOn = true;
             s.BatchOn = false;
             Expect(!s.EdgeSessionCommand().Contains("--reserve"), "no reserve without the engine that streams");
+            s.EdgeModel = "meshanything";
+            Expect(s.Batching && !s.CanReserve, "MeshAnything V2's server gives no encodings");
+            // MeshPad's own: with its server that generates together, and by its own choice
             s.EdgeModel = "meshpad";
-            Expect(!s.CanReserve, "MeshPad has no reserve");
+            Expect(!s.CanReserve, "no reserve without the engine that streams");
+            s.BatchOn = true;
+            Expect(s.ReserveOn && s.EdgeSessionCommand().Contains("--reserve") && s.EdgeSessionCommand().Contains("--edge-off-after=5") &&
+                   Cmd.Join(s.EdgeSessionCommand()).Contains("--model meshpad --time-budget-s 300 --batch 3"), Cmd.Join(s.EdgeSessionCommand()));
+            s.ReserveOn = false;
+            Expect(!s.EdgeSessionCommand().Contains("--reserve"), Cmd.Join(s.EdgeSessionCommand()));
+            s.Save(new Settings(dir));
+            var padOff = new SessionSettings();
+            padOff.Load(new Settings(dir));
+            Expect(padOff.EdgeModel == "meshpad" && !padOff.ReserveOn, "MeshPad's choice was not kept");
+            padOff.EdgeModel = "meshinpainting";
+            Expect(padOff.ReserveOn, "MeshInPainting's choice changed with it");
             // the reserve's ondevice.json is not a choice of «Visore da solo»
             var before = new SessionSettings { HeadsetModel = "fastmesh" };
             Expect(!before.AlignTo("{\"model\": \"meshinpainting\", \"reserve\": true, \"backend\": \"cpu\"}") && before.HeadsetModel == "fastmesh", before.HeadsetModel);
@@ -352,13 +366,48 @@ static class SelfTest
             Expect(again.Splitting, "the choice was not kept");
             s.Link = "usb";
             Expect(s.SessionCommand().Contains("usb"), Cmd.Join(s.SessionCommand()));
-            s.HeadsetModel = "fastmesh";
-            Expect(!s.UsesServer && s.SessionCommand().Contains("device"), "only MeshInPainting's server gives its encodings");
+            foreach (var points in new[] { "fastmesh", "meshanything" })
+            {
+                s.HeadsetModel = points;
+                Expect(!s.UsesServer && s.SessionCommand().Contains("device"), points + "'s server gives no encodings");
+            }
+            s.HeadsetModel = "meshpad";  // its own server, and its speculator can be switched off, as on the headset alone
+            line = Cmd.Join(s.SessionCommand());
+            Expect(line == "tools\\quest\\quest.py --port 8000 session usb \"--server-args=--backend model --model meshpad --time-budget-s 300 " +
+                           "--batch 3 --objects box_01,lamp_01\" --split --backend cpu --precision fp32 --max-new-tokens 4000 --time-budget-s 300 --all-objects", line);
+            s.Speculator = false;
+            Expect(s.SessionCommand().Contains("--no-speculator"), Cmd.Join(s.SessionCommand()));
             s.HeadsetModel = "meshinpainting";
             s.SplitOn = false;
             Expect(!s.UsesServer && s.SessionCommand().Contains("device"), Cmd.Join(s.SessionCommand()));
         }));
-        Add("settings_edge_batch_for_meshinpainting", _ =>
+        Add("settings_encoding_on_another_pc", _ => WithFolder(dir =>
+        {
+            // the weights may be only on the other PC: the encoder runs there, the meshes are still the headset's
+            var s = new SessionSettings
+            {
+                Where = "headset", HeadsetModel = "meshpad", Backend = "cpu", Precision = "fp32", HeadsetBudget = 300, HeadsetTokens = 4000,
+                Link = "wifi", SplitOn = true, RemoteOn = true, RemoteHost = " me@10.0.0.5:/data/ondemand-mesh-vr ",
+            };
+            var line = Cmd.Join(s.SessionCommand());
+            Expect(line == "tools\\quest\\quest.py --port 8000 --edge-ssh me@10.0.0.5:/data/ondemand-mesh-vr session wifi " +
+                           "\"--server-args=--backend model --model meshpad --time-budget-s 300 --batch 3\" --split --backend cpu --precision fp32 " +
+                           "--max-new-tokens 4000 --time-budget-s 300 --all-objects", line);
+            Expect(s.Remote && s.MadeBy == "split", s.MadeBy);  // Remote: its password is asked; the times are the headset's
+            Expect(SessionPage.HowText(s) == "encoding sull'Edge remoto", SessionPage.HowText(s));
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(again.Splitting && again.Remote, "the choice was not kept");
+            s.RemoteOn = false;
+            Expect(!Cmd.Join(s.SessionCommand()).Contains("--edge-ssh") && SessionPage.HowText(s) == "encoding sull'Edge", Cmd.Join(s.SessionCommand()));
+            s.RemoteOn = true;
+            s.HeadsetModel = "fastmesh";  // the headset alone: no Edge, whatever was chosen for it
+            Expect(!s.Remote && !Cmd.Join(s.SessionCommand()).Contains("--edge-ssh"), Cmd.Join(s.SessionCommand()));
+            var report = new SessionReport { Model = "meshpad", Label = "", Split = true, Remote = true };
+            Expect(ReportView.Describe(report) == "MeshPad sul visore, encoding sull'Edge remoto", ReportView.Describe(report));
+        }));
+        Add("settings_edge_batch_for_the_models_that_can", _ =>
         {
             string Args(string model, string variant) =>
                 Cmd.Join(new SessionSettings { EdgeBackend = "model", EdgeModel = model, Variant = variant, BatchOn = true, Batch = 8 }
@@ -366,9 +415,11 @@ static class SelfTest
             Expect(Args("meshinpainting", "").Contains("--batch 8"), Args("meshinpainting", ""));
             Expect(Args("meshpad", "").Contains("--batch 8"), Args("meshpad", ""));
             Expect(!Args("meshinpainting", "ss_ctrl").Contains("--batch"), Args("meshinpainting", "ss_ctrl"));  // the pass engine runs spec_long
-            Expect(!Args("meshanything", "").Contains("--batch"), Args("meshanything", ""));
+            Expect(Args("meshanything", "").Contains("--batch 8"), Args("meshanything", ""));
+            foreach (var one in new[] { "fastmesh", "treemeshgpt", "meshinpainting_pc" })  // one object at a time
+                Expect(!Args(one, "").Contains("--batch"), Args(one, ""));
         });
-        Add("settings_meshinpainting_generates_together_by_default", _ => WithFolder(dir =>
+        Add("settings_each_model_generates_together_by_its_own_choice", _ => WithFolder(dir =>
         {
             // the choices made before MeshInPainting had its own «Insieme»: MeshPad's are kept
             File.WriteAllText(Path.Combine(dir, "EdgeControl.ini"), "backend=model\nmodel=meshpad\nbatch=1\nbatch_on=1\n");
@@ -384,6 +435,15 @@ static class SelfTest
             Expect(again.EdgeModel == "meshinpainting" && !again.BatchOn && !again.ServerArgs(true).Contains("--batch"), "the choice was not kept");
             again.EdgeModel = "meshpad";
             Expect(again.BatchOn && again.Batch == 1, "MeshPad's choice changed with it");
+            again.EdgeModel = "meshanything";
+            Expect(again.BatchOn && again.Batch == 8, $"MeshAnything V2 {again.BatchOn} {again.Batch}");
+            again.Batch = 5;
+            again.Save(new Settings(dir));
+            var third = new SessionSettings();
+            third.Load(new Settings(dir));
+            Expect(third.EdgeModel == "meshanything" && third.BatchOn && third.Batch == 5, $"MeshAnything V2 {third.BatchOn} {third.Batch}");
+            third.EdgeModel = "meshinpainting";
+            Expect(!third.BatchOn && third.Batch == 8, "MeshInPainting's choice changed with it");
         }));
         Add("settings_align_to_headset", _ =>
         {

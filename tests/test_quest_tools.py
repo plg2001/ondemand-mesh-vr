@@ -487,6 +487,47 @@ def test_the_split_can_make_every_object_without_looking(tmp_path, monkeypatch):
         assert json.loads(headset.files[ONDEVICE_JSON])["all_objects"] is every, options
 
 
+def test_a_package_the_headset_already_has_is_not_needed_on_this_pc(tmp_path, monkeypatch, capsys):
+    """The checkpoints may be on a disk that is not connected: a session with the reserve, or with the model on the headset,
+    only needs from this PC what the headset does not have."""
+    import json
+    parts = {"encoder": 7, "decoder": 3, "speculator": 2}
+    manifest = {"id": "abc", "display": "MeshInPainting", "model": "meshinpainting",
+                "files": {k: {"name": f"{k}.safetensors", "bytes": n} for k, n in parts.items()}}
+    remote = f"{quest.app_files_dir(PACKAGE)}/{quest.ONDEVICE_DIR}/meshinpainting"
+    exported, copied = [], []
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path / "none")
+    monkeypatch.setattr(quest, "export_package", lambda model, scene: exported.append(model) or 1)  # no weights to do it with
+    monkeypatch.setattr(quest.subprocess, "call", lambda cmd, **kw: copied.append(cmd) or 0)
+
+    def headset(**sizes):
+        return _Headset({f"{remote}/manifest.json": json.dumps(manifest)},
+                        sizes={f"{remote}/{k}.safetensors": n for k, n in sizes.items()})
+
+    reserve = quest.build_parser().parse_args(["session", "wifi", "--reserve", "--server-args", RESERVE_ARGS])
+    device = quest.build_parser().parse_args(["session", "device", "--model", "meshinpainting"])
+    ready = headset(decoder=3, speculator=2)  # what a reserve needs
+    settings = quest.push_reserve(ready, reserve, PACKAGE)
+    assert settings["reserve"] and json.loads(ready.files[ONDEVICE_JSON]) == settings
+    assert json.loads(ready.files[f"{remote}/manifest.json"]) == manifest and not exported and not copied
+    assert "the copy on the headset" in capsys.readouterr().out
+    assert quest.push_package(ready, device, PACKAGE) is None  # by itself it also needs the encoder
+    assert ONDEVICE_JSON in ready.files and json.loads(ready.files[ONDEVICE_JSON])["reserve"]  # the settings are untouched
+    whole = headset(**parts)
+    exported.clear()
+    assert quest.push_package(whole, device, PACKAGE) == quest.ondevice_settings(device) == json.loads(whole.files[ONDEVICE_JSON])
+    assert not exported and not copied
+    encoded = quest.build_parser().parse_args(["session", "device", "--model", "meshinpainting", "--encoder", "pc"])
+    assert quest.push_package(whole, encoded, PACKAGE) is None  # the sketches encoded on a PC are not on that headset
+    manifest["conditions"] = {encoded.scene: {"name": "cond.safetensors", "bytes": 5}}
+    whole = headset(**parts)
+    whole.sizes[f"{remote}/cond.safetensors"] = 5
+    assert quest.push_package(whole, encoded, PACKAGE)["conditions"] == "cond.safetensors" and not copied
+    for broken in (headset(decoder=3, speculator=1), headset(decoder=3), _Headset(), _Headset({f"{remote}/manifest.json": "{"})):
+        exported.clear()
+        assert quest.push_reserve(broken, reserve, PACKAGE) is None and exported == ["meshinpainting"]  # as before
+
+
 def test_a_session_sets_the_reserve_before_the_app_starts(tmp_path, monkeypatch):
     """The whole start of a session: a model the headset ran by itself is put aside, the reserve takes its place, and only
     then the server starts. Without --reserve, or with another server, the app has no model to load."""
@@ -521,12 +562,117 @@ def test_a_session_sets_the_reserve_before_the_app_starts(tmp_path, monkeypatch)
         assert (written.get("reserve") is True, written.get("model")) == ((True, "meshinpainting") if reserve else (False, None)), options
 
 
-def test_the_reserve_needs_the_server_that_streams():
+def test_a_session_goes_on_without_a_reserve_it_cannot_prepare(tmp_path, monkeypatch, capsys):
+    """The reserve is on by default in EdgeControl. With the checkpoints on another disk and no copy on the headset it
+    cannot be prepared: the edge makes the meshes all the same. A session about the reserve itself (the edge turned off on
+    purpose) and the split stop instead: they would measure something else."""
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_starts(cmd, **kw):
+        raise Reached
+
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path)  # no package
+    monkeypatch.setattr(quest, "export_package", lambda model, scene: 1)  # nor weights to make one from
+    monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path / "quest")
+    monkeypatch.setattr(quest, "clock_offset", lambda adb: None)
+    monkeypatch.setattr(quest, "server_answers", lambda url: False)
+    monkeypatch.setattr(quest.subprocess, "Popen", server_starts)
+
+    def session(*options):
+        headset = _Headset({ONDEVICE_JSON: '{"model": "fastmesh"}'})
+        return headset, quest.build_parser().parse_args(["session", "usb", "--server-args", RESERVE_ARGS, *options])
+
+    headset, args = session("--reserve")
+    with pytest.raises(Reached):
+        quest.cmd_session(headset, args)
+    assert ONDEVICE_JSON not in headset.files and "goes on with the edge server only" in capsys.readouterr().out
+    for options in (["--reserve", "--edge-off-after", "10"], ["--split"]):
+        assert quest.cmd_session(*session(*options)) == 1, options
+
+
+def test_the_reserve_needs_the_server_that_streams(monkeypatch):
+    """The model that goes on is the one that was generating: MeshInPainting or MeshPad with --batch, whose encodings the
+    server gives away. One already running says itself which it is."""
     parse = quest.build_parser().parse_args
-    for server_args, fits in ((RESERVE_ARGS, True), ("--mock-delay-s 2", False),
-                              ("--backend model --model meshpad --batch 3", False),
-                              ("--backend model --model meshinpainting", False)):
-        assert quest.reserve_fits(parse(["session", "wifi", "--reserve", "--server-args", server_args])) is fits, server_args
+    for server_args, model in ((RESERVE_ARGS, "meshinpainting"), ("--mock-delay-s 2", None),
+                               ("--backend model --model meshpad --batch 3", "meshpad"),
+                               ("--backend model --model meshpad", None), ("--backend model --model meshanything --batch 8", None),
+                               ("--backend model --model meshinpainting", None)):
+        assert quest.reserve_model(parse(["session", "wifi", "--reserve", "--server-args", server_args])) == model, server_args
+    asked = []
+    for health, model in (({"model": "meshpad", "condition": True}, "meshpad"), ({"model": "meshpad", "condition": False}, None),
+                          ({"model": "meshinpainting", "condition": True}, "meshinpainting"), ({"model": "mock"}, None), ({}, None)):
+        monkeypatch.setattr(quest, "server_health", lambda url: asked.append(url) or health)
+        args = parse(["session", "wifi", "--reserve", "--server", "http://10.0.0.7:8000/"])
+        assert quest.reserve_model(args) == model, health
+    assert set(asked) == {"http://10.0.0.7:8000"}
+
+
+def test_meshpad_goes_on_or_generates_on_the_headset(tmp_path, monkeypatch):
+    """The same two modes with MeshPad: its own package, up to three sequences for a mesh as on the edge, and the
+    speculator, which the edge always uses (the split may do without)."""
+    import json
+    folder = tmp_path / "meshpad"
+    folder.mkdir()
+    for part in ("decoder", "speculator"):
+        (folder / f"{part}.safetensors").write_bytes(b"x")
+    (folder / "manifest.json").write_text(json.dumps({"id": "abc", "files": {
+        k: {"name": f"{k}.safetensors"} for k in ("encoder", "decoder", "speculator")}}), encoding="utf-8")
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path)
+    copied = []
+    monkeypatch.setattr(quest.subprocess, "call", lambda cmd, **kw: copied.append((Path(cmd[2]).name, cmd[3])) or 0)
+    headset = _Headset()
+    meshpad = "--backend model --model meshpad --batch 3"
+    remote = f"{quest.app_files_dir(PACKAGE)}/{quest.ONDEVICE_DIR}/meshpad"
+    args = quest.build_parser().parse_args(["session", "wifi", "--reserve", "--no-speculator", "--server-args", meshpad])
+    settings = quest.push_reserve(headset, args, PACKAGE)
+    assert [name for name, _ in copied] == ["decoder.safetensors", "speculator.safetensors"]
+    assert all(to.startswith(remote) for _, to in copied) and f"{remote}/manifest.json" in headset.files
+    assert (settings["model"], settings["package"], settings["attempts"], settings["seed"]) == ("meshpad", "ondevice/meshpad", 3, 0)
+    assert (settings["reserve"], settings["split"], settings["encoder"], settings["backend"], settings["precision"]) == \
+        (True, False, "edge", "cpu", "fp32")
+    assert settings["speculator"] is True  # the edge's tokens were made with it
+    for options, speculator in ((["--split"], True), (["--split", "--no-speculator"], False)):
+        args = quest.build_parser().parse_args(["session", "wifi", *options, "--all-objects", "--server-args", meshpad])
+        settings = quest.push_reserve(headset, args, PACKAGE)
+        assert settings["split"] and settings["all_objects"] and settings["speculator"] is speculator, options
+
+
+def test_the_encoder_may_be_on_another_pc_and_the_decoder_on_the_headset(tmp_path, monkeypatch):
+    """«Visore da solo», «Encoding» Edge, «PC remoto»: the weights are only on the other PC, whose server encodes, and on
+    the headset, which makes every mesh. This PC has neither: it relays."""
+    import json
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_starts(cmd, **kw):
+        started.append(cmd)
+        raise Reached
+
+    started, meshpad = [], "--backend model --model meshpad --batch 3"
+    parts = {"encoder": 7, "decoder": 3, "speculator": 2}
+    remote = f"{quest.app_files_dir(PACKAGE)}/{quest.ONDEVICE_DIR}/meshpad"
+    manifest = {"id": "abc", "display": "MeshPad", "model": "meshpad",
+                "files": {k: {"name": f"{k}.safetensors", "bytes": n} for k, n in parts.items()}}
+    headset = _Headset({f"{remote}/manifest.json": json.dumps(manifest)}, sizes={f"{remote}/{k}.safetensors": n for k, n in parts.items()})
+    monkeypatch.setattr(quest, "ONDEVICE_PACKAGES", tmp_path / "none")
+    monkeypatch.setattr(quest, "export_package", lambda model, scene: pytest.fail("there are no weights here to export"))
+    monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path / "quest")
+    monkeypatch.setattr(quest, "clock_offset", lambda adb: None)
+    monkeypatch.setattr(quest, "server_answers", lambda url: False)
+    monkeypatch.setattr(quest.subprocess, "Popen", server_starts)
+    args = quest.build_parser().parse_args(["--edge-ssh", "me@pc:/repo", "session", "usb", "--server-args", meshpad, "--split", "--all-objects"])
+    with pytest.raises(Reached):
+        quest.cmd_session(headset, args)
+    settings = json.loads(headset.files[ONDEVICE_JSON])
+    assert settings["split"] and settings["all_objects"] and settings["model"] == "meshpad"
+    command = " ".join(started[0])
+    assert "-m edge.remote --ssh me@pc:/repo --host 127.0.0.1" in command and command.endswith(meshpad)
 
 
 def test_the_edge_goes_off_and_comes_back_by_itself(monkeypatch):
@@ -566,6 +712,71 @@ def test_the_edge_goes_off_and_comes_back_by_itself(monkeypatch):
     outage.event({"event": "requested", "object": "box_01", "where": "edge"})
     outage.stop()
     assert servers[0].stopped and len(servers) == 1 and outage.off_at is None
+
+
+def test_a_planned_outage_loses_none_of_the_other_pcs_meshes(tmp_path):
+    """--edge-ssh: edge.remote copies the rows and the meshes of the other PC every 1.5 s and the outage kills it between
+    two looks, when a fast GPU has just finished some: they are fetched just before and written just after."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    header, there = "t_epoch,object_id,mesh_file\n", {"box.glb": b"glTF box", "lamp.glb": b"glTF lamp", "table.glb": b"glTF table"}
+    done = ["1,box_01,box.glb\n", "2,lamp_01,lamp.glb\n", "3,cat_01,\n"]
+    asked = []
+
+    class Relay(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.path)
+            if self.path.startswith("/meshes/"):
+                body = there[self.path.rsplit("/", 1)[1]]
+                if len(done) == 3:  # another mesh is finished while this one is fetched
+                    done.append("4,table_01,table.glb\n")
+            else:
+                body = (header + "".join(done)).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class Edge:
+        stopped = False
+
+        def terminate(self):  # nobody answers any more, and nobody else writes the files here
+            assert sorted(p.name for p in meshes.iterdir()) == ["box.glb"] and "lamp_01" not in log.read_text("utf-8")
+            relay.shutdown()
+            relay.server_close()
+            self.stopped = True
+
+        def wait(self, timeout=None):
+            assert self.stopped
+
+        def poll(self):
+            return 0 if self.stopped else None
+
+    log, meshes = tmp_path / "edge_requests.csv", tmp_path / "meshes"
+    log.write_text(header + done[0], encoding="utf-8")  # what edge.remote had copied by then
+    meshes.mkdir()
+    (meshes / "box.glb").write_bytes(there["box.glb"])
+    relay = ThreadingHTTPServer(("127.0.0.1", 0), Relay)
+    threading.Thread(target=relay.serve_forever, daemon=True).start()
+    url, saved = f"http://127.0.0.1:{relay.server_address[1]}", threading.Event()
+
+    def look():
+        write = quest.last_look(url, log, meshes)
+        return lambda: (write(), saved.set())
+
+    outage = quest.EdgeOutage(Edge(), None, off_after=0.01, last_look=look)
+    outage.event({"event": "requested", "object": "box_01", "where": "edge"})
+    assert saved.wait(10) and outage.proc.stopped
+    assert {p.name: p.read_bytes() for p in meshes.iterdir()} == there
+    assert log.read_text("utf-8") == header + "".join(done) and len(done) == 4
+    assert "/meshes/box.glb" not in asked  # already here
+
+    quest.last_look(url, log, meshes)()  # the connection was already lost: what was copied stays
+    assert log.read_text("utf-8") == header + "".join(done)
 
 
 def test_events_of_a_mesh_the_headset_takes_over():

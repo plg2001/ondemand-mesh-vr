@@ -1,6 +1,8 @@
 """edge.remote: the server of another PC used as if it ran here. ssh is replaced by a program that starts the mock server
 at the end of the "tunnel" (no network, no Docker); the askpass program and docker/serve.sh are run for real where the
 system has what they need."""
+import importlib.util
+import io
 import json
 import os
 import shlex
@@ -83,20 +85,53 @@ def test_server_options_reach_the_other_pc_quoted():
     assert "-L" not in remote.ssh_command("me@pc", None, None, pull, True)  # no tunnel for the update
 
 
-def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
-    seen, there, here, log = tmp_path / "seen.txt", tmp_path / "there", tmp_path / "here", tmp_path / "log" / "edge.csv"
-    pulled = tmp_path / "pulled.txt"
+def start_remote(tmp_path, port, change=""):
+    """edge.remote with the fake ssh in place of the real one, and the mock server behind it."""
+    seen, there, pulled = tmp_path / "seen.txt", tmp_path / "there", tmp_path / "pulled.txt"
     fake = tmp_path / "fake_ssh.py"
     fake.write_text(FAKE_SSH.format(seen=seen, there=there, root=ROOT, pulled=pulled), encoding="utf-8")
-    run = tmp_path / "run.py"  # edge.remote with the fake ssh in place of the real one
+    run = tmp_path / "run.py"
     run.write_text("import sys\nfrom edge import remote\nreal = remote.ssh_command\n"
-                   f"remote.ssh_command = lambda *a: [sys.executable, r'{fake}', *real(*a)[1:]]\n"
+                   f"remote.ssh_command = lambda *a: [sys.executable, r'{fake}', *real(*a)[1:]]\n{change}\n"
                    "remote.ssh_program = lambda: 'ssh'\nsys.exit(remote.main(sys.argv[1:]))\n", encoding="utf-8")
-    port = remote.free_port()
     env = {**os.environ, "PYTHONPATH": str(ROOT), remote.PASSWORD: "p&ss %w"}
-    p = subprocess.Popen([sys.executable, str(run), "--ssh", "me@pc:/repo", "--port", str(port), "--log-csv", str(log),
-                          "--save-meshes", str(here), "--backend", "mock", "--mock-delay-s", "0"],
-                         cwd=ROOT, env=env, stdin=subprocess.DEVNULL)
+    return subprocess.Popen([sys.executable, str(run), "--ssh", "me@pc:/repo", "--port", str(port),
+                             "--log-csv", str(tmp_path / "log" / "edge.csv"), "--save-meshes", str(tmp_path / "here"),
+                             "--backend", "mock", "--mock-delay-s", "0"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL)
+
+
+def reconstruct_box(base):
+    points = np.random.default_rng(0).random((200, 3), dtype=np.float32)
+    request = urllib.request.Request(f"{base}/reconstruct?object_id=box_01", data=points.tobytes(), method="POST")
+    with urllib.request.urlopen(request, timeout=30) as r:
+        return r.read()
+
+
+def test_the_last_meshes_are_here_after_a_planned_outage(tmp_path):
+    """The real processes: a session's outage kills edge.remote, which would have copied the rows a minute later."""
+    spec = importlib.util.spec_from_file_location("quest_outage", ROOT / "tools" / "quest" / "quest.py")
+    quest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(quest)
+    port, log, here = remote.free_port(), tmp_path / "log" / "edge.csv", tmp_path / "here"
+    p = start_remote(tmp_path, port, "remote.COPY_EVERY_S = 60")
+    outage = quest.EdgeOutage(p, None, off_after=0)
+    try:
+        base = f"http://127.0.0.1:{port}"
+        assert wait_until(lambda: json.loads(get(f"{base}/health"))["status"] == "ok")
+        outage.last_look = lambda: quest.last_look(base, log, here)
+        mesh = reconstruct_box(base)
+        outage.event({"event": "requested", "object": "box_01", "where": "edge"})
+        assert wait_until(lambda: outage.off_at and log.exists() and "box_01" in log.read_text("utf-8"), 10)
+        assert [f.read_bytes() for f in here.glob("*.glb")] == [mesh]
+    finally:
+        outage.stop()
+    assert p.poll() is not None and wait_until(lambda: not _open(port), 10)
+
+
+def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
+    seen, here, log, pulled = tmp_path / "seen.txt", tmp_path / "here", tmp_path / "log" / "edge.csv", tmp_path / "pulled.txt"
+    port = remote.free_port()
+    p = start_remote(tmp_path, port)
     try:
         base = f"http://127.0.0.1:{port}"
 
@@ -117,10 +152,7 @@ def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
         assert {"phase": "pull", "text": "git pull · 2222222 The commit on GitHub"} in \
             [{k: s[k] for k in ("phase", "text")} for s in bodies[-1]["steps"]]
         assert wait_until(lambda: json.loads(get(f"{base}/health"))["status"] == "ok")
-        points = np.random.default_rng(0).random((200, 3), dtype=np.float32)
-        request = urllib.request.Request(f"{base}/reconstruct?object_id=box_01", data=points.tobytes(), method="POST")
-        with urllib.request.urlopen(request, timeout=30) as r:
-            mesh = r.read()
+        mesh = reconstruct_box(base)
         assert mesh[:4] == b"glTF"
         assert wait_until(lambda: log.exists() and "box_01" in log.read_text("utf-8"), 10)
         assert [f.read_bytes() for f in here.glob("*.glb")] == [mesh]
@@ -131,6 +163,33 @@ def test_the_other_pc_server_is_used_as_if_it_were_here(tmp_path):
         p.terminate()
         p.wait(timeout=20)
     assert wait_until(lambda: not _open(port), 10)
+
+
+def test_a_server_started_again_adds_its_rows_to_the_sessions(tmp_path, monkeypatch):
+    """After a planned outage a new edge.server answers there: it knows only its own requests."""
+    header, log = "t_epoch,object_id,mesh_file\n", tmp_path / "edge_requests.csv"
+    answer = [header]
+
+    class Answer(io.BytesIO):
+        pass
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda url, timeout: Answer(answer[0].encode()))
+    first = remote.Copier("http://there", log, None)
+    answer[0] = header + "1,box_01,\n"
+    first.copy()
+    second = remote.Copier("http://there", log, None)
+    answer[0] = header
+    second.copy()
+    assert log.read_text("utf-8") == header + "1,box_01,\n"
+    for rows in ("2,lamp_01,\n", "2,lamp_01,\n3,box_01,\n"):
+        answer[0] = header + rows
+        second.copy()
+        assert log.read_text("utf-8") == header + "1,box_01,\n" + rows
+
+    third = remote.Copier("http://there", log, None)  # another version of the server: its columns are not these
+    answer[0] = "t_epoch,object_id,samples,mesh_file\n4,box_01,8,\n"
+    third.copy()
+    assert log.read_text("utf-8") == answer[0]
 
 
 def test_the_server_code_that_github_lacks_is_named(tmp_path):

@@ -89,6 +89,7 @@ public class EdgeClient
         public string input = "";  // what the backend takes: "points", "sketch" (MeshPad) or "both" (mock); "" = older server: points
         public int preparing;      // objects of the scene the server is still encoding (just started)
         public bool condition;     // POST /condition gives the encoder's output, for the model on the headset (reserve)
+        public string weights = "";  // the official weights it belongs to (as X-Weights); "" = none, or an older server
         public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated
         public int max_batch;      // requests the server generates together (--batch N): the client keeps up to N open; 0 = older server: 1
         public int preparing_total;  // objects the server was given to prepare at start (preparing counts down from it)
@@ -210,7 +211,7 @@ public class EdgeClient
 
     /// <summary>POST /reconstruct?format=sketch|xyz&amp;stream=1, the body as for ReconstructSketchAsync or ReconstructAsync:
     /// the tokens as they are generated, then Response.Done (and Glb when the mesh is not made of them). onStart (from
-    /// points: what the tokens are) and onTokens run on the main thread. A server that gives up in the middle (time budget) answers Ok = false with its
+    /// points: what the tokens are; MeshPad: its seed) and onTokens run on the main thread. A server that gives up in the middle (time budget) answers Ok = false with its
     /// status and message, after the tokens already received. The server sends something every second even when it has
     /// no tokens: after silenceSeconds without anything it is lost, whatever the connection says (a Wi-Fi that drops does
     /// not close it).</summary>
@@ -302,9 +303,9 @@ public class EdgeClient
         return r;
     }
 
-    /// <summary>POST /condition: the encoder's output for a sketch, little-endian fp16, and the weights it belongs to;
-    /// null when the server does not answer.</summary>
-    public async Task<(byte[] fp16, string package, double encoderMs)> ConditionAsync(byte[] png, string objectId)
+    /// <summary>POST /condition: the encoder's output for a sketch, little-endian fp16, and the package and the official
+    /// weights it was made with; null when the server does not answer.</summary>
+    public async Task<(byte[] fp16, string package, string weights, double encoderMs)> ConditionAsync(byte[] png, string objectId)
     {
         var url = $"{BaseUrl}/condition?object_id={UnityWebRequest.EscapeURL(objectId)}";
         using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
@@ -320,13 +321,14 @@ public class EdgeClient
         }
         catch (InvalidOperationException)
         {
-            return (null, "", 0);
+            return (null, "", "", 0);
         }
         if (request.result != UnityWebRequest.Result.Success)
-            return (null, "", 0);
+            return (null, "", "", 0);
         double.TryParse(request.GetResponseHeader("X-Encoder-Ms"), System.Globalization.NumberStyles.Float,
                         System.Globalization.CultureInfo.InvariantCulture, out var encoderMs);
-        return (request.downloadHandler.data, request.GetResponseHeader("X-Package") ?? "", encoderMs);
+        return (request.downloadHandler.data, request.GetResponseHeader("X-Package") ?? "",
+                request.GetResponseHeader("X-Weights") ?? "", encoderMs);
     }
 
     string UnreachableHint => $"\nIs the server running and reachable at {BaseUrl}? On the PC: EdgeControl.exe, page Sessione " +

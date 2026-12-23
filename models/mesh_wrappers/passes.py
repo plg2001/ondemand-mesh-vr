@@ -129,6 +129,7 @@ class PassEngine:
         p = progress if progress is not None else quiet
 
         self.torch = torch
+        self.waiting = 0  # requests in the queue, as PassWorker tells them: nothing here depends on it
         self.folder, self.device = Path(folder), device
         self.manifest = read_manifest(self.folder)
         files = self.manifest["files"]
@@ -587,9 +588,9 @@ class _Job:
 
 
 class PassWorker:
-    """The thread that owns a PassEngine: ``submit`` from any thread queues a condition; it joins between two passes
-    while a row is free (arrival order) and its Finished (or the exception) comes back through the future. As
-    meshpad_batch.BatchWorker: a failed pass fails every sequence in it and the engine starts empty again."""
+    """The thread that owns a PassEngine, or a race_passes.RaceEngine: ``submit`` from any thread queues a condition; it joins
+    between two passes while there is room (arrival order) and its Finished (or the exception) comes back through the
+    future. As meshpad_batch.BatchWorker: a failed pass fails every sequence in it and the engine starts empty again."""
 
     def __init__(self, engine: PassEngine):
         self.engine = engine
@@ -598,7 +599,7 @@ class PassWorker:
         self._cv = threading.Condition()
         self._closed = False
         self.running = 0  # sequences in the engine, for /health
-        self._thread = threading.Thread(target=self._run, name="meshinpainting-passes", daemon=True)
+        self._thread = threading.Thread(target=self._run, name="decoder-passes", daemon=True)
         self._thread.start()
 
     def submit(self, cond, budget_s: Optional[float] = None, max_new_tokens: Optional[int] = None,
@@ -661,6 +662,7 @@ class PassWorker:
                     prefills += not e.knows(self._queue[0].start)
                     joining.append(self._queue.popleft())
                 spare = self._spare.popleft() if self._spare and not joining and not len(e) else None
+                e.waiting = len(self._queue)
             if spare is not None:
                 start, cond, future = spare
                 try:

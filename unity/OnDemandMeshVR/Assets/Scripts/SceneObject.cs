@@ -273,8 +273,8 @@ public class SceneObject : MonoBehaviour
         ShowPlaceholder();
     }
 
-    /// <summary>The edge is lost: the headset generates the mesh, going on from the pieces the edge had sent (from the
-    /// beginning if there are none). They stay in view meanwhile. onFirst is called with its first new tokens.</summary>
+    /// <summary>The edge is lost, or only encodes: the headset generates the mesh, going on from the pieces the edge had sent
+    /// (from the beginning if there are none). They stay in view meanwhile. onFirst is called with its first new tokens.</summary>
     public async Task<OnDevice.DeviceResult> ReconstructOnReserveAsync(OnDevice.OnDeviceReconstructor reserve, bool keep,
                                                                        Action onFirst)
     {
@@ -284,17 +284,27 @@ public class SceneObject : MonoBehaviour
         var sequence = _sequence ??= new MeshSequence();
         var received = sequence.Ids.ToArray();
         var seen = received.Length;
+        OnDevice.Generation attempt = null;
         if (seen == 0)
             StartPieces();
         void Take(OnDevice.Generation g)
         {
-            if (g.Tokens.Count == seen)
+            if (attempt != null && attempt != g)  // MeshPad's did not decode: another one, from the beginning
+            {
+                sequence = _sequence = new MeshSequence();
+                sequence.Begin((int)g.Seed);
+                StartPieces();
+                seen = 0;
+            }
+            attempt = g;
+            var at = g.Lead + seen;  // the bos the model writes first is not one of the edge's tokens
+            if (g.Tokens.Count <= at)
                 return;
-            if (seen == received.Length)
-                onFirst?.Invoke();
-            seen = sequence.Add(seen, g.Tokens.GetRange(seen, g.Tokens.Count - seen));
+            onFirst?.Invoke();
+            onFirst = null;
+            seen = sequence.Add(seen, g.Tokens.GetRange(at, g.Tokens.Count - at));
         }
-        var result = await reserve.ReconstructAsync(DeviceInput, Take, received);
+        var result = await reserve.ReconstructAsync(DeviceInput, Take, received, sequence.Seed);
         if (this == null)
             return null;
         if (!result.Ok)
@@ -436,7 +446,11 @@ public class SceneObject : MonoBehaviour
         var sequence = _sequence;
         var at = 0;  // the edge always starts from the beginning: what is already here is not shown again
         var response = await client.ReconstructStreamAsync(sketch ? _sketchPng : PointCloudIO.ToBytes(_pointsGltf), sketch, objectId,
-            start => sequence.Place(PiecesFrame.Of(start)), ids => at = sequence.Add(at, ids), silenceSeconds);
+            start =>
+            {
+                sequence.Begin(start.seed);
+                sequence.Place(PiecesFrame.Of(start));
+            }, ids => at = sequence.Add(at, ids), silenceSeconds);
         if (this == null)  // Play mode stopped while waiting
             return null;
         if (!response.Ok)

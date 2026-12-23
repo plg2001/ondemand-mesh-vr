@@ -24,54 +24,77 @@ sealed class SessionSettings
     public string Device = "auto", EdgePrecision = "auto", Extra = "";
     public decimal Port = 8000, EdgeBudget = 300, EdgeTokens = 0, Faces = 1000, MockDelay = 2;
     public bool FacesOn, Quality = true, SaveMeshes, Advanced;
-    decimal padBatch = 3, mipBatch = 8;
-    bool padBatchOn, mipBatchOn = true;
+    decimal padBatch = 3, mipBatch = 8, mavBatch = 8;
+    bool padBatchOn, mipBatchOn = true, mavBatchOn = true;
     public List<string> EdgeObjects = new List<string>();
 
     /// <summary>The Edge on another PC, reached with SSH (python -m edge.remote): «user@host:/folder of the repository».
-    /// This PC relays it, so the link with the headset and everything else stay the same.</summary>
+    /// This PC relays it, so the link with the headset and everything else stay the same. One choice for the Edge that makes
+    /// the meshes and for the one that only encodes (Splitting): the weights may be on that PC alone.</summary>
     public bool RemoteOn;
     public string RemoteHost = "";
-    public bool Remote => !OnHeadset && RemoteOn;
+    public bool Remote => UsesServer && RemoteOn;
     public bool RemoteHostValid => System.Text.RegularExpressions.Regex.IsMatch(RemoteHost.Trim(), @"^[^\s:@-][^\s:@]*@[^\s:@]+:\S.*$");
 
     public bool OnHeadset => Where == "headset";
     public string Model => OnHeadset ? HeadsetModel : EdgeBackend == "model" ? EdgeModel : EdgeBackend;
     public List<string> Objects => OnHeadset ? HeadsetObjects : EdgeObjects;
 
-    /// <summary>Models whose server generates the objects in view together (--batch N): MeshPad, and MeshInPainting's
-    /// pass engine, which runs spec_long only.</summary>
+    /// <summary>Models whose server generates the objects in view together (--batch N): MeshPad, MeshAnything V2, and
+    /// MeshInPainting's pass engine, which runs spec_long only.</summary>
     public bool CanBatch => EdgeBackend == "model" &&
-                            (EdgeModel == "meshpad" || EdgeModel == "meshinpainting" && Variant != "ss_ctrl");
+                            (EdgeModel == "meshpad" || EdgeModel == "meshanything" || EdgeModel == "meshinpainting" && Variant != "ss_ctrl");
 
-    /// <summary>«Insieme», each model with its own: MeshInPainting's pass engine is its normal server (8 objects together,
-    /// the mesh growing in the headset), MeshPad's group a choice.</summary>
+    /// <summary>«Insieme», each model with its own: for MeshInPainting and MeshAnything V2 it is the normal server (8 objects
+    /// together), for MeshPad a choice.</summary>
     public bool BatchOn
     {
-        get => EdgeModel == "meshinpainting" ? mipBatchOn : padBatchOn;
-        set { if (EdgeModel == "meshinpainting") mipBatchOn = value; else padBatchOn = value; }
+        get => EdgeModel == "meshinpainting" ? mipBatchOn : EdgeModel == "meshanything" ? mavBatchOn : padBatchOn;
+        set
+        {
+            if (EdgeModel == "meshinpainting") mipBatchOn = value;
+            else if (EdgeModel == "meshanything") mavBatchOn = value;
+            else padBatchOn = value;
+        }
     }
 
     public decimal Batch
     {
-        get => EdgeModel == "meshinpainting" ? mipBatch : padBatch;
-        set { if (EdgeModel == "meshinpainting") mipBatch = value; else padBatch = value; }
+        get => EdgeModel == "meshinpainting" ? mipBatch : EdgeModel == "meshanything" ? mavBatch : padBatch;
+        set
+        {
+            if (EdgeModel == "meshinpainting") mipBatch = value;
+            else if (EdgeModel == "meshanything") mavBatch = value;
+            else padBatch = value;
+        }
     }
 
     public bool Batching => CanBatch && BatchOn;
 
-    /// <summary>The headset can go on by itself when the edge is lost (quest.py session --reserve): with the engine that
-    /// streams the tokens, MeshInPainting's.</summary>
-    public bool CanReserve => Batching && EdgeModel == "meshinpainting";
-    public bool ReserveOn = true;
+    /// <summary>The models whose server gives the headset its encodings (quest.py RESERVE_MODELS): those from sketches.</summary>
+    static bool Encodes(string model) => model == "meshinpainting" || model == "meshpad";
+
+    /// <summary>The headset can go on by itself when the edge is lost (quest.py session --reserve): with the server that
+    /// generates together, which also gives its encodings.</summary>
+    public bool CanReserve => Batching && Encodes(EdgeModel);
+    bool mipReserveOn = true, padReserveOn = true;
+    public bool ReserveOn
+    {
+        get => EdgeModel == "meshpad" ? padReserveOn : mipReserveOn;
+        set
+        {
+            if (EdgeModel == "meshpad") padReserveOn = value;
+            else mipReserveOn = value;
+        }
+    }
 
     /// <summary>The model on the headset with its encoder on the Edge (quest.py session usb|wifi --split): the Edge only
-    /// encodes the sketches and the headset generates every mesh. MeshInPainting's server only gives its encodings.</summary>
+    /// encodes the sketches and the headset generates every mesh.</summary>
     public bool SplitOn;
-    public bool CanSplit => OnHeadset && HeadsetModel == "meshinpainting";
+    public bool CanSplit => OnHeadset && Encodes(HeadsetModel);
     public bool Splitting => CanSplit && SplitOn;
 
-    /// <summary>The session starts a server on this PC.</summary>
+    /// <summary>The session starts a server, on this PC or on the other one (Remote).</summary>
     public bool UsesServer => !OnHeadset || Splitting;
 
     /// <summary>The headset's link with the Edge in a session: not the simulator.</summary>
@@ -121,7 +144,10 @@ sealed class SessionSettings
         padBatch = s.GetDecimal("batch", 3);
         mipBatchOn = s.GetBool("mip_batch_on", true);
         mipBatch = s.GetDecimal("mip_batch", 8);
-        ReserveOn = s.GetBool("mip_reserve", true);
+        mavBatchOn = s.GetBool("mav_batch_on", true);
+        mavBatch = s.GetDecimal("mav_batch", 8);
+        mipReserveOn = s.GetBool("mip_reserve", true);
+        padReserveOn = s.GetBool("pad_reserve", true);
         SplitOn = s.GetBool("od_split", false);
         Method = s.Get("method", "ball_pivoting");
         FacesOn = s.GetBool("faces_on", false);
@@ -164,7 +190,10 @@ sealed class SessionSettings
         s.Set("batch", padBatch);
         s.Set("mip_batch_on", mipBatchOn);
         s.Set("mip_batch", mipBatch);
-        s.Set("mip_reserve", ReserveOn);
+        s.Set("mav_batch_on", mavBatchOn);
+        s.Set("mav_batch", mavBatch);
+        s.Set("mip_reserve", mipReserveOn);
+        s.Set("pad_reserve", padReserveOn);
         s.Set("od_split", SplitOn);
         s.Set("method", Method);
         s.Set("faces_on", FacesOn);
@@ -250,11 +279,13 @@ sealed class SessionSettings
     /// <summary>The model on the headset, its encoder on the Edge: the headset's own options, and a server that encodes.</summary>
     List<string> SplitSessionCommand()
     {
-        var server = new List<string> { "--backend", "model", "--model", "meshinpainting", "--time-budget-s", Cmd.Num(HeadsetBudget), "--batch", "8" };
+        // --batch: the server that gives its encodings (it generates nothing here)
+        var server = new List<string> { "--backend", "model", "--model", HeadsetModel, "--time-budget-s", Cmd.Num(HeadsetBudget),
+                                        "--batch", HeadsetModel == "meshpad" ? "3" : "8" };
         if (HeadsetObjects.Count > 0) server.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
-        var a = new List<string> { @"tools\quest\quest.py", "--port", PortText, "session", SessionLink, ServerArgsOption(server), "--split",
-                                   "--backend", Backend, "--precision", Precision, "--max-new-tokens", Cmd.Num(HeadsetTokens),
-                                   "--time-budget-s", Cmd.Num(HeadsetBudget) };
+        var a = Quest("session", SessionLink, ServerArgsOption(server), "--split", "--backend", Backend, "--precision", Precision,
+                      "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget));
+        if (HeadsetModel == "meshpad" && !Speculator) a.Add("--no-speculator");
         if (AllObjects) a.Add("--all-objects");  // the headset makes every mesh: all of them, wherever it looks
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;

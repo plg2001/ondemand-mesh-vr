@@ -1,0 +1,2 @@
+timestamp,object,model,backend,precision,encoder,speculator,sync_readback,attempt,seed,prepare_ms,encoder_ms,prefill_ms,decode_ms,speculator_ms,steps,tokens,mesh_tokens,tokens_per_s,step_ms_p50,step_ms_p90,cache_positions,triangles,detokenize_error,truncated,timed_out,shown,total_ms,rss_mb,mesh_file,vertices,refine_ms,faces_ms,resumed,resume_ms,held_ms,longest_hold_ms
+2026-12-22T15:40:52.599,box_01,meshpad,cpu,fp32,edge,1,0,1,0,0.0,0.0,1551.2,6095.5,921.6,38,202,200,16.90,165.6,167.6,402,39,0,0,0,1,8534.5,,20261222_154052_box_01_a1.obj,0,0.0,0.0,99,875.3,611.2,27.5

@@ -4,12 +4,26 @@ using System.Collections.Generic;
 /// The tokens of one mesh while it is generated, whoever generates them, and the mesh that grows with them. The edge may
 /// disappear in the middle: the tokens stay, and the headset goes on from them (OnDevice), or the edge, asked again,
 /// repeats them from the start: what is already here is only compared, so the mesh shown never goes back. Both choose
-/// the most likely token, hence the same sequence; should they ever differ (a near-tie), the new one replaces the old
-/// from there on.
+/// the most likely token, or draw the same random numbers from the same seed (MeshPad), hence the same sequence; should
+/// they ever differ (a near-tie), the new one replaces the old from there on.
 /// </summary>
 public sealed class MeshSequence
 {
     public readonly List<int> Ids = new List<int>();
+
+    /// <summary>Where the random numbers of a model that samples come from: whoever goes on with the sequence needs it.</summary>
+    public int Seed { get; private set; }
+
+    /// <summary>Said by the edge before the first token. Another seed is another mesh: what is here is not part of it.</summary>
+    public void Begin(int seed)
+    {
+        if (seed != Seed && Ids.Count > 0)
+        {
+            Ids.Clear();
+            Growing = new GrowingMesh(Growing.Frame);
+        }
+        Seed = seed;
+    }
 
     /// <summary>Nothing is missing: the last token is the end of the sequence.</summary>
     public bool Ended => Ids.Count > 0 && Ids[Ids.Count - 1] == OnDevice.MeshPadSampling.Eos;

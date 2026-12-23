@@ -15,11 +15,30 @@ namespace OnDevice
 
         public static bool IsSpecial(int token) => token == Bos || token == Eos || token == Pad || token == Sep;
 
+        /// <summary>How many decoder passes gave these tokens, hence how many random numbers a sampled generation drew for
+        /// them: with the speculator an x brings its y and z, a special token comes alone.</summary>
+        public static int PassesOf(IReadOnlyList<int> tokens, bool speculator = true)
+        {
+            var passes = 0;
+            for (var at = 0; at < tokens.Count; passes++)
+                at += speculator && !IsSpecial(tokens[at]) ? 3 : 1;
+            return passes;
+        }
+
         /// <summary>SplitMix64: a seed gives the same draws here and in Python.</summary>
         public sealed class SplitMix64
         {
             ulong _state;
             public SplitMix64(ulong seed) => _state = seed;
+
+            /// <summary>As if so many numbers had been drawn already.</summary>
+            public void Skip(int draws)
+            {
+                unchecked
+                {
+                    _state += (ulong)draws * 0x9E3779B97F4A7C15UL;
+                }
+            }
 
             public ulong Next()
             {

@@ -358,6 +358,24 @@ public static class OnDeviceSelfTest
                      (sameSeed ? ", identical" : ", DIFFERENT") + $"), {seeded.TokensPerSecond:F1} tokens/s, " +
                      $"{(seeded.Triangles?.Length ?? 0) / 9} triangles");
                 ok &= sameSeed;
+
+                // a sampled sequence passed from the edge: its tokens come without the bos it begins with, and the random
+                // numbers go on from where they were
+                var passes = new System.Collections.Generic.List<int> { 1 };
+                for (var at = 1; at < seeded.Tokens.Count; passes.Add(at))
+                    at += MeshPadSampling.IsSpecial(seeded.Tokens[at]) ? 1 : 3;
+                foreach (var at in new[] { passes[1], passes[passes.Count / 3], passes[2 * passes.Count / 3], passes[passes.Count - 2] })
+                {
+                    var r = await runtime.GenerateAsync(cond, new GenerateOptions
+                    {
+                        Seed = 0, MaxNewTokens = maxNew, Speculator = true, SyncReadback = !asyncReadback, TopK = 10, TopP = 0.8,
+                        Temperature = 0.5, Resume = seeded.Tokens.GetRange(1, at - 1)
+                    });
+                    var sameRest = r.Tokens.SequenceEqual(seeded.Tokens) && r.Resumed == at && r.Lead == 1;
+                    Line($"seed 0 resumed after {at} of {seeded.Tokens.Count} tokens: {(sameRest ? "identical" : "DIFFERENT")}, {r.Steps} passes, " +
+                         $"prefill {r.PrefillMs:F0} ms, received tokens fed in {r.ResumeMs:F0} ms");
+                    ok &= sameRest;
+                }
             }
         }
         finally

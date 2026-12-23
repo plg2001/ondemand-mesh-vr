@@ -189,6 +189,67 @@ def test_reference_decoder_matches_meshpad_generate(tmp_path, use_speculator):
         assert any(s is not None for s in gen.spec)
 
 
+class _WritesAsMeshPad(ondevice.MeshPadReference):
+    """The tiny random decoder repeats one token; this one writes the bos first, as MeshPad does, then coordinates about as
+    likely as each other and a separator (a pass of one token) now and then."""
+
+    @staticmethod
+    def _shape(logits, first):
+        logits = logits * 0.03
+        logits[[ondevice.BOS, ondevice.EOS, ondevice.PAD]] = -100.0
+        logits[ondevice.BOS if first else ondevice.SEP] = logits.max() + (100.0 if first else 0.0)
+        return logits
+
+    def prefill(self, cond):
+        logits, state, kv = super().prefill(cond)
+        return self._shape(logits, True), state, kv
+
+    def step(self, *args):
+        logits, state, kv = super().step(*args)
+        return self._shape(logits, False), state, kv
+
+    def speculate(self, state, token):
+        return tuple(max(t, 3) for t in super().speculate(state, token))  # coordinates: an eos would end it at once
+
+
+def _sampled(tmp_path, n=70):
+    import torch
+
+    cfg, model, spec = _tiny_shapeopt()
+    _tiny_package(tmp_path, cfg, model, spec, n)
+    cond = torch.randn(cfg.cond_length, cfg.hidden_size, generator=torch.Generator().manual_seed(4))
+    return _WritesAsMeshPad(tmp_path, parts=("decoder", "speculator")), cond
+
+
+def test_a_sampled_generation_resumes_with_the_draws_it_would_have_made(tmp_path):
+    """MeshPad samples: the headset that goes on from the edge's tokens must use the random numbers the edge would have used
+    next, one per pass, whatever the pass it was at. The edge does not send the bos the sequence begins with."""
+    ref, cond = _sampled(tmp_path)
+    for seed in (0, 1):
+        whole = ref.sample_tokens(cond, seed=seed, max_new_tokens=70)
+        assert whole.tokens[0] == ondevice.BOS and whole.tokens.count(ondevice.SEP) > 2
+        assert whole.tokens != ref.sample_tokens(cond, seed=None, max_new_tokens=70).tokens  # really sampled
+        ends = [1]
+        while ends[-1] < len(whole.tokens):
+            ends.append(ends[-1] + (1 if whole.tokens[ends[-1]] in ondevice.SPECIAL else 3))
+        for end in ends[1:-1]:
+            for received in (whole.tokens[:end], whole.tokens[1:end]):  # with the bos, and as the edge sends them
+                got = ref.sample_tokens(cond, seed=seed, max_new_tokens=70, resume=received)
+                assert got.tokens == whole.tokens and got.resumed == end, (seed, end)
+
+
+def test_the_same_weights_are_recognised_on_another_pc(tmp_path):
+    """A package written on another PC is another file (RADIO's position table is computed there, and the last digits depend on
+    the processor), but it holds the same official weights: that is what an encoding has to match."""
+    source = {"addition.pth": "a" * 64, "speculator.pth": "b" * 64, "radio": "c" * 64}
+    here = {"id": "1", "source": source}
+    there = {"id": "2", "source": dict(reversed(list(source.items())))}
+    assert ondevice.weights_id(here) == ondevice.weights_id(there) == "e1f4d4a400a99dee"  # as StreamingSelfTest.Weights
+    assert ondevice.weights_id({"source": {**source, "addition.pth": "d" * 64}}) != ondevice.weights_id(here)
+    for unknown in ({}, {"source": {}}, {"source": {**source, "radio": None}}):  # nothing to recognise them by
+        assert ondevice.weights_id(unknown) == ""
+
+
 # ----------------------------------------------------------------------------- the app, quest.py and the report agree
 UNITY = ondevice.CHECKPOINTS.parent / "unity" / "OnDemandMeshVR" / "Assets"
 
@@ -505,6 +566,7 @@ def test_meshpad_tokens_are_streamed_while_generated(tmp_path, monkeypatch):
             assert client.get("/health").json()["stream"] is True
             r = client.post("/reconstruct?format=sketch&stream=1&object_id=o&seed=0", content=_sketch_png(60))
             lines = [json.loads(line) for line in r.text.splitlines()]
+            assert lines[0] == {"start": {"seed": 0}}  # the draws of this attempt: the headset may have to go on with them
             pieces = [line["t"] for line in lines if "t" in line]
             assert len(pieces) > 1 and sum(pieces, []) == want
             done = lines[-1]["done"]
@@ -527,8 +589,9 @@ def test_meshpad_sequence_that_fails_after_its_pieces_were_shown(tmp_path, monke
         with pytest.raises(ReconstructionError) as e:
             backend.reconstruct_sketch(strokes, 0, on_tokens=lambda ids: True)
         assert e.value.status_code == 503
-        got = []
-        rec = backend.reconstruct_sketch(strokes, 0, on_tokens=lambda ids: got.extend(ids))
+        got, said = [], []
+        rec = backend.reconstruct_sketch(strokes, 0, on_tokens=lambda ids: got.extend(ids), on_start=said.append)
+        assert said == [{"seed": 1}]
         second = backend.decoder.generate([cond], [1])[0].tokens
         assert rec.info["attempts"] == 2 and got == (second[1:] if second[0] == ondevice.BOS else second)
     finally:
@@ -550,6 +613,32 @@ def test_meshpad_drops_the_object_of_a_client_that_left(tmp_path, monkeypatch):
         assert e.value.status_code == 499
         assert backend.reconstruct_sketch(np.ones((224, 224), bool), 0).info["tokens"] > 0  # the others go on
         assert (backend.state()["generating"], backend.state()["waiting"]) == (0, 0)
+    finally:
+        backend.close()
+
+
+def test_the_server_gives_meshpads_encodings_too(tmp_path, monkeypatch):
+    """POST /condition with MeshPad and --batch: what the headset's decoder needs to make the mesh, or to finish it, by
+    itself; with the identity of the weights, the same on every PC."""
+    import json
+
+    from fastapi.testclient import TestClient
+
+    from edge.server import create_app
+
+    backend, cond = _streaming_backend(tmp_path, monkeypatch)
+    manifest = json.loads((tmp_path / ondevice.MANIFEST).read_text(encoding="utf-8"))
+    backend.manifest["source"] = {"addition.pth": "a" * 64}
+    try:
+        with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
+            assert client.get("/health").json()["condition"] is True
+            r = client.post("/condition?object_id=o", content=_sketch_png(60))
+            assert r.status_code == 200, r.text
+            got = np.frombuffer(r.content, "<f2").reshape(int(r.headers["X-Rows"]), int(r.headers["X-Hidden"]))
+            np.testing.assert_array_equal(got, cond.numpy().astype("<f2"))
+            assert r.headers["X-Package"] == manifest["id"]
+            assert r.headers["X-Weights"] == ondevice.weights_id(backend.manifest) != ""
+            assert client.get("/health").json()["weights"] == r.headers["X-Weights"]
     finally:
         backend.close()
 

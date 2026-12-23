@@ -314,6 +314,12 @@ def test_a_session_whose_edge_was_lost(tmp_path):
     assert data["reserve"]["fps_median"] == 60 and data["fps"]["idle_median"] == 72
     text = summarize(tmp_path)
     assert "## Riserva sul visore" in text and "spento" in text
+    assert "Decoder sul visore: meshinpainting, Sentis CPU, fp32, al più 4 ms" in text
+    session["reserve"].update(model="meshpad", split=True, speculator=False)  # the split may do without: another measure
+    (tmp_path / "session.json").write_text(json.dumps(session), encoding="utf-8")
+    assert "Decoder sul visore: meshpad, Sentis CPU, fp32, senza speculatore, al più 4 ms" in summarize(tmp_path)
+    session["reserve"].update(model="meshinpainting", split=False, speculator=True)
+    (tmp_path / "session.json").write_text(json.dumps(session), encoding="utf-8")
     chair = next(line for line in text.splitlines() if line.startswith("| chair_01 "))
     assert "300" in chair and "573" in chair and "4,4" in chair
     assert "box_01" not in text and "## Generazione sul visore (nessun server)" not in text

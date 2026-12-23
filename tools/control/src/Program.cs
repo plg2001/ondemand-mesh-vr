@@ -33,11 +33,12 @@ static class Program
         ServicePointManager.DefaultConnectionLimit = 16;
         ServicePointManager.Expect100Continue = false;
 
-        string snapshot = null, selftest = null, selftestOnly = null, replay = null;
+        string snapshot = null, selftest = null, selftestOnly = null, replay = null, settings = null;
         double replayAt = 0.49;
         for (int i = 0; i + 1 < args.Length; i++)
         {
             if (args[i] == "--snapshot") snapshot = args[i + 1];
+            if (args[i] == "--settings") settings = args[i + 1];  // with --snapshot: the folder of another EdgeControl.ini
             if (args[i] == "--replay")  // with --snapshot: the session page during a saved session, at a fraction of it
             {
                 replay = args[i + 1];
@@ -74,7 +75,7 @@ static class Program
         }
 
         using (var g = Graphics.FromHwnd(IntPtr.Zero)) Theme.Init(g.DpiX);
-        Application.Run(new MainForm(repo, snapshot, snapshot != null ? replay : null, replayAt));
+        Application.Run(new MainForm(repo, snapshot, snapshot != null ? replay : null, replayAt, snapshot != null ? settings : null));
         GC.KeepAlive(single);
         return 0;
     }

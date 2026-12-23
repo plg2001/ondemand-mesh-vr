@@ -1,0 +1,7 @@
+timestamp,model,backend,precision,encoder,part,seconds,mb,object,detail
+2026-12-22T15:40:09.277,meshpad,cpu,fp32,edge,condition,0.31,0.4,box_01,encoded by the edge in 1899 ms
+2026-12-22T15:40:09.303,meshpad,cpu,fp32,edge,condition,0.02,0.4,lamp_01,encoded by the edge in 1734 ms
+2026-12-22T15:40:09.317,meshpad,cpu,fp32,edge,condition,0.01,0.4,bench_01,encoded by the edge in 1744 ms
+2026-12-22T15:40:28.634,meshpad,cpu,fp32,edge,decoder,19.94,1350.5,,
+2026-12-22T15:40:31.537,meshpad,cpu,fp32,edge,warm-up,2.90,0.0,,main thread held 41 ms at most
+2026-12-22T15:40:31.551,meshpad,cpu,fp32,edge,ready,36.88,1350.5,,

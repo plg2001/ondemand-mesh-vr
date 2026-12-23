@@ -14,12 +14,19 @@ from __future__ import annotations
 
 import contextlib
 import time
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 ENOUGH = 0.95   # of the cloud covered by the mesh of a sequence that ended: it is taken at once
 NEARLY = 0.80   # so much: the others have as many passes again to do better
 LONGEST = 3000  # passes of a race nobody wins: good meshes of furniture end within 200-1500 tokens, and the cost of a pass
                 # grows with all the sequences' tokens; the one that covers most is then taken as it is
+
+
+def settled(ends: Iterable[tuple[int, float]], passes: int, longest: Optional[int] = None, until: Optional[float] = None) -> bool:
+    """A race that nobody has won is over all the same. ends: (the pass at which it ended, what it covers) of the sequences that
+    ended."""
+    return (any(cover >= NEARLY and passes >= 2 * end for end, cover in ends)
+            or (longest is not None and passes >= longest) or (until is not None and time.perf_counter() >= until))
 
 
 class Race:
@@ -42,9 +49,7 @@ class Race:
                 if self._ends[i][1] >= ENOUGH:
                     self.winner = i
                     return True
-        return (any(cover >= NEARLY and passes >= 2 * end for end, cover in self._ends.values())
-                or (self._longest is not None and passes >= self._longest)
-                or (self._until is not None and time.perf_counter() >= self._until))
+        return settled(self._ends.values(), passes, self._longest, self._until)
 
     def ended(self, i: int) -> bool:
         return i in self._ends

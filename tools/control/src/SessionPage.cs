@@ -57,7 +57,7 @@ sealed class SessionPage : Page
 
     /// <summary>"CPU fp32" on the headset, the link with the Edge.</summary>
     public static string HowText(SessionSettings s) =>
-        s == null ? "" : s.Splitting ? "encoding sull'Edge" : s.OnHeadset ? $"{s.Backend.ToUpperInvariant()} {s.Precision}"
+        s == null ? "" : s.Splitting ? "encoding sull'Edge" + (s.Remote ? " remoto" : "") : s.OnHeadset ? $"{s.Backend.ToUpperInvariant()} {s.Precision}"
         : Links.FirstOrDefault(l => l.Value == s.Link)?.Text ?? s.Link;
 
     readonly SessionSettings choices = new SessionSettings();
@@ -90,12 +90,12 @@ sealed class SessionPage : Page
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
     NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
-    KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink;
+    KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink, keySplitPc;
     Label lblEncoder, lblPackage, lblServer;
     CheckBox chkSpeculator, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
-    TextBox tbExtra, tbLabel, tbRemote;
-    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowEncoding, rowSplitLink, rowEncoder;
+    TextBox tbExtra, tbLabel, tbRemote, tbSplitRemote;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
     ForecastView forecast;
@@ -316,11 +316,12 @@ sealed class SessionPage : Page
         keySplitLink = new KeySwitch(Links.Where(l => l.Value != "sim").ToArray()) { Compact = true };
         rowEncoding = OptionRow("Encoding", keyEncoding, Unit("decoding"), Strong("Visore"));
         foreach (var c in rowEncoding.Controls.OfType<Label>().Skip(1)) c.Margin = new Padding(Theme.S(8), Theme.S(6), 0, 0);
+        rowSplitPc = EdgePcRow(out keySplitPc, out tbSplitRemote);
         rowSplitLink = OptionRow("Collegamento", keySplitLink);
         tips.SetToolTip(keyEncoding, "Chi codifica i disegni: il visore, oppure l'Edge (--split), che li manda al visore. " +
                                      "Le mesh le genera sempre il visore.");
         optHeadset = Make.Stack(
-            rowEncoding, rowSplitLink,
+            rowEncoding, rowSplitPc, rowSplitLink,
             OptionRow("Limiti", nOdBudget, Unit("s"), nOdTokens, Unit("token")),
             rowEncoder,
             OptionRow("", chkSpeculator, chkUnseen),
@@ -340,6 +341,22 @@ sealed class SessionPage : Page
         return optHeadset;
     }
 
+    /// <summary>«Server»: where the Edge runs and how to reach the other PC. The same choice with «Server Edge» and with
+    /// «Visore da solo» when the Edge encodes: ShowChoices keeps the two rows alike.</summary>
+    Control EdgePcRow(out KeySwitch key, out TextBox address)
+    {
+        var pc = new KeySwitch(EdgePcs) { Compact = true };
+        var host = Make.Text(230, "", "utente@indirizzo:/cartella");
+        host.Margin = new Padding(Theme.S(8), Theme.S(3), 0, 0);
+        tips.SetToolTip(pc, "Dove gira il server Edge: qui, oppure in Docker su un altro PC raggiunto con SSH (python -m edge.remote).");
+        tips.SetToolTip(host, "L'altro PC e la cartella del progetto là, per esempio utente@10.0.0.5:/home/utente/ondemand-mesh-vr.");
+        pc.Changed += v => Choose(() => choices.RemoteOn = v == "remote");
+        host.TextChanged += (s, e) => Choose(() => choices.RemoteHost = host.Text);
+        key = pc;
+        address = host;
+        return OptionRow("Server", pc, host);
+    }
+
     Control BuildEdgeOptions()
     {
         keyOther = new KeySwitch(Others) { Compact = true };
@@ -355,12 +372,7 @@ sealed class SessionPage : Page
         nBatch = Make.Number(1, 12, 3, 46);
         lblServer = Make.Label("", Theme.Ui, Theme.Go, 420);
         lblServer.Margin = new Padding(0, 0, 0, Theme.S(6));
-        keyEdgePc = new KeySwitch(EdgePcs) { Compact = true };
-        tbRemote = Make.Text(230, "", "utente@indirizzo:/cartella");
-        tbRemote.Margin = new Padding(Theme.S(8), Theme.S(3), 0, 0);
-        var rowEdgePc = OptionRow("Server", keyEdgePc, tbRemote);
-        tips.SetToolTip(keyEdgePc, "Dove gira il server Edge: qui, oppure in Docker su un altro PC raggiunto con SSH (python -m edge.remote).");
-        tips.SetToolTip(tbRemote, "L'altro PC e la cartella del progetto là, per esempio utente@10.0.0.5:/home/utente/ondemand-mesh-vr.");
+        var rowEdgePc = EdgePcRow(out keyEdgePc, out tbRemote);
         rowOther = OptionRow("Altro", keyOther);
         rowMethod = OptionRow("Metodo", keyMethod);
         rowFaces = OptionRow("", chkFaces, nFaces, Unit("triangoli"));
@@ -372,7 +384,7 @@ sealed class SessionPage : Page
         foreach (var c in new[] { chkReserve, chkEdgeOff }) c.Margin = new Padding(0, Theme.S(4), Theme.S(8), 0);
         nEdgeOff = Make.Number(1, 600, 10, 46);
         rowReserve = OptionRow("Riserva", chkReserve, chkEdgeOff, nEdgeOff, Unit("s"));
-        tips.SetToolTip(chkReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB).");
+        tips.SetToolTip(chkReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB, con MeshPad 0,7).");
         tips.SetToolTip(chkEdgeOff, "--edge-off-after: il server viene chiuso davvero, tanti secondi dopo la prima richiesta. Vale solo per la prossima sessione.");
         tips.SetToolTip(nTokens, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
         tips.SetToolTip(chkBatch, "--batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per tutti. " +
@@ -406,8 +418,6 @@ sealed class SessionPage : Page
         advanced.Visible = false;
         optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, lnkAdvanced, advanced);
 
-        keyEdgePc.Changed += v => Choose(() => choices.RemoteOn = v == "remote");
-        tbRemote.TextChanged += (s, e) => Choose(() => choices.RemoteHost = tbRemote.Text);
         keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
         keyMethod.Changed += v => Choose(() => choices.Method = v);
         chkFaces.CheckedChanged += (s, e) => Choose(() => choices.FacesOn = chkFaces.Checked);
@@ -533,8 +543,6 @@ sealed class SessionPage : Page
             keyEncoder.Value = choices.Encoder;
             chkSpeculator.Checked = choices.Speculator;
             chkUnseen.Checked = choices.AllObjects;
-            keyEdgePc.Value = choices.RemoteOn ? "remote" : "here";
-            tbRemote.Text = choices.RemoteHost;
             keyOther.Value = lastOther;
             keyMethod.Value = choices.Method;
             chkFaces.Checked = choices.FacesOn;
@@ -771,6 +779,7 @@ sealed class SessionPage : Page
         keyModel.Value = headset ? choices.HeadsetModel : other != null ? "other" : choices.EdgeModel;
         chkBatch.Checked = choices.BatchOn;  // the model's own
         nBatch.Value = Clamp(nBatch, choices.Batch);
+        chkReserve.Checked = choices.ReserveOn;
         loading = was;
         fieldCompute.Shown = headset;
         fieldLink.Shown = !headset;
@@ -782,18 +791,23 @@ sealed class SessionPage : Page
         lblEncoder.Text = sketches ? "Schizzi" : "Nuvole";
         chkSpeculator.Visible = choices.HeadsetModel == "meshpad";  // MeshInPainting's is always on
         rowOther.Visible = !headset && other != null;
-        tbRemote.Visible = choices.RemoteOn;
         rowMethod.Visible = rowFaces.Visible = choices.EdgeBackend == "classical";
         rowDelay.Visible = choices.EdgeBackend == "mock";
         rowLimits.Visible = choices.EdgeBackend == "model";
         rowBatch.Visible = choices.CanBatch;
         rowReserve.Visible = choices.CanReserve;
         rowEncoding.Visible = choices.CanSplit;
-        rowSplitLink.Visible = choices.Splitting;
+        rowSplitPc.Visible = rowSplitLink.Visible = choices.Splitting;
         rowEncoder.Visible = !choices.Splitting;  // the Edge encodes the sketches, before the room opens
         was = loading;
         loading = true;
         keySplitLink.Value = choices.SessionLink;
+        foreach (var pc in new[] { keyEdgePc, keySplitPc }) pc.Value = choices.RemoteOn ? "remote" : "here";
+        foreach (var host in new[] { tbRemote, tbSplitRemote })
+        {
+            host.Text = choices.RemoteHost;
+            host.Visible = choices.RemoteOn;
+        }
         loading = was;
         nEdgeOff.Enabled = chkEdgeOff.Checked;
         nFaces.Enabled = chkFaces.Checked;
@@ -1289,7 +1303,7 @@ sealed class SessionPage : Page
         {
             s.Where = "headset";
             s.SplitOn = true;
-            s.HeadsetModel = "meshinpainting";
+            s.HeadsetModel = Json.Str(reserve, "model") ?? "meshinpainting";
         }
         if (cfg != null)
         {
@@ -1564,7 +1578,9 @@ sealed class SessionPage : Page
             int gap = Theme.S(24), columnWidth = (Width - gap * (columns - 1)) / columns;
             double max = Rows.Max(r => r.Seconds ?? 0);
             var nameWidth = Math.Min(Theme.S(120), columnWidth / 3);
-            var valueWidth = TextRenderer.MeasureText("000,0 s", Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width;
+            string Value(double? s) => s is double v ? Seconds(v) : "–";
+            var valueWidth = Rows.Select(r => Value(r.Seconds)).Append("000,0 s")  // "2:08 min" is wider: it was cut to "2:08 ..."
+                .Max(t => TextRenderer.MeasureText(t, Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width);
             for (int i = 0; i < Rows.Count; i++)
             {
                 int column = i / perColumn, row = i % perColumn;
@@ -1579,7 +1595,7 @@ sealed class SessionPage : Page
                 if (seconds is double s && max > 0)
                     using (var ink = new SolidBrush(Theme.MeshInk))
                         g.FillRectangle(ink, new Rectangle(bar.X, bar.Y, (int)Math.Round(bar.Width * s / max), bar.Height));
-                TextRenderer.DrawText(g, seconds is double v ? Seconds(v) : "–", Theme.Strong,
+                TextRenderer.DrawText(g, Value(seconds), Theme.Strong,
                                       new Rectangle(x + columnWidth - valueWidth, top, valueWidth, rowHeight),
                                       seconds.HasValue ? Theme.Ink : Theme.Faint, Theme.Sheet, middle | TextFormatFlags.Right);
             }

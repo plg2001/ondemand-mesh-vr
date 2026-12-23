@@ -1,0 +1,4 @@
+timestamp,object,source,visible_to_mesh_ms,waited_ms,round_trip_ms,server_ms,load_ms,triangles,bytes_down,objects_in_view,meshes_shown,visible_to_first_ms
+2026-12-22T15:28:39.293,box_01,reserve,12232.5,3812.2,8402.8,8390.0,0.2,37,0,12,1,1405.5
+2026-12-22T15:29:51.418,chair_01,reserve,84355.9,12284.4,72068.2,72062.8,0.2,217,0,12,2,1468.2
+2026-12-22T15:30:02.317,lamp_01,reserve,95258.7,84377.8,10878.2,10873.2,0.2,38,0,12,3,1468.8

@@ -1,0 +1,29 @@
+[edge] loading MeshAnything V2 on auto, up to 8 objects together...
+third_party\MeshAnythingV2\MeshAnything\miche\michelangelo\models\modules\checkpoint.py:40: FutureWarning: `torch.cuda.amp.custom_fwd(args...)` is deprecated. Please use `torch.amp.custom_fwd(args..., device_type='cuda')` instead.
+  @torch.cuda.amp.custom_fwd
+third_party\MeshAnythingV2\MeshAnything\miche\michelangelo\models\modules\checkpoint.py:51: FutureWarning: `torch.cuda.amp.custom_bwd(args...)` is deprecated. Please use `torch.amp.custom_bwd(args..., device_type='cuda')` instead.
+  @torch.cuda.amp.custom_bwd
+You are using a model of type opt to instantiate a model of type shape_opt. This is not supported for all configurations of models and can yield errors.
+The model was loaded with use_flash_attention_2=True, which is deprecated and may be removed in a future release. Please use `attn_implementation="flash_attention_2"` instead.
+[edge] encoding 12 objects of 'demo_room' in the background
+[edge] backend: backend=model, model=meshanything, model_display=MeshAnything V2, variant=default, device=cuda, device_name=NVIDIA GeForce GT 1030, precision=fp16, attn=sdpa-shim, load_s=21.97, time_budget_s=300.0, input=points, points=surface, samples=4, encoder_device=cpu, max_batch=8, engine=rows, positions=7809, graphs=0
+[edge] request log: server.csv
+[edge] API docs: http://127.0.0.1:8011/docs
+[edge] accuracy measured for the objects of 'demo_room': bench_01, bookcase_01, box_01, bunny_01, cat_01, chair_01, cylinder_01, lamp_01, laptop_01, microwave_01, monitor_01, puppet_01, roundtable_01, sphere_01, table_01, trashcan_01, wand_01
+[edge] meshes saved in meshes
+INFO:     Started server process [14740]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+[edge] scene prepared: 12 point clouds encoded, 3.27 s each
+[edge] 65503740 box_01: 2048 points -> 44 triangles (4.5 KB) | queue 1897 ms, inference 42047 ms, total 44080 ms, F-score 0.59, generated with up to 7 others
+[edge] 82de57b4 lamp_01: 2048 points -> 62 triangles (6.0 KB) | queue 1180 ms, inference 51125 ms, total 52400 ms, F-score 0.90, generated with up to 7 others
+[edge] 1b6e487b monitor_01: 2048 points -> 56 triangles (5.5 KB) | queue 805 ms, inference 52750 ms, total 53644 ms, F-score 0.92, generated with up to 7 others
+[edge] d4b20c5a table_01: 2048 points -> 116 triangles (10.4 KB) | queue 1544 ms, inference 82565 ms, total 84211 ms, F-score 0.67, generated with up to 7 others
+[edge] 79b7d8a2 laptop_01: 2048 points -> 64 triangles (6.2 KB) | queue 332 ms, inference 34087 ms, total 34495 ms, F-score 0.53, generated with up to 7 others
+[edge] 64732d34 bookcase_01: 2048 points -> 276 triangles (23.5 KB) | queue 2 ms, inference 222722 ms, total 222850 ms, F-score 0.74, generated with up to 7 others
+[edge] df108b42 roundtable_01: 2048 points -> 176 triangles (15.4 KB) | queue 442 ms, inference 226923 ms, total 227509 ms, F-score 0.55, generated with up to 7 others
+[edge] b0d36ebb microwave_01: 2048 points -> 142 triangles (12.5 KB) | queue 2601 ms, inference 279584 ms, total 282304 ms, F-score 0.43, generated with up to 7 others
+[edge] fc9d38a5 chair_01: 2048 points -> 369 triangles (31.2 KB) | queue 2244 ms, inference 297070 ms, total 299532 ms, F-score 0.70, generated with up to 7 others
+[edge] de012115 cylinder_01: 2048 points -> 405 triangles (34.2 KB) | queue 293 ms, inference 297021 ms, total 297456 ms, F-score 0.89, generated with up to 7 others
+[edge] a0aa8a33 bench_01: 2048 points -> 340 triangles (28.8 KB) | queue 695 ms, inference 297049 ms, total 297884 ms, F-score 0.61, generated with up to 7 others
+[edge] 731de0ec trashcan_01: 2048 points -> 280 triangles (23.9 KB) | queue 50 ms, inference 297907 ms, total 298063 ms, F-score 0.76, generated with up to 7 others

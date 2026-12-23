@@ -1,0 +1,4 @@
+object,state,requests,first_s,end_s,growths,triangles,partial,points,points_at_first,points_at_end
+box_01,MeshReady,1,57.98,70.80,37,37,False,2048,0,0
+table_01,MeshReady,1,2.96,35.52,123,124,False,2048,0,0
+lamp_01,MeshReady,1,38.74,55.22,37,38,False,2048,0,0

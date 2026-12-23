@@ -38,7 +38,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from edge.startup import StartupStatus
 
@@ -212,34 +212,56 @@ def relay(listener: socket.socket, port: int) -> None:
 
 
 # ------------------------------------------------------------------ the log and the meshes
+def mesh_names(text: str) -> list[str]:
+    """The files of the meshes in the server's log."""
+    return [n for r in csv.DictReader(io.StringIO(text)) if (n := r.get("mesh_file")) and Path(n).name == n]
+
+
+def together(here: str, there: str) -> str:
+    """The log of the server with the rows that only this PC has in front: those of a server that was stopped."""
+    a, b = (io.StringIO(t, newline="").readlines() for t in (here, there))
+    if not a or not b or a[0] != b[0]:  # nothing here, or another version's columns
+        return there
+    known = set(b)
+    return "".join([b[0], *(row for row in a[1:] if row not in known), *b[1:]])
+
+
 class Copier:
-    """The server's rows and meshes written here while it runs."""
+    """The server's rows and meshes written here while it runs. A log that is here already keeps its rows: a session whose
+    server was stopped and started again has those of both."""
 
     def __init__(self, base: str, log_csv: Optional[Path], meshes: Optional[Path]):
         self.base, self.log_csv, self.meshes = base, log_csv, meshes
-        self._text, self._have = "", set()
+        self._here = log_csv.read_bytes().decode("utf-8") if log_csv is not None and log_csv.exists() else ""
+        self._text, self._have = "", set(mesh_names(self._here))  # a row is written after its mesh
 
-    def copy(self) -> None:
-        with urllib.request.urlopen(f"{self.base}/requests?since=0", timeout=10) as r:
-            text = r.read().decode("utf-8")
-        if text == self._text:
-            return
-        if self.meshes is not None:
-            for row in csv.DictReader(io.StringIO(text)):
-                name = row.get("mesh_file")
-                if not name or name in self._have or Path(name).name != name:
-                    continue
+    def fetch(self) -> Callable[[], None]:
+        """Gets what is not here yet; the function returned writes it."""
+        files = {}
+        while True:  # a mesh may be finished while the others are fetched
+            with urllib.request.urlopen(f"{self.base}/requests?since=0", timeout=10) as r:
+                text = r.read().decode("utf-8")
+            new = [] if self.meshes is None else [n for n in mesh_names(text) if n not in self._have and n not in files]
+            if not new:
+                return lambda: self._write(text, files)
+            for name in new:
                 with urllib.request.urlopen(f"{self.base}/meshes/{name}", timeout=30) as r:
-                    data = r.read()
-                self.meshes.mkdir(parents=True, exist_ok=True)
-                (self.meshes / name).write_bytes(data)
-                self._have.add(name)
-        if self.log_csv is not None:
+                    files[name] = r.read()
+
+    def _write(self, text: str, files: dict[str, bytes]) -> None:
+        for name, data in files.items():
+            self.meshes.mkdir(parents=True, exist_ok=True)
+            (self.meshes / name).write_bytes(data)
+            self._have.add(name)
+        if self.log_csv is not None and text != self._text:
             self.log_csv.parent.mkdir(parents=True, exist_ok=True)
             part = self.log_csv.with_name(self.log_csv.name + ".part")
-            part.write_text(text, encoding="utf-8", newline="")
+            part.write_text(together(self._here, text), encoding="utf-8", newline="")
             os.replace(part, self.log_csv)
         self._text = text
+
+    def copy(self) -> None:
+        self.fetch()()
 
     def run(self) -> None:
         while True:

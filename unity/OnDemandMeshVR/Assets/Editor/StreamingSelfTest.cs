@@ -19,7 +19,8 @@ using UnityEngine;
 /// split at any byte, the growing mesh, the CSVs of an older app put aside;
 ///   ... -executeMethod StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamOutput DIR
 ///     -streamExpect growing|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR
-///     -streamModel meshinpainting|meshpad|meshanything|fastmesh (device) -streamClose ID,ID (pictures from close by)]
+///     -streamModel meshinpainting|meshpad|meshanything|fastmesh (the model here; the first two for reserve, return, split)
+///     -streamClose ID,ID (pictures from close by)]
 /// the app itself: SampleScene in Play mode against a running server, with every object in view (see Scene).
 /// </summary>
 public static class StreamingSelfTest
@@ -61,6 +62,8 @@ public static class StreamingSelfTest
         Dots();
         Clouds();
         Sequences();
+        Draws();
+        Weights();
         Csv();
         Debug.Log($"[StreamingSelfTest] SELFTEST {(Failures.Count == 0 ? "PASSED" : $"FAILED: {Failures.Count}")}");
         return Failures.Count == 0;
@@ -159,6 +162,13 @@ public static class StreamingSelfTest
             if (Failures.Count > 0)
                 return;
         }
+        var sketch = new StreamParser();  // a sketch's first line only says the seed: its strips are in the model's frame
+        StreamStart first = null;
+        sketch.Started += s => first = s;
+        var seeded = Encoding.UTF8.GetBytes("{\"start\": {\"seed\": 2}}\n");
+        sketch.Feed(seeded, seeded.Length);
+        Check(first != null && first.seed == 2 && PiecesFrame.Of(first).Same(PiecesFrame.Model), $"a sketch's start: {first?.seed}, {first?.pieces}, {first?.scale}");
+
         var failing = new StreamParser();
         string failure = null;
         failing.Failed += (e, s) => failure = $"{s} {e}";
@@ -450,6 +460,52 @@ public static class StreamingSelfTest
               c.Growing.Update(0) && c.Growing.Triangles == 1, $"corrected sequence: {string.Join(",", c.Ids)}");
         UnityEngine.Object.DestroyImmediate(c.Growing.Mesh);
         Check(new GrowingMesh().Finished().Length == 0, "a mesh out of nothing");
+
+        var again = new MeshSequence();  // MeshPad samples: the edge that is back says with which seed
+        again.Begin(1);
+        again.Add(0, new[] { 10, 10, 10, 20, 10, 10, 10, 40, 10 });
+        again.Begin(1);
+        Check(again.Seed == 1 && again.Ids.Count == 9 && again.Corrections == 0, $"the same seed: {again.Ids.Count} tokens left of 9");
+        again.Begin(0);  // another mesh: nothing of the one before belongs to it
+        Check(again.Seed == 0 && again.Ids.Count == 0 && !again.Growing.Update(0), $"another seed: {again.Ids.Count} tokens left");
+    }
+
+    // ------------------------------------------------------------------ a sampled mesh passed from the edge to the headset
+    /// <summary>The headset goes on with the random numbers the edge would have drawn: one for each of its passes, which are
+    /// told from the tokens (an x brings y and z, a special token comes alone).</summary>
+    static void Draws()
+    {
+        for (ulong seed = 0; seed < 3; seed++)
+        {
+            var (all, late) = (new MeshPadSampling.SplitMix64(seed), new MeshPadSampling.SplitMix64(seed));
+            for (var i = 0; i < 1000; i++)
+                all.Next();
+            late.Skip(990);
+            late.Skip(10);
+            Check(all.Next() == late.Next(), $"seed {seed}: another number after 1000 skipped");
+        }
+        // bos | x y z | sep | x y z (its z looks like a separator) | eos
+        var tokens = new[] { 0, 10, 11, 12, 131, 13, 14, 131, 1 };
+        Check(MeshPadSampling.PassesOf(tokens) == 5 && MeshPadSampling.PassesOf(tokens, false) == 9 &&
+              MeshPadSampling.PassesOf(Array.Empty<int>()) == 0, $"{MeshPadSampling.PassesOf(tokens)} passes, 5 expected");
+    }
+
+    /// <summary>The identity of a package's weights, the same as the server's (tests/test_ondevice.py has the same example).</summary>
+    static void Weights()
+    {
+        string Of(string source) => MeshPadRuntime.WeightsOf(Newtonsoft.Json.Linq.JToken.Parse(source));
+        var (a, b, c) = (new string('a', 64), new string('b', 64), new string('c', 64));
+        var id = Of($"{{\"speculator.pth\": \"{b}\", \"addition.pth\": \"{a}\", \"radio\": \"{c}\"}}");
+        Check(id == "e1f4d4a400a99dee", $"weights {id}");
+        Check(Of($"{{\"radio\": \"{c}\", \"speculator.pth\": null}}") == "" && Of("{}") == "" && MeshPadRuntime.WeightsOf(null) == "",
+              "weights of a package that does not say them");
+
+        // the reserve goes on from the server's tokens: only with the same model and the same weights
+        bool Fits(string health) => OnDeviceReconstructor.SameModel("meshpad", "f58c", JsonUtility.FromJson<EdgeClient.Health>(health));
+        Check(Fits("{\"model\": \"meshpad\", \"weights\": \"f58c\"}") && Fits("{\"model\": \"meshpad\"}"),
+              "the server of the reserve's model, also one that does not say its weights, is refused");
+        Check(!Fits("{\"model\": \"meshpad\", \"weights\": \"0000\"}"), "a server with other weights is taken for the reserve's");
+        Check(!Fits("{\"model\": \"meshinpainting\"}"), "a server with another model is taken for the reserve's");
     }
 
     static bool Near(Vector3[] a, Vector3[] b) =>
@@ -482,7 +538,8 @@ public static class StreamingSelfTest
     // ------------------------------------------------------------------ the app against a server
     const string ServerKey = "StreamingSelfTest.server", ExpectKey = "StreamingSelfTest.expect",
                  OutputKey = "StreamingSelfTest.output", MeshesKey = "StreamingSelfTest.meshes", WorkersKey = "StreamingSelfTest.workers", SettleKey = "StreamingSelfTest.settle",
-                 CloseKey = "StreamingSelfTest.close", ObjectsKey = "StreamingSelfTest.objects";
+                 CloseKey = "StreamingSelfTest.close", ObjectsKey = "StreamingSelfTest.objects",
+                 ModelKey = "StreamingSelfTest.model";
     const double GiveUpSeconds = 400, QuietSeconds = 12;  // no object is asked for again in the last QuietSeconds
     static readonly double[] PictureTimes = { 0.6, 1.5, 3, 6, 10, 15, 20, 30 };  // seconds after the first request
 
@@ -499,11 +556,13 @@ public static class StreamingSelfTest
     ///    keep their pieces, are asked for again when it answers, and end as with growing;
     ///  - reserve (whoever runs the test stops the server in the middle for good): the model of -streamPackage goes on
     ///    here, on the CPU as on the headset, from the pieces the server had sent, and makes the objects it had not
-    ///    begun; every mesh ends equal to the server's .glb in -streamMeshes (*_object.glb of an earlier run);
+    ///    begun; every mesh ends equal to the server's .glb in -streamMeshes (*_object.glb of an earlier run). MeshPad
+    ///    samples: the server's fp16 and the fp32 here may draw another token at a near-tie, and that mesh is another one
+    ///    (counted; not one of them equal = failed);
     ///  - split: the server only encodes; the model here generates every mesh, without receiving a token.
     ///  - return: as reserve, but the server is started again while the model here is generating, and makes the rest.
-    /// -streamObjects ID,ID: the objects the model here serves (device: box_01,lamp_01 unless given; split: all unless
-    /// given), as quest.py writes them; -streamAllObjects: split, «anche senza guardarli» (device always has it);
+    /// -streamObjects ID,ID: the objects the model here serves (device: box_01,lamp_01 unless given; reserve, return and
+    /// split: all unless given; the server's --objects must be the same), as quest.py writes them; -streamAllObjects: split, «anche senza guardarli» (device always has it);
     /// -streamLookAway: the camera turned away from every object, so that only all_objects can have them made.
     /// DIR gets the app's CSVs and "[Progress]" lines, a table of the times and pictures of the scene meanwhile.
     /// </summary>
@@ -527,7 +586,8 @@ public static class StreamingSelfTest
         var split = Arg("-streamExpect", "growing") == "split";
         var objects = Arg("-streamObjects", Arg("-streamExpect", "growing") == "device" ? "box_01,lamp_01" : "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries);
-        SessionState.SetString(ObjectsKey, Arg("-streamExpect", "growing") is "device" or "split" ? string.Join(",", objects) : "");
+        SessionState.SetString(ObjectsKey, string.Join(",", objects));
+        SessionState.SetString(ModelKey, Arg("-streamModel", "meshinpainting"));
         if (Arg("-streamExpect", "growing") == "device")  // the model here makes everything, without a server
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
@@ -539,8 +599,8 @@ public static class StreamingSelfTest
         if (Arg("-streamExpect", "growing") is "reserve" or "return" or "split")  // as quest.py writes it on the headset
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
-                reserve = true, split = split, model = "meshinpainting", package = Path.GetFullPath(Arg("-streamPackage", "")), backend = "cpu",
-                precision = "fp32", encoder = "edge", attempts = 1, objects = split ? objects : Array.Empty<string>(),
+                reserve = true, split = split, model = Arg("-streamModel", "meshinpainting"), package = Path.GetFullPath(Arg("-streamPackage", "")),
+                backend = "cpu", precision = "fp32", encoder = "edge", attempts = Arg("-streamModel", "") == "meshpad" ? 3 : 1, objects = objects,
                 all_objects = split && Array.IndexOf(args, "-streamAllObjects") >= 0,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
@@ -741,6 +801,9 @@ public static class StreamingSelfTest
     /// streaming and loaded as the app always did: the same triangles, in the object's frame.</summary>
     static async Task CompareWithServer()
     {
+        // a mesh sampled on two devices, in fp16 and in fp32
+        var sampled = SessionState.GetString(ModelKey, "") == "meshpad" && Expect is "reserve" or "return" or "split";
+        var (same, others) = (0, new List<string>());
         var client = new EdgeClient(_scene.EffectiveServerUrl);
         await Task.WhenAll(_scene.Objects.Where(o => !NotAsked(o)).Select(async o =>
         {
@@ -769,10 +832,17 @@ public static class StreamingSelfTest
             var want = Triangles(go.transform);
             var got = Triangles(o.transform);
             var missing = want.Count(w => !got.Any(g => SameTriangle(w, g)));
-            Check(want.Count == o.MeshTriangles && got.Count == want.Count && missing == 0,
-                  $"{o.objectId}: {want.Count} triangles in the .glb, {o.MeshTriangles} said, {got.Count} here, {missing} missing");
+            var equal = want.Count == o.MeshTriangles && got.Count == want.Count && missing == 0;
+            var how = $"{o.objectId}: {want.Count} triangles in the .glb, {o.MeshTriangles} said, {got.Count} here, {missing} missing";
+            Check(equal || sampled, how);
+            if (equal)
+                same++;
+            else
+                others.Add(how);
             UnityEngine.Object.Destroy(go);
         }));
+        Debug.Log($"[StreamingSelfTest] {same} meshes equal to the server's" + (others.Count > 0 ? $", {others.Count} not:\n" + string.Join("\n", others) : ""));
+        Check(same > 0, "no mesh equal to the server's");
     }
 
     /// <summary>Corners of the mesh shown under an object, in the object's local frame.</summary>

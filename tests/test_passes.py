@@ -104,10 +104,16 @@ def test_a_resumed_generation_keeps_the_strips(tmp_path):
     assert (got.triangles is None and whole.triangles is None) or np.array_equal(got.triangles, whole.triangles)
 
 
-def test_only_a_greedy_generation_resumes(tmp_path):
+def test_a_sampled_generation_resumes_too(tmp_path):
+    """With the random numbers that come next: one was drawn for every pass. The bos this model is fed again is not one of
+    its tokens: nothing is added before those of the other device."""
     ref = _tiny_package(tmp_path)
-    with pytest.raises(ValueError, match="greedy"):  # the random draws of the first tokens are not known
-        ref.sample_tokens(_conds(1)[0], seed=0, max_new_tokens=60, resume=[40, 41, 42])
+    c = _conds(1)[0]
+    whole = ref.sample_tokens(c, seed=3, max_new_tokens=60)
+    assert whole.tokens != ref.sample_tokens(c, seed=None, max_new_tokens=60).tokens
+    for received in _pass_ends(whole.tokens)[1:-1]:
+        got = ref.sample_tokens(c, seed=3, max_new_tokens=60, resume=whole.tokens[:received])
+        assert got.tokens == whole.tokens and got.resumed == received
 
 
 def test_single_sequence_matches_reference(tmp_path):
@@ -349,7 +355,8 @@ def test_same_sketch_is_encoded_once(tmp_path, monkeypatch):
 
 def test_server_picks_the_pass_engine_only_with_batch(monkeypatch):
     """MeshInPainting without --batch keeps today's backend; with --batch the pass engine; MeshPad's --batch as
-    before; the others refuse --batch, and so does MeshInPainting's ss_ctrl (the engine runs the spec_long package)."""
+    before (MeshAnything V2's: tests/test_edge_races.py); the others refuse --batch, and so does MeshInPainting's ss_ctrl (the
+    engine runs the spec_long package)."""
     from edge import server
 
     made = []
@@ -363,8 +370,8 @@ def test_server_picks_the_pass_engine_only_with_batch(monkeypatch):
     for argv in (["--model", "meshinpainting"], ["--model", "mip", "--batch", "4"], ["--model", "meshpad", "--batch", "4"]):
         server.make_backend(server.parse_args(["--backend", "model", *argv]))
     assert made == ["ModelBackend", "PassesBackend", "BatchedSketchBackend"]
-    for argv in (["--model", "meshanything", "--batch", "4"], ["--model", "meshinpainting", "--variant", "ss_ctrl",
-                                                                 "--batch", "2"]):
+    for argv in (["--model", "fastmesh", "--batch", "4"], ["--model", "meshinpainting", "--variant", "ss_ctrl",
+                                                             "--batch", "2"]):
         with pytest.raises(RuntimeError):
             server.make_backend(server.parse_args(["--backend", "model", *argv]))
 
@@ -572,7 +579,10 @@ def test_server_hands_out_the_encoders_output(tmp_path):
     backend = PassesBackend(1, device="cpu", folder=tmp_path, encode=_fake_encode(calls), warm_up=False)
     try:
         with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
-            assert client.get("/health").json()["condition"] is True
+            health = client.get("/health").json()
+            assert health["condition"] is True
+            # which weights: a headset that kept all its encodings from an earlier run asks for none, and must see it here
+            assert health["weights"] == od.weights_id(backend.manifest)
             png = _sketch_png(45)
             r = client.post("/condition?object_id=a", content=png)
             assert r.status_code == 200, r.text
@@ -588,7 +598,8 @@ def test_server_hands_out_the_encoders_output(tmp_path):
     finally:
         backend.close()
     with TestClient(create_app(MockBackend(0.0), log_csv=None, verbose=False)) as client:
-        assert client.get("/health").json()["condition"] is False
+        health = client.get("/health").json()
+        assert health["condition"] is False and health["weights"] == ""
         assert client.post("/condition", content=_sketch_png(45)).status_code == 400
 
 

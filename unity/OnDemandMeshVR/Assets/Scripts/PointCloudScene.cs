@@ -331,8 +331,17 @@ public class PointCloudScene : MonoBehaviour
         // KnowsPackage: /health can answer while the scene is still loading, before LoadReserveAsync has opened the
         // package (it does on the headset); a condition taken then would look like another model's. LoadReserveAsync asks.
         if (_fetchingConditions || _reserve == null || !_reserve.KnowsPackage ||
-            _reserve.State == OnDeviceReconstructor.Status.Failed || !_serverOk || _health?.condition != true ||
-            _objects.Count == 0 || (!_ready && _health.preparing > 0))  // its encoder is busy with the room: asked when ready
+            _reserve.State == OnDeviceReconstructor.Status.Failed || !_serverOk || _health == null)
+            return;
+        if (!_reserve.IsModelOf(_health))
+        {
+            // with every encoding kept from an earlier run nothing is asked below, and nothing else would tell
+            if (!_inFlight.Any(r => r.OnHeadset))  // it may be finishing a mesh of the server that was there before
+                GiveUpReserve($"{_health.model} {_health.weights}");
+            return;
+        }
+        if (!_health.condition || _objects.Count == 0 ||
+            (!_ready && _health.preparing > 0))  // its encoder is busy with the room: asked when ready
             return;
         _fetchingConditions = true;
         try
@@ -344,17 +353,15 @@ public class PointCloudScene : MonoBehaviour
                 if (o == null || !o.HasSketch || !_reserve.Settings.Serves(o.objectId) || _reserve.HasCondition(o.objectId))
                     continue;
                 var asked = Time.realtimeSinceStartupAsDouble;
-                var (fp16, package, encoderMs) = await _client.ConditionAsync(o.SketchPng, o.objectId);
+                var (fp16, package, weights, encoderMs) = await _client.ConditionAsync(o.SketchPng, o.objectId);
                 if (this == null || fp16 == null)
                     return;  // asked again after the next /health
-                if (!_reserve.SetCondition(o.objectId, SafetensorsFile.HalfToFloat(fp16, fp16.Length / 2), package))
+                if (!_reserve.SetCondition(o.objectId, SafetensorsFile.HalfToFloat(fp16, fp16.Length / 2), package, weights))
                 {
-                    Debug.LogWarning($"[PointCloudScene] the server's model is not the headset's ({package}): no reserve");
-                    _reserve.Dispose();
-                    _reserve = null;
+                    GiveUpReserve($"package {package}");
                     return;
                 }
-                ConditionStore.Save(package, o.SketchPng, fp16);
+                ConditionStore.Save(_reserve.PackageId, o.SketchPng, fp16);
                 OnDeviceLog.AppendLoad(_reserve.Settings, "condition", Time.realtimeSinceStartupAsDouble - asked, fp16.Length, o.objectId,
                                        FormattableString.Invariant($"encoded by the edge in {encoderMs:F0} ms"));
                 got++;
@@ -367,6 +374,14 @@ public class PointCloudScene : MonoBehaviour
         {
             _fetchingConditions = false;
         }
+    }
+
+    /// <summary>The headset cannot go on from this server's tokens: they are another model's.</summary>
+    void GiveUpReserve(string what)
+    {
+        Debug.LogWarning($"[PointCloudScene] the server's model is not the headset's ({what}): no reserve");
+        _reserve.Dispose();
+        _reserve = null;
     }
 
     /// <summary>
@@ -864,12 +879,15 @@ public class PointCloudScene : MonoBehaviour
                 return;
             }
             var g = r.Last;
+            var made = g.Tokens.Count - g.Resumed;
+            if (r.Attempts > 1)
+                edgeTokens = 0;  // the edge's sequence did not decode in the end: this mesh is another one
             var restartMs = double.IsNaN(first) ? seconds * 1e3 : (first - request.Since) * 1e3;
             if (logToCsv)
-                EdgeTimingLog.AppendReserve(o.objectId, edgeTokens, g.Tokens.Count - edgeTokens, silentMs, turnMs, restartMs,
+                EdgeTimingLog.AppendReserve(o.objectId, edgeTokens, made, silentMs, turnMs, restartMs,
                                             seconds * 1e3 - restartMs, g.StepPercentile(0.5), g.HeldMs, g.LongestHoldMs);
             LogEvent(o, "reserve", r.TotalMs, g.PrefillMs + g.ResumeMs + g.DecodeMs, 0, waitedMs, true,
-                     $"generated on the headset, {(_split ? "encoded by the edge" : "edge lost")}: {edgeTokens} tokens from the edge, {g.Tokens.Count - edgeTokens} here, " +
+                     $"generated on the headset, {(_split ? "encoded by the edge" : "edge lost")}: {edgeTokens} tokens from the edge, {made} here, " +
                      $"resumed after {restartMs:F0} ms, {g.StepPercentile(0.5):F0} ms per pass",
                      $"{o.objectId}: {{0:F1}} s, {(edgeTokens > 0 ? "finished" : "made")} on the headset",
                      $", {g.Tokens.Count} tokens, {edgeTokens} from the edge");

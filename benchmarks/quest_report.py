@@ -536,7 +536,8 @@ def reserve_lines(ses) -> list[str]:
     lines = ["## Codifica sull'Edge, decodifica sul visore" if split else "## Riserva sul visore", ""]
     if cfg:
         lines.append(f"- Decoder sul visore: {cfg.get('model')}, Sentis {str(cfg.get('backend', '?')).upper()}, "
-                     f"{cfg.get('precision')}, al più {_it(_f(cfg, 'frame_ms'), '{:.0f}')} ms per fotogramma; l'encoder resta sull'Edge")
+                     f"{cfg.get('precision')}" + ("" if cfg.get("speculator", True) else ", senza speculatore")
+                     + f", al più {_it(_f(cfg, 'frame_ms'), '{:.0f}')} ms per fotogramma; l'encoder resta sull'Edge")
     load = {r.get("part"): r for r in ses.device_load}
     if "decoder" in load:
         lines.append(f"- Caricato in {_it(_f(load['decoder'], 'seconds'))} s ({_f(load['decoder'], 'mb') or 0:.0f} MB) mentre "

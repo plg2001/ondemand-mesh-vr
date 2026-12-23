@@ -4,14 +4,15 @@ using System.Text;
 using UnityEngine;
 using UnityEngine.Networking;
 
-/// <summary>The first line of a mesh made from points ({"start": {...}}): what its tokens are and where they go in the
-/// object's frame, (p - centre) * scale.</summary>
+/// <summary>The first line of a mesh ({"start": {...}}): from points, what its tokens are and where they go in the object's
+/// frame, (p - centre) * scale; from a sketch (MeshPad), the seed its random numbers come from.</summary>
 [Serializable]
 public class StreamStart
 {
     public string pieces = "strips";  // or "vertices": FastMesh's, its triangles come all together at the end
     public double[] centre = { 0, 0, 0 };
     public double scale = 1;
+    public int seed;
 }
 
 /// <summary>The last line of a streamed reconstruction ({"done": {...}}, edge/server.py done_line): what the .glb
@@ -32,7 +33,7 @@ public class StreamDone
 
 /// <summary>
 /// The server's answer to POST /reconstruct?...&amp;stream=1, read as it arrives: one JSON object per line, {"start": ...}
-/// first (from points), {"t": [token ids]} after each decoder pass, {"wait": requests waiting} when the server is silent for a second, and
+/// first (from points, and from MeshPad's sketches), {"t": [token ids]} after each decoder pass, {"wait": requests waiting} when the server is silent for a second, and
 /// {"done": ...} or {"error": ..., "status": ...} at the end. Bytes may be split anywhere (in the middle of a character too).
 /// </summary>
 public sealed class StreamParser

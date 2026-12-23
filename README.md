@@ -297,13 +297,14 @@ The profiler reads the GPU's energy through NVML (if the card provides it); the 
    its log rows and the meshes of this session (`GET /requests`, `GET /meshes/...`). University networks often isolate
    devices: if the headset cannot reach the server, you need your own router (or way 1).
 3. **Headset and laptop anywhere, server on a Linux PC with Docker, reached with SSH** (also through a VPN): in
-   EdgeControl, Sessione page, «Server Edge», «Server»: «PC remoto», and next to it `user@address:/folder/of/the/repository`.
+   EdgeControl, Sessione page, «Server Edge», «Server»: «PC remoto», and next to it `user@address:/folder/of/the/repository`
+   (the same row is there with «Visore da solo» when «Encoding» is on Edge: section 9.3d).
    Everything else is as with the server on this PC, the simulator included. The password is asked once per window and
    never saved (with an SSH key and docker without sudo leave it empty). `python -m edge.remote` takes the place of
    `edge.server`: one SSH connection runs `docker/serve.sh` there, which starts the server in the container of `docker/`
    (it listens on that PC's loopback only), and this PC relays it: the headset still asks this PC, over Wi-Fi or the cable,
-   and its loading screen shows the start. The log and the meshes are copied here during the session; when the server is
-   stopped, or the connection is lost, the container stops. From a terminal: `quest.py --edge-ssh user@address:/folder
+   and its loading screen shows the start. The log and the meshes are copied here during the session, the last ones just before
+   a planned outage (`--edge-off-after`) or the end; when the server is stopped, or the connection is lost, the container stops. From a terminal: `quest.py --edge-ssh user@address:/folder
    session wifi --server-args "..."`. That PC must hold the repository (with `docker/serve.sh`), the weights and the scene: `docker/README.md`.
    It updates itself from GitHub at each start, so it runs the code that was pushed: before the server, a first SSH
    connection runs there `cd <folder> && git pull --ff-only && git log --oneline -1`; the console and the headset's loading
@@ -339,6 +340,7 @@ python -m edge.server --no-quality                          # no accuracy measur
 python -m edge.server --backend model --model fastmesh --encode-on-request   # the encoder for each request (to measure it)
 python -m edge.server --backend model --model meshanything --raw-points      # the points as sent, as until 20 December 2026
 python -m edge.server --backend model --model meshanything --samples 1       # one sample per object instead of several
+python -m edge.server --backend model --model meshanything --batch 8         # up to 8 objects together (also meshpad, meshinpainting)
 ```
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
@@ -347,7 +349,7 @@ python -m edge.server --backend model --model meshanything --samples 1       # o
   is loaded, then the same socket goes to uvicorn. Each step is a technical line with its time. Every model tells its
   weights network by network (encoder, decoder, speculator, FastMesh's refiner and face network: size, parameters,
   device, precision, tensors or layers counted; `models/mesh_wrappers/progress.py`), then the warm-up and the GPU memory;
-  MeshInPainting with `--batch` also its KV cache and CUDA graphs. `steps` and `facts` stay in the 200 answer. Clients
+  MeshInPainting and MeshAnything V2 with `--batch` also their KV cache and CUDA graphs. `steps` and `facts` stay in the 200 answer. Clients
   that wait for a 200 keep waiting.
 - **The app starts in a loading space**, not in the room: dark, with a grid on the floor (`LoadingSpace.cs`) and a log of
   what is being loaded on the headset and on the Edge (`LoadingScreen.cs`: file, size, parameters, device, precision,
@@ -396,7 +398,7 @@ python -m edge.server --backend model --model meshanything --samples 1       # o
   the points, at the same position and size as the object. The **model** backend loads the network only once at
   startup and reuses it for every request.
 - Requests are served **one at a time** (the model occupies the GPU): the waiting ones see it in `X-Queue-Ms`. The
-  exceptions are MeshPad and MeshInPainting with `--batch N` (sections 9.3 and 9.3b).
+  exceptions are MeshPad, MeshInPainting and MeshAnything V2 with `--batch N` (sections 9.3, 9.3b and 9.3e).
 - With `--host 0.0.0.0` the server is reachable by the other devices on the network (for the Quest); the port also has
   to be opened in the Windows firewall.
 
@@ -406,6 +408,7 @@ python -m edge.server --backend model --model meshanything --samples 1       # o
 | `POST /reconstruct?format=xyz&object_id=...` | body = little-endian float32 points (N×3, or N×6 with `format=xyzn`) → `.glb` |
 | `POST /reconstruct?format=sketch&object_id=...` | body = a sketch (PNG; MeshPad, MeshInPainting, the mock) → `.glb` |
 | `...&stream=1` | either of the two: the tokens while the mesh is generated (section 9.3b) |
+| `POST /condition?object_id=...` | body = a sketch: what the encoder makes of it, for a model on the headset (MeshPad and MeshInPainting with `--batch`, section 9.3c) |
 | `GET /shapes` | clouds stored on the server (`data/inputs/manifest.json`) |
 | `GET /shapes/{name}/points?points=2048` | points of a cloud stored on the Edge ("the scene lives on the Edge" scenario) |
 | `GET /shapes/{name}/mesh?points=2048` | mesh reconstructed from a cloud stored on the Edge |
@@ -466,7 +469,7 @@ again), magenta = error, not requested again.
 
 | Mode | What it does |
 |---|---|
-| `OnDemand` (default) | every *Check Interval Seconds* (0.1 s) it checks which objects are in the camera's field of view; it asks the Edge only for those without a mesh, one at a time (up to N at a time with a `--batch N` server, sections 9.3 and 9.3b), **the one closest to the centre of the view first** (*Queue Order* = `CenterOfView`; with `Nearest`, the nearest first), and replaces the points with the mesh. A failed object is requested again only if that can help: server unreachable (when it comes back) or temporary error (a pause that doubles at each error, at most 5 minutes). Those the server gave up on because of the time limit (504) or refused (4xx, for example `--objects`) stay as points. A mesh that stays out of view for *Release After Seconds* (3 s) is removed and the object goes back to points. With *Cache Meshes* the `.glb` received stays in memory: when the object comes back into view it reappears at once, with no new request and without waiting for those in progress to the Edge. The measured wait starts when the object enters the view without a mesh and is not reset if it briefly leaves and comes back, nor while its request is in progress |
+| `OnDemand` (default) | every *Check Interval Seconds* (0.1 s) it checks which objects are in the camera's field of view; it asks the Edge only for those without a mesh, one at a time (up to N at a time with a `--batch N` server, sections 9.3, 9.3b and 9.3e), **the one closest to the centre of the view first** (*Queue Order* = `CenterOfView`; with `Nearest`, the nearest first), and replaces the points with the mesh. A failed object is requested again only if that can help: server unreachable (when it comes back) or temporary error (a pause that doubles at each error, at most 5 minutes). Those the server gave up on because of the time limit (504) or refused (4xx, for example `--objects`) stay as points. A mesh that stays out of view for *Release After Seconds* (3 s) is removed and the object goes back to points. With *Cache Meshes* the `.glb` received stays in memory: when the object comes back into view it reappears at once, with no new request and without waiting for those in progress to the Edge. The measured wait starts when the object enters the view without a mesh and is not reset if it briefly leaves and comes back, nor while its request is in progress |
 | `ReconstructAllOnStart` | requests all objects at start, nearest first, without looking at the field of view |
 | `Manual` | nothing automatic: the component's menu is used |
 
@@ -569,9 +572,9 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   or GPU, fp32 or fp16) or «Collegamento» (Edge: Wi-Fi, USB cable, the Unity simulator on this PC). On the left **the
   room seen from above**, with each object drawn from its own points: a click chooses an object or leaves it out
   («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: limits in seconds and
-  tokens, for MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
+  tokens, for MeshPad and MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
   `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
-  for MeshPad and MeshInPainting = `--batch N` (on with 8 for MeshInPainting), the method of the classical
+  for MeshPad, MeshInPainting and MeshAnything V2 = `--batch N` (on with 8 for the last two), the method of the classical
   reconstruction, the mock's wait, «Server» = this PC or another one through SSH (section 7, way 3), and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
   server options, «Copia il comando», «API») and the **forecast**: for each chosen object the time of the last saved
   session with the same model in the same place.
@@ -645,7 +648,8 @@ previews, the room, the live session data, the session's command lines, the fore
 setup steps). `EdgeControl.exe --snapshot <folder>` saves an image of each page (plus the log open on the requests and
 the comparison of two MeshInPainting sessions) and exits; with `--replay <session folder> [fraction]` the Sessione page
 shows that saved headset session as it was at that fraction of it (above 1: after it), e.g.
-`EdgeControl.exe --snapshot shots --replay benchmarks\results\quest\20261204_152416_device 0.49`.
+`EdgeControl.exe --snapshot shots --replay benchmarks\results\quest\20261204_152416_device 0.49`. With `--settings <folder>`
+the images are taken with the choices of that folder's `EdgeControl.ini`, not the user's.
 `EdgeControl.exe --icon tools\control\EdgeControl.ico` redraws the icon from the logo drawing in the sources.
 
 The live view reads only what the session writes: `quest.py session` turns the app's `[Progress]` lines into
@@ -776,6 +780,8 @@ python tools\quest\quest.py session device --backend cpu --precision fp32   # co
 python tools\quest\quest.py ondevice off            # only go back to the Edge (usb, wifi and session usb|wifi do it themselves)
 ```
 
+The encoder can also stay on the Edge, and the headset only generate: section 9.3d.
+
 **Self-test of the C# code** (with the Unity editor closed; exit code 0 = passed), against the data written by
 `export_ondevice.py --fixtures`:
 
@@ -811,7 +817,9 @@ way (the bookcase at token 11): from there on it is another sample of the same m
 - **The mesh grows in the headset** here too (18 December): with `--batch` the tokens are sent after every pass, with the
   same lines as MeshInPainting's server (section 9.3b) and the same app. MeshPad samples, and about 1 sequence in 70 does not
   decode: pieces already shown cannot be taken back, so that request ends with a 503, the app goes back to the sketch and
-  asks again after 10 s, and the server starts that sketch from its next attempt. No reserve on the headset.
+  asks again after 10 s, and the server starts that sketch from its next attempt. The first line says the seed of the
+  attempt, `{"start": {"seed": n}}`. Since 22 December the headset can go on when this server is lost (9.3c), and it can
+  generate from this server's encodings (9.3d).
 - **App**: it still asks only for the objects in view, but keeps up to `max_batch` requests open at once (just one with
   a server without `--batch` or with the model on the headset). Panel: «Reconstructing N together» with one line per
   object; label above the object: «with K others». In the session summary, the «Insieme» (together) and «Attesa»
@@ -903,28 +911,44 @@ headset's (856 tokens), because the fp16 server takes another branch at a near-t
 
 What a generation has done so far is its list of tokens, less than 1 KB, so it can move: if the Edge disappears in the
 middle, the headset goes on from the tokens it has received, and it makes the objects the Edge had not begun. The encoder
-(1.2 GB, the heavy part) stays on the Edge: the headset only needs what it made of each sketch, 299 KB.
+(1.2 GB, the heavy part) stays on the Edge: the headset only needs what it made of each sketch, 299 KB (MeshPad 398).
 
 - **Server**: `POST /condition` (body: a sketch) gives the encoder's output, fp16, `X-Rows` x `X-Hidden`, and `X-Package`,
   the weights it belongs to; `"condition": true` in `/health`. The scene's are ready at start.
 - **App**: `ondevice.json` with `"reserve": true, "encoder": "edge"`. At start it asks the Edge for the conditions (kept on
-  the headset too: the next time it can go on even if the Edge is off from the beginning) and loads MeshInPainting's decoder
-  and speculator (654 MB in memory) while it draws. The server writes a line every second at least: after 2 s of silence, or
-  when the connection drops, it is lost. The pieces received stay on screen; the headset takes the objects one at a time,
+  the headset too: the next time it can go on even if the Edge is off from the beginning) and loads the model's decoder
+  and speculator (MeshInPainting's: 654 MB in memory, MeshPad's: 1350) while it draws. The server writes a line every second
+  at least: after 2 s of silence, or when the connection drops, it is lost. The pieces received stay on screen; the headset takes the objects one at a time,
   the one closest to the centre of the view first, feeds it the tokens received 64 at a time and goes on choosing the next
   ones. When `/health` answers again, the objects that follow go to the Edge.
 - **Frames first**: the decoder runs on the headset's CPU; queueing a pass takes at most `frame_ms` (4) of each frame's main
   thread (`Worker.ScheduleIterable`), and the key/value cache is written only when the pass has ended. Before, writing it
   made the main thread wait for every pass: that is why the model on the headset drew 19 fps (9.7).
-- **Session**: `quest.py session wifi --reserve` copies the decoder and the speculator (343 MB, once) and writes the settings;
-  `--edge-off-after S` kills the server S seconds after the first request, `--edge-back-after S` starts it again later.
-  EdgeControl: Sessione, «Riserva» (on by default with MeshInPainting), «spegni l'Edge dopo» (for that session only). The
-  app writes `reserve_events.csv`: for each object the tokens made by each side, the silence, the wait for its turn, the
-  time to go on. The summary has a section on it, and Risultati says which meshes the headset made.
+- **MeshPad** (since 22 December, its server with `--batch`): MeshInPainting always takes the most likely token, MeshPad
+  draws it at random, so the headset must also go on with the same random numbers. Each pass draws one (the speculator's
+  tokens are not drawn), from a generator whose state after n draws is known at once: the seed, which the server says in its
+  first line, and the tokens received, which tell the passes made, are enough. Its sequence begins with a token the server
+  does not send (`bos`): the headset puts it back, because the positions count from it. If the sequence does not decode in the
+  end, the headset makes another one with the next seed, from the beginning. Between the Edge's fp16 and the headset's fp32 a
+  near-tie can still go the other way: from there on it is another sample of the same model, as in 9.3.
+- **Whose encodings**: the headset takes a condition only if it was made with its own weights. `X-Package` is the package's
+  id; the same weights packaged on two PCs give two ids (RADIO's position table is interpolated when the package is written,
+  and the last digits depend on the processor), so the answer also says `X-Weights`, the official files the package was made
+  from: one of the two must match. `/health` says them too (`weights`): a headset that kept every encoding of an earlier run
+  asks for none, and would otherwise go on from the tokens of a server that has another model by now. With another model, or
+  other weights, there is no reserve.
+- **Session**: `quest.py session wifi --reserve` copies the decoder and the speculator of the server's model (MeshInPainting
+  343 MB, MeshPad 709 MB, once) and writes the settings (a PC without the package, its checkpoints on another disk, uses the
+  copy the headset already has: here and with the model on the headset; when the headset has none either, the session goes on
+  without the reserve); `--edge-off-after S` kills the server S seconds
+  after the first request, `--edge-back-after S` starts it again later. EdgeControl: Sessione, «Riserva» (with MeshInPainting
+  or MeshPad and «Insieme»; on by default), «spegni l'Edge dopo» (for that session only). The app writes
+  `reserve_events.csv`: for each object the tokens made by each side, the silence, the wait for its turn, the time to go on.
+  The summary has a section on it, and Risultati says which meshes the headset made.
 - **Checks**: from any pass of another's generation the same tokens follow (`tests/test_passes.py` on a tiny model; the
   app's self-test on the real weights). The whole app in Unity on this PC, with the real server killed, made silent, or
   stopped and started again in the middle (`StreamingSelfTest.RunSceneFromCommandLine -streamExpect reserve`): every mesh is
-  equal to the `.glb` of a server that was never lost.
+  equal to the `.glb` of a server that was never lost. With MeshPad (`-streamModel meshpad`) all but the chair, below.
 
 Measured on this PC (Unity editor, the decoder on its CPU, about as fast as the Quest 2's), server killed 5 s after the first
 request, 12 objects (`benchmarks/results/riserva_scena_20261213`): 8 meshes finished from 45-295 tokens of the Edge's and 2
@@ -935,12 +959,21 @@ headset, **72 frames per second (median; 57-73) while it generates**, 111-112 ms
 tokens 1.8 s from nothing, 2.5 s after 42 tokens of the Edge's, 9.7 s after 775 (they are fed again). Not tried yet: a whole room,
 and a Wi-Fi that really drops.
 
+With MeshPad, in Unity on this PC only (22 December, `benchmarks/results/riserva_meshpad_20261222`, up to five objects, the server
+killed or made silent 3 s after the first request): the headset's side goes on 2.4-3.1 s after its turn, 153-181 ms per pass, 71
+frames per second, 1350 MB of weights. Box, lamp, table and bench are the server's, triangle for triangle. The chair is not (217
+triangles against 219): at its token 931 the speculator has two choices almost equal (8.178 and 8.164), and the server, in fp16, takes
+the other one; the headset's is what PyTorch gives in fp32. Not tried on a headset yet: there MeshPad's pass took 180-285 ms
+(section 9.2), so its reserve should be about half as fast as MeshInPainting's.
+
 ### 9.3d The encoder on the Edge, the decoder on the headset (split)
 
 With everything on the headset, the encoder is what hurts: about 10 s per sketch on the Quest 2, with the app at 24 fps. Here the
-Edge only encodes (`POST /condition`, 0.3 MB per sketch, `X-Encoder-Ms` = what it took) and the headset generates every mesh, one
-at a time, with the reserve's decoder. `quest.py session wifi|usb --split` (`ondevice.json`: `"reserve": true, "split": true`);
-EdgeControl: Sessione, «Visore da solo», MeshInPainting, «Encoding» Edge. With «anche senza guardarli» (`--all-objects`, since
+Edge only encodes (`POST /condition`, 0.3 MB per sketch, MeshPad 0.4, `X-Encoder-Ms` = what it took) and the headset
+generates every mesh, one at a time, with the reserve's decoder. `quest.py session wifi|usb --split` (`ondevice.json`: `"reserve": true, "split": true`);
+EdgeControl: Sessione, «Visore da solo», MeshInPainting or (since 22 December) MeshPad, «Encoding» Edge; its «Server» row (since 23 December) says
+which PC encodes, this one or the one reached with SSH (`--edge-ssh`, section 7): the weights are needed only there, and the headset
+keeps its own copy of the decoder. With «anche senza guardarli» (`--all-objects`, since
 21 December) the headset makes every object one after the other wherever it looks; before, only the objects in view, so the
 order, and the time each one waited, depended on where the wearer looked. Unity test: `-streamExpect split [-streamObjects ID,ID
 -streamAllObjects -streamLookAway]` (the last: the camera turned away from every object).
@@ -963,6 +996,47 @@ Also since 14 December, whenever a model runs on the headset: the app asks for f
 XR_EXT_performance_settings: level 5 throughout, 125 ms per pass instead of 124-166), the meshes of MeshPad and MeshInPainting
 grow piece by piece without a server too, and what the headset's encoder made of a sketch is kept on it
 (`ondevice/conditions/`; `--encode-again` to measure the encoder). `--encoder-workers 1` froze the Quest 2: do not use it.
+
+### 9.3e MeshAnything V2: several objects together, each in several samples
+
+Since 22 December `--batch N` works with MeshAnything V2 too (EdgeControl: Sessione, «Server Edge», MeshAnything V2: «Insieme
+fino a 8 oggetti», on by default). Each of its objects is generated in several samples and the first good one is kept (section
+8): one object at a time, the others waited for the whole race. Now the samples of all the objects asked for share the
+decoder's passes.
+
+- **Decoder** (`models/mesh_wrappers/row_decoder.py`): the authors' network with a key/value cache allocated once, a row per
+  sequence; weights and cache in fp16, the residual stream in fp32. On the GT 1030 a pass takes 25 ms with one sequence and
+  about 50 with eleven. The GPU memory left is laid out again as the sequences grow, from many short rows to a few long ones
+  (there from 15 of 512 positions to 2 of 3264). On GPUs of 6 GB or more the passes are replayed from CUDA graphs; on smaller
+  ones the graphs would take the room of a third of the rows to save 2 ms in 50.
+- **Who has a row** (`race_passes.py`): first every object, with one sample, so that all of them begin to appear; then the
+  other samples, when nobody waits for a place and every object has shown its first triangle. When the rows become fewer, the
+  samples that cover most of the cloud keep theirs; the others keep their tokens and go on from them if there is room again.
+  The first sample that ends and covers 95% of the points the headset sent is the mesh, and `--time-budget-s` counts from the
+  object's first pass. With a row for every sample (a large GPU) each object gets what it would get alone.
+- **Server**: `python -m edge.server --backend model --model meshanything --batch 8`; `--samples` and `--raw-points` as
+  without. Below 6 GB of GPU memory the point encoder runs on the CPU (2.4-4 s per object, the scene's before the room opens).
+  `/health`: `engine: rows`, `samples`, `positions`, `graphs`.
+- **Same tokens as the authors' code**: `python models/check_races.py` compares every sample of a group with the authors' own
+  `generate()`. On the GT 1030, for the lamp and the box in 4 samples each (230 tokens), 7 samples of 8 are identical to the
+  last token; the eighth parts after 94, where two choices are almost equal (0.06 apart in fp32).
+- **Measure**: `python -m benchmarks.passes_scene --server-args "--backend model --model meshanything --batch 8" --stream`.
+
+The 12 objects of `demo_room` on the GT 1030, all asked for at once as the app does, 4 samples each (22 December,
+`benchmarks/results/meshanything_insieme_20261222/`; the meshes are in `confronto.png`):
+
+| | One at a time | Together, limit 300 s | Together, limit 120 s |
+|---|---|---|---|
+| Scene ready | 1067 s | **352 s** | **168 s** |
+| Wait for a mesh (median) | 502 s | 225 s | 119 s |
+| First piece (median; the slowest) | – | 3.4 s; 86 s | 3.4 s; 76 s |
+| Mean F-score | 0.66 | **0.69** | 0.66 |
+| Objects that reached the limit | 6 (of 120 s) | 4 | 7 |
+
+"One at a time" is the run of 20 December, its waits computed from each object's time in the same order. With twelve objects
+the last four wait for one of the eight places, and the short ones pay for the company: the box is ready after 44 s instead of
+25. With three (lamp, monitor, laptop) each is ready in 15-21 s, against 20-32 s alone in the authors' loop. Not measured yet
+on the RTX 3090, nor seen on the headset (the app does not change).
 
 ### 9.4 MeshAnything V2 running *on* the headset
 
@@ -1131,7 +1205,7 @@ python -m edge.server --backend model --model meshinpainting --time-budget-s 240
   speculator).
 - **On the headset with the server**: the app needs no change (it sends sketches whenever `/health` says the server
   takes them). EdgeControl, Sessione page, «Server Edge», model **MeshInPainting**, then «Avvia solo il server» or
-  «Avvia sessione», as for MeshPad in section 9.1. `--batch` is MeshPad's only.
+  «Avvia sessione», as for MeshPad in section 9.1. Several objects together: section 9.3b.
 
 The six objects of `demo_room` on the GT 1030 (`benchmarks/results/meshinpainting_20261202_110531/`, with
 `confronto.png`), next to MeshPad's results on the same objects (section 9.1, sampled, several seeds):

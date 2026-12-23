@@ -240,7 +240,8 @@ def test_meshpad_with_batch_prepares_the_scene_too(tmp_path):
         except rec.ReconstructionError:
             pass  # random weights: there may be no mesh in them
         assert len(calls) == 3
-        assert not hasattr(backend, "condition")  # /condition is for MeshInPainting's decoder on the headset
+        backend.condition(rec.decode_sketch(pngs[1]))  # what the headset asks for: already there
+        assert len(calls) == 3
     finally:
         backend.close()
 

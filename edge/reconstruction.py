@@ -9,7 +9,8 @@ origin, longest side 1, +Y up, as the scene's point clouds (data/scenes/build_sc
 * ``ModelBackend`` one of the generative models through ``models/mesh_wrappers``. The network is
   loaded once at start-up and kept in memory; each request only pays preprocessing + generation.
 * ``BatchedSketchBackend`` MeshPad with the sketches of several requests generated together (--batch N): the
-  objects in view are ready sooner, each with the mesh it would get alone.
+  objects in view are ready sooner, each with the mesh it would get alone. ``PassesBackend`` the same with MeshInPainting,
+  ``RacesBackend`` with MeshAnything V2, whose objects are generated in several samples each.
 The backends of the models keep what their encoder makes of each object, and encode the scene's objects at start, before
 anyone asks for them (``SceneEncodings``); they can also tell the tokens while a mesh is generated (``streams``).
 * ``ClassicalBackend`` a classical surface reconstruction (``mesh_wrappers.classical``: convex hull, alpha shape,
@@ -217,6 +218,15 @@ class ClassicalBackend:
                               {"method": self.method, "normals_source": normals_source, **result.params})
 
 
+def pick_device(torch, device: str) -> str:
+    """The device asked for; auto = the GPU when there is one."""
+    if device == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    if device.startswith("cuda") and not torch.cuda.is_available():
+        raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+    return device
+
+
 def package_text(manifest: dict) -> str:
     """The on-device package a backend runs from: "package meshpad 1a2b3c4d · 3 safetensors · 1.84 GB"."""
     from mesh_wrappers.progress import size_text
@@ -392,6 +402,29 @@ class _Cloud:
     sent: Optional[np.ndarray] = None  # of a surface: the points the client sent, normalised as the samples
 
 
+def prepare_cloud(w, xyz: np.ndarray, normals: Optional[np.ndarray], seed: int, samples: int = 0,
+                  upsample: str = "repeat") -> _Cloud:
+    """The client's points as the wrapper w takes them. samples: of the surface found in them, for a model trained on points of
+    a surface (0: none); also then, a cloud without flat faces or with its own normals goes as it is."""
+    # the headset keeps xyz only: what is missing is made here, on the edge
+    surface = surface_clouds(xyz, samples, w.native_points, seed) if samples and normals is None else None
+    if surface is not None:
+        normalizer = w.normalizer(xyz)  # one frame for all the samples, and for the points they come from
+        if w.races:
+            return _Cloud(normalizer.apply(surface.xyz), surface.normals, normalizer, "surface", "surface", normalizer.apply(xyz))
+        return _Cloud(normalizer.apply(surface.xyz[0]), surface.normals[0], normalizer, "surface", "surface")
+    normals_source = "unused"
+    if w.needs_normals:
+        if normals is None:
+            normals, normals_source = estimate_normals(xyz), "estimated-open3d"
+        else:
+            normals, normals_source = unit(normals), "client"
+    rng = np.random.default_rng(seed)
+    rx, rn, rinfo = resample(xyz, normals, w.native_points, upsample, rng, downsample=getattr(w, "downsample", "random"))
+    normalizer = w.normalizer(rx)
+    return _Cloud(normalizer.apply(rx), rn, normalizer, normals_source, rinfo["resample"])
+
+
 def samples_for(gpu_bytes: float) -> int:
     """How many samples of an object MeshAnything V2 generates together (mesh_wrappers/race.py): with room on the GPU a
     decoder pass costs about the same for one or for eight; on a small one each costs, on the CPU one is slow enough."""
@@ -427,10 +460,7 @@ class ModelBackend(SceneEncodings):
         p = progress if progress is not None else quiet
 
         self._torch = torch
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        elif device.startswith("cuda") and not torch.cuda.is_available():
-            raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+        device = pick_device(torch, device)
         if precision == "auto":  # fp16 weights: fits a 2 GB GPU and halves the bytes read per token
             precision = "fp16-full" if device.startswith("cuda") else "fp32"
         self.device, self.precision = device, precision
@@ -565,10 +595,11 @@ class ModelBackend(SceneEncodings):
             return made, self.timer.summary(), started - asked
 
     # ------------------------------------------------------------------ requests
-    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None) -> Reconstruction:
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None, on_start=None) -> Reconstruction:
         """MeshPad / MeshInPainting: sketch -> mesh in the object's local frame (bbox centred, longest side 1), facing
         as generated. Attempts: the wrapper's sketch_attempts (MeshPad 3, sampled; MeshInPainting 1, greedy). on_tokens: as
-        BatchedSketchBackend's, a sequence that does not decode included (503, then the next attempt)."""
+        BatchedSketchBackend's, a sequence that does not decode included (503, then the next attempt). on_start: nothing to
+        say, the random numbers here are PyTorch's and the headset has no way to go on with them."""
         from mesh_wrappers.mesh_io import canonical
 
         w = self.wrapper
@@ -609,29 +640,9 @@ class ModelBackend(SceneEncodings):
                                      "postprocess": (t3 - t2) * 1e3}, info)
 
     def _cloud(self, key: str, xyz: np.ndarray, normals: Optional[np.ndarray], seed: int) -> _Cloud:
-        w = self.wrapper
         if key in self._clouds:
             return self._clouds[key]
-        # the headset keeps xyz only: what is missing is made here, on the edge
-        surface = surface_clouds(xyz, self.samples, w.native_points, seed) if self.surface and normals is None else None
-        if surface is not None:
-            normalizer = w.normalizer(xyz)  # one frame for all the samples, and for the points they come from
-            if w.races:
-                cloud = _Cloud(normalizer.apply(surface.xyz), surface.normals, normalizer, "surface", "surface", normalizer.apply(xyz))
-            else:
-                cloud = _Cloud(normalizer.apply(surface.xyz[0]), surface.normals[0], normalizer, "surface", "surface")
-        else:
-            normals_source = "unused"
-            if w.needs_normals:
-                if normals is None:
-                    normals, normals_source = estimate_normals(xyz), "estimated-open3d"
-                else:
-                    normals, normals_source = unit(normals), "client"
-            rng = np.random.default_rng(seed)
-            rx, rn, rinfo = resample(xyz, normals, w.native_points, self.upsample, rng,
-                                     downsample=getattr(w, "downsample", "random"))
-            normalizer = w.normalizer(rx)
-            cloud = _Cloud(normalizer.apply(rx), rn, normalizer, normals_source, rinfo["resample"])
+        cloud = prepare_cloud(self.wrapper, xyz, normals, seed, self.samples if self.surface else 0, self.upsample)
         if self.keep:
             self._clouds[key] = cloud
         return cloud
@@ -692,7 +703,19 @@ class ModelBackend(SceneEncodings):
                                      "postprocess": (t3 - t2) * 1e3}, info)
 
 
-class BatchedSketchBackend(SceneEncodings):
+class SketchConditions(SceneEncodings):
+    """A backend whose decoder the headset has too (``manifest`` = its package's): it also gives what the encoder makes of
+    a sketch (POST /condition), so that the headset can make the mesh, or finish it, by itself."""
+
+    sketch_key = staticmethod(sketch_key)
+
+    def condition(self, strokes: np.ndarray, background: bool = False) -> tuple[object, float]:
+        """The sketch's condition embeddings, encoded once per sketch; and the seconds spent encoding it now (0 when
+        it was already there). background: the scene's sketches at start, after any request waiting for the encoder."""
+        return self._encoded(sketch_key(strokes), lambda: self._encode(strokes), background)
+
+
+class BatchedSketchBackend(SketchConditions):
     """MeshPad generating the sketches of several requests together (``--batch N``): a request that arrives while others
     are generating joins them between two decoder passes (mesh_wrappers.meshpad_batch), up to N at a time, the others
     wait for a free place. The on-device package's weights (models/export_ondevice.py, exported here the first time),
@@ -725,10 +748,7 @@ class BatchedSketchBackend(SceneEncodings):
         p = progress if progress is not None else quiet
 
         self._torch = torch
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        elif device.startswith("cuda") and not torch.cuda.is_available():
-            raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+        device = pick_device(torch, device)
         self.device, self.precision = device, ("fp16" if device.startswith("cuda") else "fp32")
         self.max_batch, self.time_budget_s, self.max_new_tokens = int(max_batch), time_budget_s, max_new_tokens
         self.encoder_device = "cpu"
@@ -741,13 +761,13 @@ class BatchedSketchBackend(SceneEncodings):
                 ondevice.export_meshpad(folder, log=log)
             except FileNotFoundError as e:
                 raise RuntimeError(f"{e}; run: python models/setup_models.py --models meshpad") from e
-        manifest = ondevice.read_manifest(folder)
-        p.begin("package", package_text(manifest))
+        self.manifest = ondevice.read_manifest(folder)
+        p.begin("package", package_text(self.manifest))
         if encode is None:
             from mesh_wrappers.sketch import sketch_tensor
 
             self.encoder_device = radio_device(device, encoder_device)
-            p.begin("encoder", encoder_text(manifest, "cpu fp32 (mmap)" if self.encoder_device == "cpu"
+            p.begin("encoder", encoder_text(self.manifest, "cpu fp32 (mmap)" if self.encoder_device == "cpu"
                                             else f"{self.encoder_device} fp16"))
             reference = ondevice.MeshPadReference(folder, parts=("encoder",), encoder_device=self.encoder_device)
             # .cpu(): waits for the GPU, so encoder_ms is the encoding and not its submission
@@ -785,14 +805,13 @@ class BatchedSketchBackend(SceneEncodings):
         self.worker.close()
 
     def _prepare(self, body: bytes, done) -> None:
-        strokes = decode_sketch(body)
-        self._encoded(sketch_key(strokes), lambda: self._encode(strokes), background=True)
+        self.condition(decode_sketch(body), background=True)
         done()
 
     def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0) -> Reconstruction:
         raise ReconstructionError("MeshPad generates from a sketch image: send format=sketch", 400)
 
-    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None) -> Reconstruction:
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None, on_start=None) -> Reconstruction:
         """Same answer as ModelBackend.reconstruct_sketch (attempts with the next seed, canonical frame, 504 past the
         time budget); timings: inference = encoder + this object's generation, the waits are in info["queue_ms"].
 
@@ -800,7 +819,8 @@ class BatchedSketchBackend(SceneEncodings):
         as implicit, as with MeshInPainting); returning False drops the object (499). info then places the tokens'
         triangles as PassesBackend's. A sequence that does not decode (about 1 in 70) cannot be taken back from who is
         showing it: the request ends with a 503, the client forgets the pieces and asks again later, and that sketch
-        starts from the next attempt."""
+        starts from the next attempt. on_start({"seed": n}), before the first tokens: the seed of this attempt, with which
+        the headset can go on by itself (ondevice.DecoderReference.sample_tokens, resume)."""
         from mesh_wrappers.mesh_io import canonical
         from mesh_wrappers.meshpad_batch import BudgetExceeded, Cancelled, complete
         from mesh_wrappers.ondevice import BOS, StripDecoder
@@ -821,12 +841,14 @@ class BatchedSketchBackend(SceneEncodings):
             return on_tokens(ids) if ids else None
 
         try:
-            cond, encoder_s = self._encoded(sketch[0], lambda: self._encode(strokes))
+            cond, encoder_s = self.condition(strokes)
             t_enc = time.perf_counter()
             for attempts in range(1 + self._first_try.get(sketch, 0), self.SKETCH_ATTEMPTS + 1):
                 left = self.time_budget_s - used_s if self.time_budget_s else None
                 if left is not None and left <= 0:
                     raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded", 504)
+                if on_start is not None:
+                    on_start({"seed": seed + attempts - 1})
                 fin = self.worker.submit(cond, seed + attempts - 1, left, self.max_new_tokens,
                                          listen if on_tokens is not None else None).result()
                 waited_s += fin.key.t_join - fin.key.t_submit
@@ -866,7 +888,7 @@ class BatchedSketchBackend(SceneEncodings):
                                      "postprocess": (t3 - t2) * 1e3}, info)
 
 
-class PassesBackend(SceneEncodings):
+class PassesBackend(SketchConditions):
     """MeshInPainting (spec_long) generating the sketches of several requests in the same decoder passes (``--batch N``
     with ``--model meshinpainting``; mesh_wrappers.passes): fp32, a fixed-size cache, every pass replayed from a CUDA
     graph on the GPU, a request that arrives while others are generating joins them between two passes. Each object
@@ -895,10 +917,7 @@ class PassesBackend(SceneEncodings):
         from mesh_wrappers.progress import quiet
 
         self._torch = torch
-        if device == "auto":
-            device = "cuda" if torch.cuda.is_available() else "cpu"
-        elif device.startswith("cuda") and not torch.cuda.is_available():
-            raise RuntimeError("CUDA requested but torch.cuda.is_available() is False")
+        device = pick_device(torch, device)
         self.device, self.time_budget_s, self.max_new_tokens = device, time_budget_s, max_new_tokens
         self._init_encodings(log)
         self.encoder_name = "RADIO v2.5-H · cpu + prefill of each start"
@@ -961,22 +980,16 @@ class PassesBackend(SceneEncodings):
     def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0) -> Reconstruction:
         raise ReconstructionError("MeshInPainting generates from a sketch image: send format=sketch", 400)
 
-    sketch_key = staticmethod(sketch_key)  # for /condition
-
-    def condition(self, strokes: np.ndarray, background: bool = False) -> tuple[object, float]:
-        """The sketch's condition embeddings, encoded once per sketch; and the seconds spent encoding it now (0 when
-        it was already there). background: the scene's sketches at start, after any request waiting for the encoder."""
-        return self._encoded(sketch_key(strokes), lambda: self._encode(strokes), background)
-
     def _prepare(self, body: bytes, done) -> None:
         """The sketch's encoding and the start of its generation (its prefill), so that its request skips both."""
         strokes = decode_sketch(body)
         cond, _ = self.condition(strokes, background=True)
         self.worker.prepare(sketch_key(strokes), cond).add_done_callback(lambda _: done())
 
-    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None) -> Reconstruction:
-        """As ModelBackend.reconstruct_sketch (one attempt: greedy), with the waits in info["queue_ms"]. on_tokens(ids)
-        gets the new tokens after every pass (passes.PassWorker.submit; returning False drops the object, 499). info:
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None, on_start=None) -> Reconstruction:
+        """As ModelBackend.reconstruct_sketch (one attempt: greedy, so on_start has no seed to tell), with the waits in
+        info["queue_ms"]. on_tokens(ids) gets the new tokens after every pass (passes.PassWorker.submit; returning False
+        drops the object, 499). info:
         "centre" and "scale" of canonical (the tokens' triangles -> the mesh's frame), "raw_triangles" (the tokens'
         triangles before the clean-up), "first_triangle_s" since the request."""
         from mesh_wrappers.mesh_io import canonical
@@ -1022,4 +1035,189 @@ class PassesBackend(SceneEncodings):
                 "centre": [float(c) for c in (lo + hi) / 2], "scale": 1.0 / max(float((hi - lo).max()), 1e-9),
                 "first_triangle_s": first[0] if first else None}
         return Reconstruction(mesh, {"preprocess": 0.0, "inference": (t2 - t0 - queue_s) * 1e3,
+                                     "postprocess": (t3 - t2) * 1e3}, info)
+
+
+class RacesBackend(SceneEncodings):
+    """MeshAnything V2 generating the clouds of several requests in the same decoder passes (``--batch N`` with ``--model
+    meshanything``). As ModelBackend each object is generated in several samples and the first good one is its mesh
+    (mesh_wrappers.race); here the objects and their samples share the rows of one decoder (mesh_wrappers.race_passes,
+    row_decoder): with room for all of them on the GPU each object gets what it would get alone, else every object has one
+    row before anyone has two. The weights are the authors' file; the point encoder runs once per object, the scene's ones at
+    start, on the CPU when the GPU has no room for it beside the decoder."""
+
+    input_kind = "points"
+    batching = True
+    streams = True  # reconstruct(on_tokens=...): the first sample is shown while it is generated
+    flat_shading = True
+    inputs = ("point cloud", "point clouds")
+    ENCODER_ROOM = 1536 * 2**20  # of GPU memory left to the encoder's work, where it has 6 GB or more
+
+    def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
+                 max_new_tokens: Optional[int] = None, encoder_device: str = "auto", attn: str = "auto", log=print, progress=None,
+                 keep: bool = True, raw_points: bool = False, samples: Optional[int] = None, warm_up: bool = True,
+                 wrapper=None, parts=None, **decoder):
+        """keep, raw_points, samples: as ModelBackend. progress: told each step of the load (edge.startup.StartupStatus: begin /
+        advance). Tests: wrapper with its encoder loaded, parts of its decoder (row_decoder.Parts) and RowDecoder's options."""
+        import mesh_wrappers.loading  # noqa: F401  (points HF_HUB_CACHE at checkpoints/ before transformers loads)
+        import torch
+
+        from mesh_wrappers import row_decoder
+        from mesh_wrappers.loading import radio_device
+        from mesh_wrappers.passes import PassWorker
+        from mesh_wrappers.progress import quiet
+        from mesh_wrappers.race_passes import RaceEngine
+
+        p = progress if progress is not None else quiet
+        self._torch = torch
+        self.device = device = pick_device(torch, device)
+        on_gpu = device.startswith("cuda")
+        self.time_budget_s, self.max_new_tokens = time_budget_s, max_new_tokens
+        self.samples = 1 if raw_points else max(1, samples or samples_for(
+            torch.cuda.get_device_properties(device).total_memory if on_gpu else 0))
+        self.surface, self.keep = not raw_points, keep
+        self._init_encodings(log)
+        t0 = time.perf_counter()
+        self.encoder_device = radio_device(device, encoder_device)
+        if wrapper is None:
+            wrapper, parts = self._load(attn, p)
+        self.wrapper = w = wrapper
+        if on_gpu:
+            decoder.setdefault("margin", self.ENCODER_ROOM if self.encoder_device == device else row_decoder.MARGIN)
+        rows = row_decoder.RowDecoder(parts, device, rows=int(max_batch) * self.samples, progress=p, **decoder)
+        del parts  # the file they were read from
+        self.engine = RaceEngine(rows, int(max_batch))
+        self.max_batch = self.engine.objects
+        if self.max_batch < int(max_batch):
+            log(f"[edge] the GPU memory holds {self.max_batch} objects at a time, not {max_batch}")
+        self.worker = PassWorker(self.engine)
+        self._clouds: dict = {}  # the models' inputs, prepared: kept with their encoding
+        made = f"{self.samples} x {w.native_points} surface points" if self.surface else "normals"
+        self.encoder_name = f"{made} + {w.encoder_name()} · {self.encoder_device}"
+        if warm_up:  # scipy, Open3D, the encoder's pages and the CUDA kernels now, not in the first request
+            p.begin("warmup", f"warm-up · 1 cloud: {self.encoder_name} + 12 tokens")
+            sides = np.random.default_rng(0).uniform(-0.5, 0.5, (1536, 3))
+            sides[np.arange(1536), np.arange(1536) % 3] = np.where(np.arange(1536) % 2, 0.5, -0.5)  # a cube
+            try:
+                cloud = prepare_cloud(w, sides, None, 0, self.samples if self.surface else 0)
+                self.worker.submit(self._entry(cloud, self._encode(cloud)), max_new_tokens=12).result()
+            except Exception as e:  # only a warm-up: whatever happens the server starts
+                log(f"[edge] the warm-up failed: {type(e).__name__}: {e}")
+        if on_gpu:
+            p.begin("memory", vram_text(torch, device))
+        self.load_s = time.perf_counter() - t0
+
+    def _load(self, attn: str, p) -> tuple:
+        """The authors' network without its decoder, and the decoder's tensors, from the authors' file."""
+        from mesh_wrappers import flash_shim
+        from mesh_wrappers.meshanything_v2 import HF_REPO, MeshAnythingV2Wrapper
+        from mesh_wrappers.loading import hf_file
+        from mesh_wrappers.progress import following
+        from mesh_wrappers.row_decoder import meshanything_parts
+
+        on_gpu = self.encoder_device.startswith("cuda")
+        w = MeshAnythingV2Wrapper(device=self.encoder_device, precision="fp16-full" if on_gpu else "fp32")
+        if not w.repo_available():
+            raise RuntimeError(f"{w.display_name}: code not found in {w.repo_dir}; run: python models/setup_models.py")
+        ok, msg = w.weights_available()
+        if not ok:
+            raise RuntimeError(f"{w.display_name}: weights not available ({msg}); "
+                               f"run: python models/setup_models.py --models {w.name}")
+        w.attn_backend = flash_shim.setup_attention(attn, self.encoder_device)
+        p.begin("build", f"{w.display_name} · init on meta · encoder {self.encoder_device} {w.precision}, decoder {self.device} "
+                         f"{'fp16' if self.device.startswith('cuda') else 'fp32'}")
+        model = w.instantiate_meta()
+        parts = meshanything_parts(hf_file(HF_REPO, "model.safetensors"), model)
+        with following(p):
+            w.load_encoder(model)
+        return w, parts
+
+    def describe(self) -> dict:
+        name = self._torch.cuda.get_device_name(self.device) if self.device.startswith("cuda") else "cpu"
+        w, engine = self.wrapper, self.engine.describe()
+        return {"backend": "model", "model": w.name, "model_display": w.display_name, "variant": w.variant,
+                "device": self.device, "device_name": name, "precision": engine["precision"], "attn": w.attn_backend,
+                "load_s": round(self.load_s, 2), "time_budget_s": self.time_budget_s, "input": self.input_kind,
+                "points": "surface" if self.surface else "raw", "samples": self.samples,
+                "encoder_device": self.encoder_device, "max_batch": self.max_batch, "engine": "rows",
+                "positions": engine["positions"], "graphs": engine["graphs"]}
+
+    def state(self) -> dict:
+        """For /health: objects being generated now, requests waiting for a place, the scene's encodings."""
+        return {"generating": self.worker.running, "waiting": self.worker.waiting(), **self._prepared()}
+
+    def close(self) -> None:
+        self.worker.close()
+
+    # ------------------------------------------------------------------ what an object is generated from
+    def _cloud(self, key: str, xyz: np.ndarray, normals: Optional[np.ndarray], seed: int) -> _Cloud:
+        if key in self._clouds:
+            return self._clouds[key]
+        cloud = prepare_cloud(self.wrapper, xyz, normals, seed, self.samples if self.surface else 0)
+        if self.keep:
+            self._clouds[key] = cloud
+        return cloud
+
+    def _encode(self, cloud: _Cloud):
+        """(samples, 257, 1024), on the CPU: .cpu() waits for the GPU, so encoder_ms is the encoding and not its submission."""
+        return self.wrapper.conditions(cloud.xyz, cloud.normals).float().cpu()
+
+    def _entry(self, cloud: _Cloud, conds):
+        from mesh_wrappers.race_passes import Entry
+
+        return Entry(conds, self.wrapper.covers(cloud.sent) if cloud.sent is not None else None, self.time_budget_s)
+
+    def _prepare(self, body: bytes, done) -> None:
+        xyz, normals = decode_points(body)
+        key = cloud_key(xyz, normals, 0)
+        cloud = self._cloud(key, xyz, normals, 0)
+        self._encoded(key, lambda: self._encode(cloud), background=True)
+        done()
+
+    # ------------------------------------------------------------------ requests
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0) -> Reconstruction:
+        raise ReconstructionError(f"{self.wrapper.display_name} reconstructs point clouds, not sketches: send format=xyz", 400)
+
+    def reconstruct(self, xyz: np.ndarray, normals: Optional[np.ndarray] = None, seed: int = 0, on_tokens=None,
+                    on_start=None) -> Reconstruction:
+        """As ModelBackend.reconstruct, with the waits in info["queue_ms"] and the objects per pass in batch_mean, batch_max."""
+        from mesh_wrappers.passes import Cancelled
+        from mesh_wrappers.pieces import placement, strip_triangles
+
+        torch, w = self._torch, self.wrapper
+        t0 = time.perf_counter()
+        key = cloud_key(xyz, normals, seed)
+        cloud = self._cloud(key, xyz, normals, seed)
+        t1 = time.perf_counter()
+        centre, scale = placement(cloud.normalizer, w.output_scale, w.pieces_grid)
+        followed = None
+        if on_tokens is not None:
+            followed = _Followed(w.pieces, on_tokens, t0)
+            if on_start is not None:
+                on_start({"pieces": w.pieces, "centre": centre, "scale": scale})
+        try:
+            conds, encoder_s = self._encoded(key, lambda: self._encode(cloud))
+            t_enc = time.perf_counter()
+            fin = self.worker.submit(self._entry(cloud, conds), None, self.max_new_tokens, followed).result()
+        except Cancelled as e:
+            raise ReconstructionError(str(e), 499) from e
+        except (torch.OutOfMemoryError, MemoryError) as e:
+            raise ReconstructionError(f"out of memory on {self.device}: {str(e).splitlines()[0][:200]}", 503) from e
+        t2 = time.perf_counter()
+        result = fin.result
+        triangles = strip_triangles(result.best)
+        mesh = triangles_to_mesh(triangles)
+        mesh = transform_vertices(mesh, lambda v: cloud.normalizer.invert(np.asarray(v) * w.output_scale))
+        if len(mesh.faces) == 0:
+            raise ReconstructionError("the model produced an empty mesh")
+        t3 = time.perf_counter()
+        queue_s = (t_enc - t1 - encoder_s) + (fin.t_join - fin.t_submit)
+        info = {"normals_source": cloud.normals_source, "resample": cloud.resample, "truncated": bool(result.truncated),
+                "samples": result.samples, "sample": result.sample, "tokens": len(result.best), "decode_steps": result.steps,
+                "encoder_s": encoder_s, "prefill_s": result.prefill_s, "decode_s": result.decode_s, "queue_ms": queue_s * 1e3,
+                "batch_mean": result.rows_mean, "batch_max": result.rows_max}
+        if followed is not None:
+            info.update(raw_triangles=followed.raw_triangles(triangles, w.pieces_grid), first_triangle_s=followed.first_s,
+                        centre=centre, scale=scale)
+        return Reconstruction(mesh, {"preprocess": (t1 - t0) * 1e3, "inference": (t2 - t1 - queue_s) * 1e3,
                                      "postprocess": (t3 - t2) * 1e3}, info)

@@ -1,17 +1,20 @@
-"""The scene's sketches through the Edge server as the headset sends them: time from each request to its mesh.
+"""The scene's sketches or point clouds through the Edge server as the headset sends them: time from each request to its mesh.
 
     python -m benchmarks.passes_scene --server-args "--backend model --model meshinpainting" --every 0 --label oggi
     python -m benchmarks.passes_scene --server-args "--backend model --model meshinpainting --batch 8" --every 2 --stream
+    python -m benchmarks.passes_scene --server-args "--backend model --model meshanything --batch 8" --stream
+    python -m benchmarks.passes_scene --url http://127.0.0.1:8000 --every 2 --stream      # a server already running
     python -m benchmarks.passes_scene --compare DIR_TODAY DIR_NEW
 
-Starts `python -m edge.server <server args>`, waits for /health (and, with the pass engine, for the scene's sketches to
-be encoded in the background), then posts the app's own PNGs (unity/.../StreamingAssets/Scenes/<scene>/) all at once
-(--every 0, as «anche senza guardarli») or one every S seconds (an object entering the view every S seconds), keeping
-at most /health max_batch requests open, as the app does. Per object: the time from its request to its mesh (the
-headset's "visible to mesh" without the network), tokens, passes, triangles, F-score; and when the whole scene is
-ready. --stream asks for the tokens while they are generated (stream=1, as the app does since 12 December) and adds the
-time to the first whole triangle, what the headset can show first. Output: benchmarks/results/passaggi_scena_<label>_<timestamp>/ with results.json, summary.md, server.csv,
-server.log and meshes/ (git-ignored). --compare writes confronto.md into the second folder.
+Starts `python -m edge.server <server args>` (or uses the one at --url), waits for /health and for the scene's objects to
+be encoded in the background, then posts the app's own PNGs or clouds, whichever the model takes (unity/.../
+StreamingAssets/Scenes/<scene>/), all at once (--every 0, as «anche senza guardarli») or one every S seconds (an object
+entering the view every S seconds), keeping at most /health max_batch requests open, as the app does. Per object: the
+time from its request to its mesh (the headset's "visible to mesh" without the network), tokens, passes, triangles,
+F-score; and when the whole scene is ready. --stream asks for the tokens while they are generated (stream=1, as the app
+does since 12 December) and adds the time to the first whole triangle, what the headset can show first. Output:
+benchmarks/results/passaggi_scena_<label>_<timestamp>/ with results.json, summary.md, server.csv, server.log and meshes/
+(git-ignored). --compare writes confronto.md into the second folder.
 """
 from __future__ import annotations
 
@@ -32,9 +35,11 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "benchmarks" / "results"
-SKETCHES = ROOT / "unity" / "OnDemandMeshVR" / "Assets" / "StreamingAssets" / "Scenes"
+SKETCHES = ROOT / "unity" / "OnDemandMeshVR" / "Assets" / "StreamingAssets" / "Scenes"  # and the clouds
 
 
 def get(url: str, timeout: float = 10) -> bytes:
@@ -72,6 +77,16 @@ def wait_sketches(base: str, timeout_s: float = 600) -> float:
     return time.time() - t0
 
 
+def scene_requests(folder: Path, kind: str, objects=None) -> dict[str, bytes]:
+    """What the app sends for each object of the scene: its sketch's PNG or, to a model that takes points, its cloud (N x 3
+    float32)."""
+    if kind == "points":
+        bodies = {p.stem: np.loadtxt(p, dtype="<f4", usecols=(0, 1, 2)).tobytes() for p in sorted(folder.glob("*.xyz"))}
+    else:
+        bodies = {p.name[: -len("_sketch.png")]: p.read_bytes() for p in sorted(folder.glob("*_sketch.png"))}
+    return {k: v for k, v in bodies.items() if not objects or k in objects}
+
+
 def read_whole(response) -> dict:
     """The .glb answer and the numbers in its headers."""
     h, glb = response.headers, response.read()
@@ -103,23 +118,22 @@ def read_stream(response, t_sent: float) -> dict:
 
 
 def run(args) -> Path:
-    folder = SKETCHES / args.scene
-    pngs = {p.name[: -len("_sketch.png")]: p.read_bytes() for p in sorted(folder.glob("*_sketch.png"))}
-    if args.objects:
-        pngs = {k: v for k, v in pngs.items() if k in args.objects}
     if args.stream and str(ROOT / "models") not in sys.path:
         sys.path.insert(0, str(ROOT / "models"))
         import mesh_wrappers.ondevice  # noqa: F401  before the clock starts
-    order = sorted(pngs)
-    random.Random(args.seed).shuffle(order)  # the order objects enter the view (same as the simulation in exp6)
     out = args.out or RESULTS / f"passaggi_scena_{args.label}_{dt.datetime.now():%Y%m%d_%H%M%S}"
     out.mkdir(parents=True, exist_ok=True)
-    base = f"http://127.0.0.1:{args.port}"
-    proc = start_server(shlex.split(args.server_args), args.port, args.scene, out)
+    base = args.url.rstrip("/") if args.url else f"http://127.0.0.1:{args.port}"
+    proc = None if args.url else start_server(shlex.split(args.server_args), args.port, args.scene, out)
     rows: dict[str, dict] = {}
     try:
         settle_s = wait_sketches(base)
         health = json.loads(get(f"{base}/health"))
+        kind = "points" if health.get("input") == "points" else "sketch"
+        bodies = scene_requests(SKETCHES / args.scene, kind, args.objects)
+        order = sorted(bodies)
+        random.Random(args.seed).shuffle(order)  # the order objects enter the view (same as the simulation in exp6)
+        since = float(health.get("server_time") or 0)
         slots = threading.Semaphore(max(1, int(health.get("max_batch", 1))))  # the app keeps max_batch open
         t_start = time.perf_counter()
 
@@ -128,9 +142,10 @@ def run(args) -> Path:
             row = rows[oid] = {"object": oid, "request_s": round(time.perf_counter() - t_start, 3)}
             with slots:
                 t_sent = time.perf_counter()
-                url = f"{base}/reconstruct?format=sketch&object_id={oid}" + ("&stream=1" if args.stream else "")
+                url = (f"{base}/reconstruct?format={'xyz' if kind == 'points' else 'sketch'}&object_id={oid}"
+                       + ("&stream=1" if args.stream else ""))
                 try:
-                    with urllib.request.urlopen(urllib.request.Request(url, data=pngs[oid], method="POST"),
+                    with urllib.request.urlopen(urllib.request.Request(url, data=bodies[oid], method="POST"),
                                                 timeout=3600) as r:
                         row.update(read_stream(r, t_sent) if args.stream else read_whole(r))
                 except urllib.error.HTTPError as err:
@@ -146,19 +161,20 @@ def run(args) -> Path:
             t.start()
         for t in threads:
             t.join()
-        log = {r["object_id"]: r for r in csv.DictReader(io.StringIO(get(f"{base}/requests").decode("utf-8")))}
+        log = {r["object_id"]: r for r in csv.DictReader(io.StringIO(get(f"{base}/requests?since={since}").decode("utf-8")))}
         for row in rows.values():  # each object is asked for once
             entry = log.get(row["object"], {})
             saved = out / "meshes" / (entry.get("mesh_file") or "-")
             if "mesh_sha256" not in row and saved.exists():  # streamed: the .glb the server saved, not sent
                 row["mesh_sha256"] = hashlib.sha256(saved.read_bytes()).hexdigest()
-            for key in ("tokens", "decode_steps", "encoder_ms", "prefill_ms", "decode_ms", "queue_ms"):
+            for key in ("tokens", "decode_steps", "encoder_ms", "prefill_ms", "decode_ms", "queue_ms", "batch_mean"):
                 row[key] = float(entry[key]) if entry.get(key) else None
     finally:
-        proc.terminate()
-        proc.wait(60)
+        if proc is not None:
+            proc.terminate()
+            proc.wait(60)
     ok = [r for r in rows.values() if r["status"] == "ok"]
-    meta = {"server_args": args.server_args, "scene": args.scene, "every_s": args.every, "label": args.label,
+    meta = {"server_args": args.server_args if proc is not None else base, "scene": args.scene, "every_s": args.every, "label": args.label,
             "order": order, "settle_s": round(settle_s, 1), "health": health,
             "scene_ready_s": max((r["done_s"] for r in ok), default=None),
             "median_latency_s": statistics.median(r["latency_s"] for r in ok) if ok else None,
@@ -225,6 +241,7 @@ def compare(first: Path, second: Path) -> Path:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--server-args", default="--backend model --model meshinpainting --batch 8")
+    ap.add_argument("--url", default=None, help="a server already running, instead of starting one with --server-args")
     ap.add_argument("--scene", default="demo_room")
     ap.add_argument("--objects", nargs="*", default=None)
     ap.add_argument("--every", type=float, default=0.0, help="seconds between two objects entering the view (0: all)")

@@ -50,6 +50,7 @@ import argparse
 import csv
 import datetime as dt
 import hashlib
+import http.client
 import ipaddress
 import json
 import os
@@ -69,6 +70,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from edge.netinfo import lan_ipv4_addresses  # noqa: E402
+from edge.remote import Copier  # noqa: E402
 from benchmarks.quest_report import FPS_FIELDS, object_quality, parse_vrapi_line, write_report  # noqa: E402
 
 PROJECT_SETTINGS = ROOT / "unity" / "OnDemandMeshVR" / "ProjectSettings" / "ProjectSettings.asset"
@@ -78,6 +80,7 @@ ONDEVICE_DIR = "ondevice"  # packages on the headset: <files>/ondevice/<model>/ 
 ONDEVICE_MESHES = "ondevice_meshes"  # meshes the app generated (OBJ), for the accuracy on the PC
 ONDEVICE_MODELS = {"meshpad": "MeshPad", "meshanything": "MeshAnything V2",
                    "fastmesh": "FastMesh", "meshinpainting": "MeshInPainting"}  # OnDeviceSettings.model
+RESERVE_MODELS = ("meshinpainting", "meshpad")  # with --batch the server gives their encodings (POST /condition)
 ONDEVICE_RESULTS = ("ondevice_timings.csv", "ondevice_load.csv")
 RESERVE_RESULTS = ("reserve_events.csv",)  # the meshes the headset took over from a lost edge
 ONDEVICE_PACKAGES = ROOT / "checkpoints" / "ondevice"
@@ -87,7 +90,6 @@ GUIDE = "README.md, section 8"
 DEFAULT_SERVER_ARGS = "--mock-delay-s 2"
 SERVER_START_S = 900  # at most: the first start on a PC also writes the model's package (1.6 GB, about a minute here)
 QUEST_RESULTS = ROOT / "benchmarks" / "results" / "quest"
-EDGE_COPY_S = 4.0  # --edge-ssh: the rows and meshes are copied here every 1.5 s (edge.remote.COPY_EVERY_S)
 SERVER_LOG = ROOT / "benchmarks" / "results" / "tmp" / "edge_requests.csv"  # edge.server's default --log-csv
 APK = ROOT / "unity" / "OnDemandMeshVR" / "Builds" / "OnDemandMeshVR.apk"  # written by Unity: Tools > Quest
 
@@ -530,6 +532,26 @@ def copy_files(adb: Adb, folder: Path, manifest: dict, names: list, remote_dir: 
     return pushed
 
 
+def headset_package(adb: Adb, folder: Path, remote_dir: str, parts: Optional[tuple] = None,
+                    scene: Optional[str] = None) -> Optional[dict]:
+    """The manifest of the package on the headset, when this PC has none and all its files (or those of ``parts``) are
+    there, with the encoder's output for ``scene`` if one is given: the checkpoints may be on a disk that is not
+    connected, and nothing has to be copied then."""
+    if (folder / "manifest.json").exists():
+        return None
+    try:
+        manifest = json.loads(remote_text(adb, f"{remote_dir}/manifest.json") or "{}")
+    except ValueError:
+        return None
+    files = [f for part, f in manifest.get("files", {}).items() if parts is None or part in parts]
+    if scene is not None:
+        files.append((manifest.get("conditions") or {}).get(scene))
+    if not files or None in files or any(remote_size(adb, f"{remote_dir}/{f['name']}") != f.get("bytes") for f in files):
+        return None
+    print(f"{manifest.get('display', folder.name)}: no package on this PC, the copy on the headset is used.")
+    return manifest
+
+
 def local_packages() -> list:
     """The packages of this PC that can go to a headset: (model, folder, manifest, file names); the random-weights
     ones (for the checks on this PC) are left out."""
@@ -547,40 +569,46 @@ def local_packages() -> list:
     return found
 
 
-def reserve_fits(args) -> bool:
-    """The server of this session can have a reserve on the headset: MeshInPainting's pass engine, which streams the
-    tokens and gives the encoder's output. A server on another PC says so to the app itself (/health)."""
+def reserve_model(args) -> Optional[str]:
+    """The model the headset can go on with when this session's server is lost, or decode when it only encodes: the
+    server's own, if it streams its tokens and gives the encoder's output (MeshInPainting or MeshPad with --batch). One
+    already running says itself what it is."""
     if args.server:
-        return True
+        health = server_health(args.server.rstrip("/"))
+        return health["model"] if health.get("condition") and health.get("model") in RESERVE_MODELS else None
     given = shlex.split(args.server_args)
     model = given[given.index("--model") + 1] if "--model" in given[:-1] else ""
-    return model == "meshinpainting" and "--batch" in given
+    return model if model in RESERVE_MODELS and "--batch" in given else None
 
 
 def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
-    """The headset goes on by itself when the edge is lost: copies MeshInPainting's decoder and speculator (343 MB,
-    once; the encoder stays on the edge) and writes ondevice.json with "reserve". The settings, or None (why printed)."""
-    files = app_files_dir(package)
-    folder = ONDEVICE_PACKAGES / "meshinpainting"
-    if not (folder / "manifest.json").exists() and export_package("meshinpainting", None) != 0:
+    """The headset goes on by itself when the edge is lost: copies the decoder and the speculator of the server's model
+    (MeshInPainting 343 MB, MeshPad 709 MB, once; the encoder stays on the edge) and writes ondevice.json with "reserve".
+    The settings, or None (why printed)."""
+    files, model = app_files_dir(package), reserve_model(args)
+    folder, remote_dir = ONDEVICE_PACKAGES / model, f"{files}/{ONDEVICE_DIR}/{model}"
+    parts = ("decoder", "speculator")
+    there = headset_package(adb, folder, remote_dir, parts)
+    if there is None and not (folder / "manifest.json").exists() and export_package(model, None) != 0:
         return None
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest = there or json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     given = shlex.split(args.server_args)
     objects = given[given.index("--objects") + 1] if "--objects" in given[:-1] else ""
     split = {"backend": args.backend or "cpu", "precision": args.precision or "fp32", "sync_readback": args.sync_readback,
+             "speculator": model != "meshpad" or not args.no_speculator,
              "max_new_tokens": args.max_new_tokens, "time_budget_s": args.time_budget_s} if args.split else {}
-    settings = {"model": "meshinpainting", "package": f"{ONDEVICE_DIR}/meshinpainting", "reserve": True, "split": bool(args.split),
+    settings = {"model": model, "package": f"{ONDEVICE_DIR}/{model}", "reserve": True, "split": bool(args.split),
                 "encoder": "edge",
-                "backend": "cpu", "precision": "fp32",  # on the Quest 2 the CPU is 6 times its GPU with this model
+                "backend": "cpu", "precision": "fp32",  # on the Quest 2 the CPU is 5-6 times its GPU with both models
+                # the edge's tokens are made with the speculator: whoever goes on with them uses it too
                 "frame_ms": args.frame_ms, "speculator": True, "sync_readback": False, "max_new_tokens": 4000,
-                "time_budget_s": 300, **split, "attempts": 1, "seed": 0, "scene": args.scene,
+                "time_budget_s": 300, **split, "attempts": args.attempts if model == "meshpad" else 1, "seed": 0,
+                "scene": args.scene,
                 "objects": [o for o in objects.split(",") if o],
                 # the split makes every mesh on the headset, so it can make them all wherever the headset looks; the
                 # reserve only finishes what the edge was making
                 "all_objects": bool(args.split and getattr(args, "all_objects", False))}
-    remote_dir = f"{files}/{ONDEVICE_DIR}/meshinpainting"
-    names = [manifest["files"][part]["name"] for part in ("decoder", "speculator")]
-    if copy_files(adb, folder, manifest, names, remote_dir) is None:
+    if there is None and copy_files(adb, folder, manifest, [manifest["files"][part]["name"] for part in parts], remote_dir) is None:
         return None
     if not push_text(adb, json.dumps(manifest, indent=2), f"{remote_dir}/manifest.json") or \
             not push_text(adb, json.dumps(settings, indent=2), f"{files}/{ONDEVICE_FILE}"):
@@ -663,14 +691,15 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
     """Copies the model's package to the headset (only the files that differ) and writes ondevice.json with the
     settings in args: at its next start the app generates the meshes by itself. The settings, or None (why printed)."""
     files = app_files_dir(package)
-    folder = ONDEVICE_PACKAGES / args.model
-    if not (folder / "manifest.json").exists():
+    folder, remote_dir = ONDEVICE_PACKAGES / args.model, f"{files}/{ONDEVICE_DIR}/{args.model}"
+    there = headset_package(adb, folder, remote_dir, scene=args.scene if args.encoder == "pc" else None)
+    if there is None and not (folder / "manifest.json").exists():
         if not args.export:
             print(f"No package in {folder}: run python models/export_ondevice.py (or add --export).")
             return None
         if export_package(args.model, args.scene if args.encoder == "pc" else None) != 0:
             return None
-    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest = there or json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("random_weights") or manifest.get("model", args.model) != args.model:
         print(f"{folder} does not hold {args.model}'s own weights"
               + (" (random weights, for the checks on this PC only)" if manifest.get("random_weights") else "")
@@ -689,8 +718,7 @@ def push_package(adb: Adb, args, package: str) -> Optional[dict]:
             cond = manifest["conditions"][args.scene]
         names.append(cond["name"])
         settings["conditions"] = cond["name"]
-    remote_dir = f"{files}/{ONDEVICE_DIR}/{args.model}"
-    pushed = copy_files(adb, folder, manifest, names, remote_dir)
+    pushed = 0 if there else copy_files(adb, folder, manifest, names, remote_dir)
     if pushed is None:
         return None
     if not push_text(adb, json.dumps(manifest, indent=2), f"{remote_dir}/manifest.json") or \
@@ -815,6 +843,26 @@ def fetch_meshes(base_url: str, server_log: Path, dest: Path) -> int:
         except OSError:
             pass  # the server was started without --save-meshes
     return fetched
+
+
+def last_look(base_url: str, server_log: Path, meshes: Path) -> Callable[[], None]:
+    """--edge-ssh: edge.remote copies the rows and the meshes of the other PC every 1.5 s, and is about to be killed between
+    two looks. Gets the rest; the function returned writes it, once edge.remote no longer writes the same files."""
+    try:
+        save = Copier(base_url, server_log, meshes).fetch()
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        print(f"Could not get the last rows of the other PC ({e}): those copied so far stay.", flush=True)
+        return lambda: None
+
+    def write() -> None:
+        for left in reversed(range(5)):
+            try:
+                return save()
+            except OSError as e:  # a file still open for a moment
+                if not left:
+                    print(f"Could not write the last rows of the other PC ({e}): those copied so far stay.", flush=True)
+                time.sleep(0.2)
+    return write
 
 
 class LogcatFollower:
@@ -1036,9 +1084,11 @@ class EdgeOutage:
     Whoever wears the headset cannot also stop the server."""
 
     def __init__(self, proc, start: Callable[[], object], off_after: Optional[float] = None,
-                 back_after: Optional[float] = None, on_back: Optional[Callable[[], None]] = None):
+                 back_after: Optional[float] = None, on_back: Optional[Callable[[], None]] = None,
+                 last_look: Optional[Callable[[], Callable[[], None]]] = None):
+        """last_look: called just before the server is killed; what it returns, just after."""
         self.proc, self.start = proc, start
-        self.off_after, self.back_after, self.on_back = off_after, back_after, on_back
+        self.off_after, self.back_after, self.on_back, self.last_look = off_after, back_after, on_back, last_look
         self.off_at: Optional[float] = None
         self.back_at: Optional[float] = None
         self._ended = threading.Event()
@@ -1057,8 +1107,11 @@ class EdgeOutage:
         with self._lock:
             if self._ended.is_set():
                 return
+            save = self.last_look() if self.last_look else None
             self.off_at = time.time()
             self._kill()
+            if save:
+                save()
         print("[session] EDGE OFF (planned): the headset goes on by itself", flush=True)
         if self.back_after is None or self._ended.wait(self.back_after):
             return
@@ -1079,7 +1132,10 @@ class EdgeOutage:
         self._ended.set()
         with self._lock:
             if self.proc.poll() is None:
+                save = self.last_look() if self.last_look else None
                 self._kill()
+                if save:
+                    save()
 
 
 WEAR_SENSOR_OFF = "com.oculus.vrpowermanager.prox_close"     # the headset behaves as worn: no pause when put down
@@ -1309,15 +1365,17 @@ def cmd_session(adb: Adb, args) -> int:
         use_edge_server(adb, package, restart=args.no_restart)
     reserve = None
     if (args.reserve or args.split) and not ondevice:
-        if not reserve_fits(args):
+        if reserve_model(args) is None:
             if args.split:  # without it the edge would make the meshes: another measure
-                print("The headset cannot generate from this server: it needs MeshInPainting with --batch.")
+                print("The headset cannot generate from this server: it needs MeshInPainting or MeshPad with --batch.")
                 return 1
-            print("No reserve on the headset: it needs MeshInPainting with --batch on the server.")
+            print("No reserve on the headset: it needs MeshInPainting or MeshPad with --batch on the server.")
         else:
             reserve = push_reserve(adb, args, package)
             if reserve is None:
-                return 1
+                if args.split or args.edge_off_after is not None:  # the session is about what the headset does
+                    return 1
+                print("No reserve on the headset this time (the reason is above): the session goes on with the edge server only.")
 
     dest = QUEST_RESULTS / f"{dt.datetime.now():%Y%m%d_%H%M%S}_{args.link}"
     dest.mkdir(parents=True, exist_ok=True)
@@ -1364,6 +1422,7 @@ def cmd_session(adb: Adb, args) -> int:
         tunnelled = bool(args.edge_ssh)
         if tunnelled:
             server_offset_start = other_clock("start")
+            outage.last_look = lambda: last_look(local, server_log, dest / "meshes")
     if outage is None and args.edge_off_after is not None:
         print("Note: --edge-off-after is ignored, this session did not start the server.")
 
@@ -1455,8 +1514,6 @@ def cmd_session(adb: Adb, args) -> int:
         except OSError as e:
             print(f"Could not fetch the server log from {remote}: {e}")
     elif outage:
-        if tunnelled:
-            time.sleep(EDGE_COPY_S)  # edge.remote's last look at the rows and the meshes of the other PC
         outage.stop()
     elif not ondevice:
         print(f"copied {copy_server_rows(SERVER_LOG, server_log, started, ended)} rows of the server log")
@@ -1505,7 +1562,7 @@ def add_ondevice_options(p) -> None:
                    help="meshpad or meshinpainting (from the objects' sketches), meshanything (MeshAnything V2) or "
                         "fastmesh (FastMesh), from their points")
     p.add_argument("--backend", default=None, choices=("gpu", "cpu"),
-                   help="Sentis backend on the headset (default gpu; with --split cpu, 6 times faster with MeshInPainting)")
+                   help="Sentis backend on the headset (default gpu; with --split cpu, 5-6 times faster on the Quest 2)")
     p.add_argument("--encoder-workers", type=int, default=0, metavar="N",
                    help="worker threads while the encoder runs on the headset CPU (0: all; 1 froze the headset on 14 Dec 2026)")
     p.add_argument("--encode-again", action="store_true",
@@ -1576,10 +1633,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ip", default=None, help="wifi: this PC's address to give the headset (default: detected)")
     p.add_argument("--no-restart", action="store_true", help="do not restart the app at the start of the session")
     p.add_argument("--reserve", action="store_true",
-                   help="MeshInPainting with --batch: the headset finishes the meshes by itself if the edge is lost "
-                        "(copies its decoder there, 343 MB, the first time)")
+                   help="MeshInPainting or MeshPad with --batch: the headset finishes the meshes by itself if the edge is "
+                        "lost (copies the model's decoder there, 343 or 709 MB, the first time)")
     p.add_argument("--split", action="store_true",
-                   help="MeshInPainting with --batch: the edge only encodes the sketches, the headset generates every mesh")
+                   help="MeshInPainting or MeshPad with --batch: the edge only encodes the sketches, the headset generates "
+                        "every mesh")
     p.add_argument("--frame-ms", type=float, default=4, help="the model on the headset: main-thread time per frame to queue its work (0: no limit)")
     p.add_argument("--edge-off-after", type=float, default=None, metavar="S",
                    help="kill the server S seconds after the first object is asked for, to see the headset go on")

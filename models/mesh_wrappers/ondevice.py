@@ -176,6 +176,17 @@ def read_manifest(folder: Path) -> dict:
     return json.loads((Path(folder) / MANIFEST).read_text(encoding="utf-8"))
 
 
+def weights_id(manifest: dict) -> str:
+    """The official weights a package was made from, whoever wrote it ("" when the manifest does not say). Two PCs may
+    write two different files, hence two "id"s, from the same weights: RADIO's position table is interpolated by the
+    exporter and its last digits depend on the processor. What an encoder made of a sketch fits both. The app computes
+    the same from the headset's manifest (MeshPadRuntime.WeightsId)."""
+    source = manifest.get("source") or {}
+    if not source or not all(source.values()):
+        return ""
+    return hashlib.sha256("".join(f"{k}={source[k]}\n" for k in sorted(source)).encode("utf-8")).hexdigest()[:16]
+
+
 # ----------------------------------------------------------------------------- MeshPad export
 BOS, EOS, PAD = 0, 1, 2
 N_DISCRETE = 128
@@ -457,6 +468,10 @@ class SplitMix64:
     def __init__(self, seed: int):
         self.state = seed & self.MASK
 
+    def skip(self, draws: int) -> None:
+        """As if so many numbers had been drawn already."""
+        self.state = (self.state + draws * 0x9E3779B97F4A7C15) & self.MASK
+
     def next_u64(self) -> int:
         self.state = (self.state + 0x9E3779B97F4A7C15) & self.MASK
         z = self.state
@@ -499,6 +514,16 @@ def sample_token(logits: np.ndarray, rng: Optional[SplitMix64], top_k: int = 10,
         if u < c:
             return int(i)
     return int(nonzero[-1])
+
+
+def passes_of(tokens: Sequence[int], speculator: bool = True) -> int:
+    """How many decoder passes gave these tokens, hence how many random numbers a sampled generation drew for them: with
+    the speculator an x brings its y and z, a special token comes alone."""
+    passes = at = 0
+    while at < len(tokens):
+        at += 3 if speculator and tokens[at] not in SPECIAL else 1
+        passes += 1
+    return passes
 
 
 class FaceIds:
@@ -792,16 +817,19 @@ class DecoderReference:
                       resume: Sequence[int] = (), block: int = 64) -> Generation:
         """seed None = greedy. The sampling loop of MeshPad (and of transformers' generate for MeshAnything V2 and
         FastMesh): choose a token from the last logits; with a speculator, after an x token it adds y and z; stop at
-        eos (as the last token added) or at max_new_tokens. resume: the first tokens of a greedy generation, whole
-        passes, made by another device (the edge, before it disappeared): they are fed ``block`` at a time instead of
-        being chosen again, and the generation goes on from there."""
+        eos (as the last token added) or at max_new_tokens. resume: the first tokens of the same generation (same seed),
+        whole passes, made by another device (the edge, before it disappeared): they are fed ``block`` at a time instead
+        of being chosen again, and the generation goes on from there with the random numbers that come next. The bos a
+        model writes first may be missing from them: the edge does not send it."""
         g = self.manifest["generation"]
         limit = int(max_new_tokens or g["max_new_tokens"])
         rng = None if seed is None else SplitMix64(seed)
         resume = list(resume)
-        if resume and rng is not None:
-            raise ValueError("only a greedy generation can resume from another's tokens (seed=None)")
+        if resume and resume[0] != BOS and not self.files["decoder"].meta_int_or("refeed_bos", 0):
+            resume.insert(0, BOS)  # MeshInPainting's is fed again instead, and is not one of its tokens
         speculator = speculator and self.has_speculator
+        if rng is not None:
+            rng.skip(passes_of(resume, speculator))
         t0 = time.perf_counter()
         prefix = self.prefix_length
         faces, out = self.face_ids(), Generation(tokens=resume, resumed=len(resume))

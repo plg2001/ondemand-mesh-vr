@@ -15,7 +15,7 @@ namespace EdgeControl;
 sealed class MainForm : Form
 {
     public readonly Repo Repo;
-    public readonly Settings Settings = new Settings();
+    public readonly Settings Settings;
     public readonly Monitors Monitors;
     public ServerStatus Server = new ServerStatus();
     public HeadsetStatus Headset = new HeadsetStatus();
@@ -59,9 +59,10 @@ sealed class MainForm : Form
     public HeadsetPage HeadsetPage { get; private set; }
     public ResultsPage ResultsPage { get; private set; }
 
-    public MainForm(Repo repo, string snapshotDir, string replayDir = null, double replayAt = 0.49)
+    public MainForm(Repo repo, string snapshotDir, string replayDir = null, double replayAt = 0.49, string settingsDir = null)
     {
         Repo = repo;
+        Settings = new Settings(settingsDir);
         this.snapshotDir = snapshotDir;
         Monitors = new Monitors(this, repo);
         Text = "EdgeControl - " + new DirectoryInfo(repo.Root).Name;  // which copy of the project
@@ -823,7 +824,8 @@ sealed class MainForm : Form
 
     // ------------------------------------------------------------------ snapshots (development aid)
     /// <summary>EdgeControl.exe --snapshot DIR: one PNG per page (the window as it is on the screen), the Server page
-    /// with its advanced options open and the requests list, then exit (nothing is saved in the settings).</summary>
+    /// with its advanced options open and the requests list, then exit (nothing is saved in the settings). --settings DIR:
+    /// with the choices of DIR\EdgeControl.ini instead of the user's.</summary>
     async void TakeSnapshots()
     {
         TopMost = true;

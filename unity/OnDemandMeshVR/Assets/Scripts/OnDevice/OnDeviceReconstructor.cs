@@ -188,16 +188,26 @@ namespace OnDevice
         /// <summary>The object can be generated without its encoder: its output is already here.</summary>
         public bool HasCondition(string objectId) => _conds.ContainsKey(objectId);
 
+        /// <summary>The package's id: what is kept of its conditions goes under it.</summary>
+        public string PackageId => _rt?.PackageId ?? "";
+
         /// <summary>The encoder's output for an object's sketch, computed by the edge server (encoder "edge"); also while
-        /// the decoder is still loading, so that it is here if the edge is lost meanwhile. False: not this package's
-        /// (other weights on the server).</summary>
-        public bool SetCondition(string objectId, float[] cond, string package)
+        /// the decoder is still loading, so that it is here if the edge is lost meanwhile. False: other weights on the
+        /// server (package: its package's id, weights: MeshPadRuntime.WeightsOf it, the same on every PC).</summary>
+        public bool SetCondition(string objectId, float[] cond, string package, string weights = "")
         {
-            if (_rt == null || package != _rt.PackageId)
+            if (_rt == null || (package != _rt.PackageId && (weights.Length == 0 || weights != _rt.WeightsId)))
                 return false;
             _conds[objectId] = new Conditions { Cond = cond };
             return true;
         }
+
+        /// <summary>The server has this package's model, with the same weights: only then its tokens can go on here. A server
+        /// that does not say its weights (an older one) is judged by the name, and by the package of what it encodes.</summary>
+        public bool IsModelOf(EdgeClient.Health health) => _rt != null && SameModel(Settings.model, _rt.WeightsId, health);
+
+        public static bool SameModel(string model, string weights, EdgeClient.Health health) =>
+            health.model == model && (string.IsNullOrEmpty(health.weights) || weights.Length == 0 || health.weights == weights);
 
         /// <summary>Takes a sketch's condition from an earlier run, if the edge sent it then.</summary>
         public bool LoadCondition(ObjectInput o)
@@ -442,9 +452,10 @@ namespace OnDevice
         }
 
         /// <summary>One object's mesh; progress is called after every decoder pass. resume: the tokens the edge server had
-        /// sent of it before it was lost, from which the generation goes on.</summary>
+        /// sent of it before it was lost, from which the generation goes on; seed: the edge's for that sequence. Should it
+        /// not decode in the end (MeshPad, about 1 in 70) the next seeds follow, each from the beginning.</summary>
         public async Task<DeviceResult> ReconstructAsync(ObjectInput input, Action<Generation> progress,
-                                                         IReadOnlyList<int> resume = null)
+                                                         IReadOnlyList<int> resume = null, int seed = 0)
         {
             var s = Settings;
             var objectId = input.Id;
@@ -483,14 +494,15 @@ namespace OnDevice
                     throw new InvalidDataException($"{objectId}: {cond.Cond.Length} values in its condition, {_rt.CondLength * _rt.Hidden} expected");
                 // greedy: the same sequence again; FastMesh: one attempt, as the server
                 var attempts = _greedy || _rt.IsFastMesh ? 1 : Math.Max(1, s.attempts);
+                var firstSeed = resume != null && resume.Count > 0 ? seed : s.seed;
                 for (var a = 1; a <= attempts; a++)
                 {
                     var o = new GenerateOptions
                     {
-                        Seed = (ulong)(s.seed + a - 1), Greedy = _greedy,
+                        Seed = (ulong)(firstSeed + a - 1), Greedy = _greedy,
                         MaxNewTokens = Math.Min(s.max_new_tokens, _rt.MaxNewTokens),  // the model's own limit too
                         Speculator = s.speculator, SyncReadback = s.sync_readback, TopK = _topK, TopP = _topP,
-                        Temperature = _temperature, Resume = resume, FrameMs = s.frame_ms,
+                        Temperature = _temperature, Resume = a == 1 ? resume : null, FrameMs = s.frame_ms,
                         TimeBudgetSeconds = Math.Max(1, s.time_budget_s - total.Elapsed.TotalSeconds)
                     };
                     Current = null;
