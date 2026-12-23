@@ -41,3 +41,5 @@ docs/incontro/
 
 # measures table of the Quest sessions (rewritten from the session folders)
 benchmarks/results/misure*.csv
+# working files of benchmarks/claudia_tabelle.py (JSON, LaTeX): its tables are in docs/
+benchmarks/results/claudia_tabelle_21dic/
