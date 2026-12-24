@@ -64,7 +64,7 @@ public static class PaperFrames
     static void Shoot(string name, double at)
     {
         var camera = Camera.main;
-        var hidden = UnityEngine.Object.FindObjectsByType<HeadsetStatusPanel>(FindObjectsSortMode.None).Cast<Component>()
+        var hidden = UnityEngine.Object.FindObjectsByType<StatusPanel>(FindObjectsSortMode.None).Cast<Component>()
             .Concat(UnityEngine.Object.FindObjectsByType<ObjectLabel>(FindObjectsSortMode.None)).Select(c => c.gameObject)
             .Where(g => g.activeSelf).ToList();
         hidden.ForEach(g => g.SetActive(false));

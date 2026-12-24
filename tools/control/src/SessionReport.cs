@@ -245,8 +245,8 @@ sealed class SessionReport
         if (last.Count > 0)
         {
             var first = last.Values.First().Row;
-            Backend = Backend.Length > 0 ? Backend : SessionFiles.Get(first, "backend");
-            Precision = Precision.Length > 0 ? Precision : SessionFiles.Get(first, "precision");
+            Backend = Backend.Length > 0 && Backend != "auto" ? Backend : SessionFiles.Get(first, "backend");
+            Precision = Precision.Length > 0 && Precision != "auto" ? Precision : SessionFiles.Get(first, "precision");
         }
     }
 

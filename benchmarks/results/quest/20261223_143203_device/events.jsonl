@@ -1,0 +1,54 @@
+{"t": 1798032801.24, "object": "trashcan_01", "event": "requested", "where": "headset"}
+{"t": 1798032801.243, "object": "bookcase_01", "event": "requested", "where": "headset"}
+{"t": 1798032801.244, "object": "table_01", "event": "requested", "where": "headset"}
+{"t": 1798032801.244, "object": "monitor_01", "event": "requested", "where": "headset"}
+{"t": 1798032801.245, "object": "lamp_01", "event": "requested", "where": "headset"}
+{"t": 1798032804.018, "object": "lamp_01", "event": "generating", "seconds": 2.7, "tokens": 3, "steps": 0}
+{"t": 1798032804.223, "object": "lamp_01", "event": "first", "first_s": 2.98}
+{"t": 1798032804.962, "object": "lamp_01", "event": "generating", "seconds": 3.7, "tokens": 31, "steps": 10}
+{"t": 1798032805.978, "object": "lamp_01", "event": "generating", "seconds": 4.7, "tokens": 60, "steps": 21}
+{"t": 1798032806.995, "object": "lamp_01", "event": "generating", "seconds": 5.7, "tokens": 91, "steps": 32}
+{"t": 1798032808.026, "object": "lamp_01", "event": "generating", "seconds": 6.8, "tokens": 120, "steps": 43}
+{"t": 1798032809.042, "object": "lamp_01", "event": "generating", "seconds": 7.8, "tokens": 149, "steps": 54}
+{"t": 1798032810.085, "object": "lamp_01", "event": "generating", "seconds": 8.8, "tokens": 187, "steps": 68}
+{"t": 1798032810.981, "object": "lamp_01", "event": "done", "seconds": 9.7, "tokens": 223, "steps": 82, "triangles": 44, "view_s": 9.7, "mesh": "meshes/20261223_143330_lamp_01_a1.obj", "fscore": 0.3887271640998407}
+{"t": 1798032810.982, "object": "lamp_01", "event": "done", "view_s": 9.741, "mesh": "meshes/20261223_143330_lamp_01_a1.obj", "fscore": 0.3887271640998407}
+{"t": 1798032810.993, "object": "chair_01", "event": "requested", "where": "headset"}
+{"t": 1798032812.522, "object": "chair_01", "event": "generating", "seconds": 1.5, "tokens": 3, "steps": 0}
+{"t": 1798032812.653, "object": "chair_01", "event": "first", "first_s": 1.66}
+{"t": 1798032813.523, "object": "chair_01", "event": "generating", "seconds": 2.5, "tokens": 48, "steps": 15}
+{"t": 1798032814.525, "object": "chair_01", "event": "generating", "seconds": 3.5, "tokens": 93, "steps": 30}
+{"t": 1798032815.528, "object": "chair_01", "event": "generating", "seconds": 4.5, "tokens": 138, "steps": 45}
+{"t": 1798032816.553, "object": "chair_01", "event": "generating", "seconds": 5.6, "tokens": 186, "steps": 61}
+{"t": 1798032817.588, "object": "chair_01", "event": "generating", "seconds": 6.6, "tokens": 234, "steps": 77}
+{"t": 1798032818.66, "object": "chair_01", "event": "generating", "seconds": 7.7, "tokens": 272, "steps": 91}
+{"t": 1798032819.745, "object": "chair_01", "event": "generating", "seconds": 8.8, "tokens": 308, "steps": 105}
+{"t": 1798032820.819, "object": "chair_01", "event": "generating", "seconds": 9.8, "tokens": 346, "steps": 119}
+{"t": 1798032821.818, "object": "chair_01", "event": "generating", "seconds": 10.8, "tokens": 383, "steps": 132}
+{"t": 1798032822.845, "object": "chair_01", "event": "generating", "seconds": 11.9, "tokens": 419, "steps": 146}
+{"t": 1798032823.909, "object": "chair_01", "event": "generating", "seconds": 12.9, "tokens": 449, "steps": 158}
+{"t": 1798032824.995, "object": "chair_01", "event": "generating", "seconds": 14.0, "tokens": 479, "steps": 170}
+{"t": 1798032826.105, "object": "chair_01", "event": "generating", "seconds": 15.1, "tokens": 511, "steps": 182}
+{"t": 1798032827.177, "object": "chair_01", "event": "generating", "seconds": 16.2, "tokens": 543, "steps": 194}
+{"t": 1798032828.246, "object": "chair_01", "event": "generating", "seconds": 17.3, "tokens": 573, "steps": 206}
+{"t": 1798032829.311, "object": "chair_01", "event": "generating", "seconds": 18.3, "tokens": 608, "steps": 219}
+{"t": 1798032830.344, "object": "chair_01", "event": "generating", "seconds": 19.4, "tokens": 643, "steps": 232}
+{"t": 1798032831.355, "object": "chair_01", "event": "generating", "seconds": 20.4, "tokens": 673, "steps": 244}
+{"t": 1798032832.415, "object": "chair_01", "event": "generating", "seconds": 21.4, "tokens": 708, "steps": 257}
+{"t": 1798032833.455, "object": "chair_01", "event": "generating", "seconds": 22.5, "tokens": 740, "steps": 269}
+{"t": 1798032834.468, "object": "chair_01", "event": "generating", "seconds": 23.5, "tokens": 769, "steps": 280}
+{"t": 1798032835.526, "object": "chair_01", "event": "generating", "seconds": 24.5, "tokens": 800, "steps": 291}
+{"t": 1798032836.618, "object": "chair_01", "event": "generating", "seconds": 25.6, "tokens": 829, "steps": 302}
+{"t": 1798032837.706, "object": "chair_01", "event": "generating", "seconds": 26.7, "tokens": 856, "steps": 313}
+{"t": 1798032838.479, "object": "chair_01", "event": "done", "seconds": 27.5, "tokens": 873, "steps": 320, "triangles": 184, "view_s": 37.2, "mesh": "meshes/20261223_143358_chair_01_a1.obj", "fscore": 0.32044755070202807}
+{"t": 1798032838.48, "object": "chair_01", "event": "done", "view_s": 37.239, "mesh": "meshes/20261223_143358_chair_01_a1.obj", "fscore": 0.32044755070202807}
+{"t": 1798032838.514, "object": "box_01", "event": "requested", "where": "headset"}
+{"t": 1798032840.676, "object": "box_01", "event": "generating", "seconds": 2.2, "tokens": 3, "steps": 0}
+{"t": 1798032840.8, "object": "box_01", "event": "first", "first_s": 2.29}
+{"t": 1798032841.423, "object": "box_01", "event": "done", "seconds": 2.9, "tokens": 43, "steps": 14, "triangles": 12, "view_s": 40.2, "mesh": "meshes/20261223_143401_box_01_a1.obj", "fscore": 0.35382240417872524}
+{"t": 1798032841.423, "object": "box_01", "event": "done", "view_s": 40.183, "mesh": "meshes/20261223_143401_box_01_a1.obj", "fscore": 0.35382240417872524}
+{"t": 1798032861.409, "object": "microwave_01", "event": "requested", "where": "headset"}
+{"t": 1798032862.298, "object": "cylinder_01", "event": "requested", "where": "headset"}
+{"t": 1798032863.843, "object": "roundtable_01", "event": "requested", "where": "headset"}
+{"t": 1798032863.955, "object": "bench_01", "event": "requested", "where": "headset"}
+{"t": 1798032864.289, "object": "laptop_01", "event": "requested", "where": "headset"}

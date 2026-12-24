@@ -480,9 +480,13 @@ exporter, `WarmUpMesh.cs`: so the first real mesh does not pay for glTFast's sta
 the component's ⋮ menu: *Reconstruct all objects*, *Remove all meshes*, *Retry failed objects*,
 *Print memory report* (objects in view, meshes shown and their triangles, memory of the points and of the cache).
 
-In the headset the **status panel** has a line for the request in progress: object, model, seconds elapsed and an
-estimate of the time left, for example `Reconstructing box_01 (MeshAnything V2): 23 s, about 43 s left (last time
-66 s), gives up at 120 s`. The estimate is the time the same object took the last time with the same model (remembered
+In the headset a small **status panel** is low on the left of the view (`StatusPanel.cs`). On top who is working: the edge server and the headset (amber = it is making
+meshes; both in the split), the link between them (its dots run while something is coming, a red cross when the server is lost) and the server's lamp: online,
+starting, offline, or not used when the headset works alone. Below, one tile for every object of the room, always the same one: grey = waiting (its sketch, or some of its
+points), amber = being made, with the mesh growing over the sketch, a bar and the seconds left; light = finished; red = failed. However many objects are made together the
+panel keeps its size. At the bottom tokens per second with their last 12 seconds, the model, the temperature of the headset's battery; an error takes their place. With nothing being made
+it folds down to the line on top. It follows the head, always at the same place of the view. It draws the room's own meshes and sketches, without
+copies or lights. The time left is estimated from the time the same object took the last time with the same model (remembered
 by the app between launches); if it has never been requested, the server's typical time. Above each object with a mesh
 a **label** appears (*Show Object Labels*, `ObjectLabel.cs`) with model, triangles, time and the accuracy measured by
 the server (F-score, Chamfer, precision, recall); it always faces the viewer and has the same apparent size near and
@@ -501,8 +505,8 @@ fine in the editor, but for a headset build it is better to assign a material, b
 out of the build.
 
 **On the Quest** (developer mode on and USB debugging authorised inside the headset): the same app runs on the headset.
-The `StreamingAssets` files are also read from inside the `.apk`, a status panel below the line of sight shows server,
-objects and fps, and the materials of the points and of the panel are in `Assets/Resources` so they always end up in the
+The `StreamingAssets` files are also read from inside the `.apk`, the status panel shows who is working, what is being made,
+meshes and fps, and the materials of the points and of the panel are in `Assets/Resources` so they always end up in the
 build. In Unity, **Tools → Quest → Prepare and build APK** (`Assets/Editor/QuestBuild.cs`) applies the Quest settings
 (minimum API 29, Internet, IL2CPP/ARM64, simulator `EditorOnly`) and builds
 `unity/OnDemandMeshVR/Builds/OnDemandMeshVR.apk`, with no need for the headset. For the rest there is
@@ -552,7 +556,7 @@ Practical notes for sessions:
   be *private* (*Settings → Network & internet → Wi-Fi*); test from a phone: `http://<PC IP>:8000/health`;
 - the PC's clock may be off by a few seconds: the session measures the difference with the headset and the summary
   corrects it (it warns if it changes during the session);
-- the faulty thumbstick is not needed: on the headset the app turns off stick locomotion (`sticks off` on the panel),
+- the faulty thumbstick is not needed: on the headset the app turns off stick locomotion (*Disable Stick Locomotion*),
   you move by walking.
 
 Limits of the prototype:
@@ -717,7 +721,7 @@ chair, table, bookcase, floor lamp, bench. For each object `build_scene.py` writ
 a white card as large as the object, turned towards the viewer; when it enters the view the app sends the PNG to the
 server (`format=sketch`) and replaces the card with the mesh. It chooses by itself what to send: the server says in
 `/health` whether it takes sketches (MeshPad), points (the other models, the classical methods) or both (the mock,
-which answers sketches with a cube). The panel in the headset shows `input sketch` or `input points`; in the Inspector,
+which answers sketches with a cube). In the Inspector,
 `PointCloudScene` → **Input** (Auto, Points, Sketch) forces it.
 
 1. **Server**: EdgeControl, Sessione page, «Server Edge», «Wi-Fi» (or «Cavo USB»), model **MeshPad**, limit 120 s,
@@ -751,8 +755,8 @@ and TreeMeshGPT have different architectures and are not ported yet.
 3. The app builds the networks in C# (`Assets/Scripts/OnDevice/`): RADIO encoder, OPT-350M decoder with the key/value
    cache written in place by a compute shader, speculator, sampling and token decoding as in MeshPad. The weights go
    straight to the headset's GPU, one tensor at a time (never two copies in memory).
-4. The rest is as with the Edge: one object at a time when it enters the view, cache, labels, panel (line
-   `On the headset READY`, tokens and tokens/s during generation). Every mesh is saved in `ondevice_meshes/` (OBJ) and
+4. The rest is as with the Edge: one object at a time when it enters the view, cache, labels, the status panel
+   (the mesh growing in its tile and tokens/s during generation). Every mesh is saved in `ondevice_meshes/` (OBJ) and
    every attempt in `ondevice_timings.csv`; the session summary computes their accuracy **on the PC**, with the same
    code as the server.
 
@@ -771,7 +775,7 @@ is required (section 9.1, point 2).
 
 | Option | Choices | What changes |
 |---|---|---|
-| «Calcolo» (compute) | GPU, CPU | where Sentis runs the networks; the GPU is also the one that draws the scene |
+| «Decoder», «Encoder» | CPU, GPU | where each of the two runs; choosing the model sets both to the faster one (since 23 December, section 9.9), and either can be changed. The GPU is also the one that draws the scene |
 | «pesi» (weights) | fp16, fp32 | decoder in memory: 0.7 GB converted at every use, or 1.4 GB with no conversions (faster) |
 | «Schizzi» (sketches) | on the headset at start, on the headset at each request, computed on the PC | at start: the encoder (1.2 GB) encodes all the sketches and is then freed; at each request: it stays in memory and the time per object includes it; on the PC: no encoder on the headset |
 | «speculatore» (speculator) | yes, no | about 2.7 tokens per step instead of 1 |
@@ -828,8 +832,7 @@ way (the bookcase at token 11): from there on it is another sample of the same m
   attempt, `{"start": {"seed": n}}`. Since 22 December the headset can go on when this server is lost (9.3c), and it can
   generate from this server's encodings (9.3d).
 - **App**: it still asks only for the objects in view, but keeps up to `max_batch` requests open at once (just one with
-  a server without `--batch` or with the model on the headset). Panel: «Reconstructing N together» with one line per
-  object; label above the object: «with K others». In the session summary, the «Insieme» (together) and «Attesa»
+  a server without `--batch` or with the model on the headset). Panel: «Edge, N together», the objects being made in amber; label above the object: «with K others». In the session summary, the «Insieme» (together) and «Attesa»
   (wait) columns.
 - **Test on the PC** (GT 1030, the six sketches sent to the server together, encoder included): all ready after
   104.7 s one at a time, 66.4 s with `--batch 3`, 59.6 s with `--batch 6`, with the same meshes. The encoder on the CPU
@@ -1334,7 +1337,7 @@ The same meshes as the server, triangle by triangle, except the bookcase: there 
 the greedy decoding (the Python reference in fp32 writes the headset's 856 tokens). 19 fps while generating (CPU at
 79%), the app's memory 1.4 GB. On 4 December the GPU (fp32) on the same six objects (`quest/20261204_170827_device`) gave the same meshes as the
 CPU, each 3.5-5.6 times slower (box 11.6 s, lamp 52.2 s, table 81.5 s, bench 138.9 s, bookcase 201.5 s, chair 206.2 s). MeshPad on the GPU (fp32, same day, `quest/20261204_173014_device`) also gave the CPU's meshes, 4.0-4.8 times
-slower (box 79.9 s, chair 505.7 s).
+slower (box 79.9 s, chair 505.7 s). The GPU was slow because of how Sentis used it: with our own kernels it is faster than the CPU (section 9.9).
 
 ### 9.8 MeshInPainting from point clouds
 
@@ -1369,6 +1372,46 @@ each on the RTX 3090. Mean F-score of the room 0.14 -> 0.24 (GT 1030). Even give
 (her dataset's processing and her `point_cloud_from_mesh`) it stays between 0.05 and 0.38 on most objects: as her README
 says, point-cloud conditioning did not improve on the sketches. Her training normals point inwards on half of the faces,
 because her dataset sorts the vertices of every face.
+
+### 9.9 The headset's GPU with our own kernels
+
+Until 23 December the Quest 2's GPU was 4-6 times slower than its CPU with both sketch models, and the room dropped to
+7-14 fps. The cause, measured on the headset (`quest/20261223_132028_device`): Sentis' matrix kernel always computes
+blocks of 64 rows, and a decoder pass has 3 (3.36 ms for 3 rows, 3.39 for 64). Our product for the same weights takes
+0.14 ms, 24 times less; with the encoder's 204 rows 24.3 ms instead of 68.4.
+
+`Assets/Scripts/OnDevice/GpuDecoder.cs` and `GpuEncoder.cs` (shaders in `Resources/OnDevice/`) run MeshInPainting and MeshPad
+without Sentis: weights as fp16 textures, sums in fp32, the choice of the token (greedy, or sampled) and the speculator inside
+the pass, the passes queued without waiting for the readback. `GpuPace` gives each frame as much work as the headset
+takes without losing frames. MeshAnything V2 and FastMesh stay on Sentis.
+
+Quest 2, encoder at start, the same meshes as the CPU's vertex by vertex. MeshInPainting: the whole room, 12 objects one after the
+other (`quest/20261223_152803_device`, against the CPU's `20261214_124446_device`, whose frame rate was brought to 72 fps by dividing its
+work too); MeshPad: the whole room too (`20261223_153717_device`), against the objects measured on the CPU:
+
+| | Sentis, GPU | CPU, at 72 fps | our kernels, GPU |
+|---|---|---|---|
+| MeshInPainting, box (43 tokens) | 11.6 s | 4.0 s | **2.7 s** |
+| MeshInPainting, lamp (223) | 52.2 s | 12.3 s | **7.8 s** |
+| MeshInPainting, chair (873) | 206.2 s | 42.7 s | **32.8 s** |
+| MeshInPainting, whole room (12) | | 336 s | **249 s** |
+| MeshPad, box (202) | 79.9 s | 22.5-23.3 s | **13.0 s** |
+| MeshPad, lamp (241) | 94.8 s | 24.0 s (*) | **13.4 s** |
+| MeshPad, chair (1218) | 505.7 s | 106.0 s (*) | **63.4 s** |
+| MeshPad, whole room (12) | | | **397 s** |
+| fps while decoding, mean | 7-14 | 65-72 | **71-72** |
+| encoder, one sketch | 7.5 s | 10.1-10.5 s at 22-30 fps | **3.9-4.5 s** at 72 fps (the first 7.5 s) |
+| CPU used while decoding | | 71-81% | **18-22%** |
+
+(*) 4 December, before the CPU's work was divided: 13 fps. The GPU is faster than the CPU on each of the 12 objects (18-41% less time); in the four
+minutes of the room one second was below 65 fps, when it opened, and the reported temperature went from 27 to 29 °C. MeshPad's
+room took 6.6 minutes, with 4 seconds below 65 fps (the lowest 59) and 29 to 32 °C; the whole room with MeshPad on the CPU at 72 fps was never measured.
+
+The encoder and the decoder are chosen separately (`--encoder-backend`, `--backend`; «Encoder» and «Decoder» in EdgeControl).
+Choosing the model in EdgeControl sets both: the GPU with these two models, the CPU with the others; either can then be changed. From the
+command line the default is `auto`, the same rule applied by the app (`OnDeviceSettings.Choose`). The reserve (9.3c) still decodes on the CPU: there the GPU has not been tried. `quest.py session device --gpu-bench`
+also writes the GPU's own time for a sketch and for whole passes in `ondevice_load.csv`: 3.1 s, and 33 ms (MeshInPainting) and
+42 ms (MeshPad) per pass at the beginning of a sequence.
 
 ## Notes and known limits
 

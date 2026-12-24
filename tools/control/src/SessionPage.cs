@@ -90,7 +90,7 @@ sealed class SessionPage : Page
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
     NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
-    KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keySplitLink, keySplitPc;
+    KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keyEncoderOn, keySplitLink, keySplitPc;
     Label lblEncoder, lblPackage, lblServer;
     CheckBox chkSpeculator, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
@@ -153,9 +153,9 @@ sealed class SessionPage : Page
         keyLink = new KeySwitch(Links);
         setup.Add("Dove gira il modello", keyPlace);
         setup.Add("Modello", keyModel);
-        fieldCompute = setup.Add("Calcolo", keyBackend, keyPrecision);
+        fieldCompute = setup.Add("Decoder", keyBackend, keyPrecision);
         fieldLink = setup.Add("Collegamento", keyLink);
-        tips.SetToolTip(keyBackend, "Dove Sentis esegue le reti sul visore: CPU o GPU (compute shader, condivisa con il disegno della scena).");
+        tips.SetToolTip(keyBackend, "Dove gira il decoder sul visore. Scegliendo il modello si mette dove è più veloce.");
         tips.SetToolTip(keyPrecision, "Pesi del decoder in memoria sul visore: fp32 o fp16 (metà memoria, convertiti a ogni uso).");
         tips.SetToolTip(keyLink, "Come l'app raggiunge il server: Wi-Fi, cavo USB (adb reverse) o il simulatore Unity su questo PC.");
 
@@ -262,7 +262,7 @@ sealed class SessionPage : Page
 
         keyPlace.Changed += v => Choose(() => choices.Where = v, placeChanged: true);
         keyModel.Changed += v => Choose(() => SetModel(v));
-        keyBackend.Changed += v => Choose(() => choices.Backend = v);
+        keyBackend.Changed += v => Choose(() => { choices.RunOn(v); keyPrecision.Value = choices.Precision; });
         keyPrecision.Changed += v => Choose(() => choices.Precision = v);
         keyLink.Changed += v => Choose(() => choices.Link = v);
     }
@@ -314,12 +314,13 @@ sealed class SessionPage : Page
         lblEncoder = (Label)rowEncoder.Controls[0];
         keyEncoding = new KeySwitch(new[] { new Choice("headset", "Visore"), new Choice("edge", "Edge") }) { Compact = true };
         keySplitLink = new KeySwitch(Links.Where(l => l.Value != "sim").ToArray()) { Compact = true };
-        rowEncoding = OptionRow("Encoding", keyEncoding, Unit("decoding"), Strong("Visore"));
-        foreach (var c in rowEncoding.Controls.OfType<Label>().Skip(1)) c.Margin = new Padding(Theme.S(8), Theme.S(6), 0, 0);
+        keyEncoderOn = new KeySwitch(Backends) { Compact = true };
+        rowEncoding = OptionRow("Encoder", keyEncoding, keyEncoderOn);
         rowSplitPc = EdgePcRow(out keySplitPc, out tbSplitRemote);
         rowSplitLink = OptionRow("Collegamento", keySplitLink);
         tips.SetToolTip(keyEncoding, "Chi codifica i disegni: il visore, oppure l'Edge (--split), che li manda al visore. " +
                                      "Le mesh le genera sempre il visore.");
+        tips.SetToolTip(keyEncoderOn, "Dove gira l'encoder sul visore. Scegliendo il modello si mette dove è più veloce.");
         optHeadset = Make.Stack(
             rowEncoding, rowSplitPc, rowSplitLink,
             OptionRow("Limiti", nOdBudget, Unit("s"), nOdTokens, Unit("token")),
@@ -334,6 +335,7 @@ sealed class SessionPage : Page
         nOdBudget.ValueChanged += (s, e) => Choose(() => choices.HeadsetBudget = nOdBudget.Value);
         nOdTokens.ValueChanged += (s, e) => Choose(() => choices.HeadsetTokens = nOdTokens.Value);
         keyEncoding.Changed += v => Choose(() => choices.SplitOn = v == "edge");
+        keyEncoderOn.Changed += v => Choose(() => choices.EncoderOn = v);
         keySplitLink.Changed += v => Choose(() => { choices.Link = v; keyLink.Value = v; });
         keyEncoder.Changed += v => Choose(() => choices.Encoder = v);
         chkSpeculator.CheckedChanged += (s, e) => Choose(() => choices.Speculator = chkSpeculator.Checked);
@@ -459,7 +461,7 @@ sealed class SessionPage : Page
     {
         if (choices.OnHeadset)
         {
-            if (key != "other") choices.HeadsetModel = key;
+            if (key != "other") choices.ChooseHeadsetModel(key);
             return;
         }
         if (key != "other")
@@ -536,6 +538,7 @@ sealed class SessionPage : Page
         {
             keyPlace.Value = choices.Where;
             keyBackend.Value = choices.Backend;
+            keyEncoderOn.Value = choices.EncoderOn;
             keyPrecision.Value = choices.Precision;
             keyLink.Value = choices.Link;
             nOdBudget.Value = Clamp(nOdBudget, choices.HeadsetBudget);
@@ -669,7 +672,7 @@ sealed class SessionPage : Page
     void AlignToHeadset()
     {
         var h = App.Headset;
-        if (replaying || h.State != "device" || App.IsRunning(ConsoleKind.Session) || string.IsNullOrEmpty(h.OnDevice)) return;
+        if (replaying || App.Settings.Given || h.State != "device" || App.IsRunning(ConsoleKind.Session) || string.IsNullOrEmpty(h.OnDevice)) return;
         if (!choices.AlignTo(h.OnDevice)) return;
         chosenHeadset = ChosenOf(choices.HeadsetObjects);
         ApplyChoices();
@@ -789,6 +792,14 @@ sealed class SessionPage : Page
         optEdge.Visible = !headset;
         bool sketches = choices.HeadsetModel == "meshpad" || choices.HeadsetModel == "meshinpainting";
         lblEncoder.Text = sketches ? "Schizzi" : "Nuvole";
+        keyPrecision.Visible = !choices.OwnKernels;  // they only have fp16
+        was = loading;
+        loading = true;
+        keyBackend.Value = choices.Backend;
+        keyPrecision.Value = choices.Precision;
+        keyEncoderOn.Value = choices.EncoderOn;
+        loading = was;
+        keyEncoderOn.Visible = !choices.Splitting;
         chkSpeculator.Visible = choices.HeadsetModel == "meshpad";  // MeshInPainting's is always on
         rowOther.Visible = !headset && other != null;
         rowMethod.Visible = rowFaces.Visible = choices.EdgeBackend == "classical";

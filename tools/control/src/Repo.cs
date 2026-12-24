@@ -157,8 +157,12 @@ sealed class Settings
     readonly Dictionary<string, string> values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="folder">another folder instead of the user's (the checks)</param>
+    /// <summary>The choices of a folder given on purpose (--settings, for a picture): the headset's do not replace them.</summary>
+    public readonly bool Given;
+
     public Settings(string folder = null)
     {
+        Given = folder != null;
         dir = folder ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ondemand-mesh-vr");
         path = Path.Combine(dir, "EdgeControl.ini");
         try

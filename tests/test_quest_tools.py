@@ -576,7 +576,7 @@ def test_session_with_the_reserve_copies_the_decoder_only(tmp_path, monkeypatch)
     args = quest.build_parser().parse_args(["session", "wifi", "--split", "--server-args", RESERVE_ARGS])
     split = quest.push_reserve(headset, args, PACKAGE)  # the edge only encodes: the same copy, every mesh made there
     assert split["split"] and split["reserve"] and json.loads(headset.files[ONDEVICE_JSON]) == split
-    assert (split["backend"], split["precision"]) == ("cpu", "fp32")  # unless asked otherwise, as EdgeControl can
+    assert (split["backend"], split["precision"]) == ("auto", "auto")  # the app chooses, unless asked otherwise
     args = quest.build_parser().parse_args(["session", "wifi", "--split", "--backend", "gpu", "--precision", "fp16",
                                             "--max-new-tokens", "2000", "--server-args", RESERVE_ARGS])
     asked = quest.push_reserve(headset, args, PACKAGE)
@@ -1207,3 +1207,27 @@ def test_an_enter_sent_while_the_session_starts_does_not_end_it(tmp_path):
     assert _session_end_child(tmp_path, b"\n", b"\n") == ["1", "enter"]   # the early Enter dropped, the later one ends it
     assert _session_end_child(tmp_path, b"", b"\n") == ["0", "enter"]
     assert _session_end_child(tmp_path, b"", None) == ["0", "eof"]
+
+
+def test_the_gpu_bench_is_asked_for_and_encodes_again():
+    plain, bench = (quest.build_parser().parse_args(["session", "device", "--model", "meshinpainting", "--backend", "gpu", *more])
+                    for more in ([], ["--gpu-bench"]))
+    assert (quest.ondevice_settings(plain)["gpu_bench"], quest.ondevice_settings(plain)["encode_again"]) == (False, False)
+    # the encoder too is a measure: a sketch kept from an earlier run would skip it
+    assert (quest.ondevice_settings(bench)["gpu_bench"], quest.ondevice_settings(bench)["encode_again"]) == (True, True)
+
+
+def test_the_encoder_can_run_elsewhere_than_the_decoder():
+    parse = lambda *more: quest.ondevice_settings(quest.build_parser().parse_args(["session", "device", *more]))  # noqa: E731
+    assert (parse("--backend", "cpu")["backend"], parse("--backend", "cpu")["encoder_backend"]) == ("cpu", "")
+    split = parse("--backend", "cpu", "--encoder-backend", "gpu")
+    assert (split["backend"], split["encoder_backend"]) == ("cpu", "gpu")
+    assert (parse()["backend"], parse()["precision"]) == ("auto", "auto")  # the app chooses
+
+
+def test_the_report_says_what_the_app_chose():
+    from benchmarks import quest_report
+
+    row = {"backend": "gpu", "precision": "fp16"}
+    assert [quest_report.ran_on({"backend": b}, row, "backend") for b in ("auto", "cpu")] == ["gpu", "cpu"]
+    assert quest_report.ran_on({}, row, "precision") == "fp16"

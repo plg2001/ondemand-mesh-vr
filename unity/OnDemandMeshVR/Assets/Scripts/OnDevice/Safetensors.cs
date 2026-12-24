@@ -217,6 +217,18 @@ namespace OnDevice
             return r;
         }
 
+        /// <summary>An fp16 tensor's values as they are stored.</summary>
+        public ushort[] ReadHalves(string name)
+        {
+            var e = Get(name);
+            if (e.DType != "F16")
+                throw new NotSupportedException($"{name}: {e.DType} is not an fp16 tensor");
+            ReadBytes(e);
+            var r = new ushort[e.Length];
+            Buffer.BlockCopy(_buffer, 0, r, 0, (int)e.Bytes);
+            return r;
+        }
+
         public int[] ReadInts(string name)
         {
             var e = Get(name);

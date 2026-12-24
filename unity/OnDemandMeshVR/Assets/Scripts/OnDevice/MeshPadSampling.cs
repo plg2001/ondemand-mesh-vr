@@ -138,6 +138,8 @@ namespace OnDevice
         public sealed class FaceIds
         {
             int _state = 9, _loop;
+            public int Vertex => _state;   // named as FaceIds16's, for GpuDecoder
+            public int Coord => _loop;
 
             public int Next(int token)
             {
@@ -173,6 +175,8 @@ namespace OnDevice
         public sealed class FaceIds16
         {
             int _vertex, _coord;
+            public int Vertex => _vertex;
+            public int Coord => _coord;
 
             public int Next(int token)
             {

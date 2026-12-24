@@ -14,6 +14,10 @@ public class SketchCard : MonoBehaviour
     // object scaled so that its farthest vertex is at 0.5, is tan(yfov / 2) * distance = tan(pi / 9.6) * sqrt(2.5)
     const float HalfFrame = 0.536744f;
 
+    /// <summary>The drawing, shared with the status panel, and the side of its frame in the object's local units.</summary>
+    public Texture2D Texture => _texture;
+    public static float SideOf(float sketchRadius) => 2f * HalfFrame * Mathf.Max(2f * sketchRadius, 1f);
+
     Renderer _renderer;
     Texture2D _texture;
     Material _material;
@@ -49,7 +53,7 @@ public class SketchCard : MonoBehaviour
         go.name = "Sketch";
         Destroy(go.GetComponent<Collider>());
         go.transform.SetParent(parent, false);
-        var side = 2f * HalfFrame * Mathf.Max(2f * sketchRadius, 1f);  // local units: the parent's scale makes metres
+        var side = SideOf(sketchRadius);  // local units: the parent's scale makes metres
         go.transform.localScale = new Vector3(side, side, 1f);
 
         var card = go.AddComponent<SketchCard>();

@@ -30,6 +30,9 @@ static class Forecast
         return (null, new Dictionary<string, double>());
     }
 
+    /// <summary>"auto": the app chose.</summary>
+    static bool Same(string ran, string wanted) => ran == wanted || ran == "auto";
+
     static Dictionary<string, double> Of(string dir, string model, string where, string backend)
     {
         var session = SessionFiles.ReadJson(Path.Combine(dir, "session.json"));
@@ -46,7 +49,7 @@ static class Forecast
         var summary = SessionFiles.ReadJson(Path.Combine(dir, "summary.json"));
         if (summary != null)
         {
-            if (Json.Str(summary, "model") != model || onHeadset && Json.Str(summary, "backend") != backend) return null;
+            if (Json.Str(summary, "model") != model || onHeadset && !Same(Json.Str(summary, "backend"), backend)) return null;
             if (summary.TryGetValue("objects", out var list) && list is object[] objects)
                 foreach (var o in objects.OfType<Dictionary<string, object>>())
                     if (Json.Str(o, "id") is string id && Json.Num(o, "seconds") is double seconds && seconds > 0) times[id] = seconds;
@@ -56,10 +59,10 @@ static class Forecast
         if (onHeadset)
         {
             var cfg = session.TryGetValue("ondevice", out var c) ? c as Dictionary<string, object> : null;
-            if (cfg != null && (Json.Str(cfg, "model") != model || Json.Str(cfg, "backend") != backend)) return null;
+            if (cfg != null && (Json.Str(cfg, "model") != model || !Same(Json.Str(cfg, "backend"), backend))) return null;
             foreach (var (_, r) in SessionFiles.InWindow(Path.Combine(dir, "ondevice_timings.csv"), session))
             {
-                if (SessionFiles.Get(r, "model") != model || SessionFiles.Get(r, "backend") != backend) continue;
+                if (SessionFiles.Get(r, "model") != model || !Same(SessionFiles.Get(r, "backend"), backend)) continue;
                 if (SessionFiles.Number(SessionFiles.Get(r, "total_ms")) is double ms && ms > 0)
                     times[SessionFiles.Get(r, "object")] = ms / 1000;  // the last attempt
             }

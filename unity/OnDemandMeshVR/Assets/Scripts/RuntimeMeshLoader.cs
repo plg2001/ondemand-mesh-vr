@@ -26,7 +26,19 @@ public class RuntimeMeshLoader : MonoBehaviour
     /// <summary>Vertices of the mesh currently shown (0 if none).</summary>
     public int LastVertices { get; private set; }
 
-    GameObject _current;
+    /// <summary>What draws the mesh shown now, null if there is none (the status panel draws the same mesh).</summary>
+    public MeshFilter Shown
+    {
+        get
+        {
+            if (_shownOf != _current)
+                (_shownOf, _shown) = (_current, _current != null ? _current.GetComponentInChildren<MeshFilter>() : null);
+            return _shown;
+        }
+    }
+
+    GameObject _current, _shownOf;
+    MeshFilter _shown;
     GltfImport _currentImport;  // owns the meshes of _current: disposing it frees them
     Mesh _ownedMesh;            // or a mesh built in the app (ShowMesh), destroyed with it
 

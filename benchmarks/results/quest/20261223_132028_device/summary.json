@@ -1,0 +1,34 @@
+{
+ "session": "20261223_132028_device",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "device",
+ "where": "headset",
+ "model": "meshinpainting",
+ "backend": "gpu",
+ "precision": "fp32",
+ "started": "2026-12-23T13:20:31",
+ "duration_s": 130.76683735847473,
+ "ready_s": 57.98,
+ "first_s": null,
+ "app_rss_mb": 722.0,
+ "job_threads": 2,
+ "fps": {
+  "generating_median": 34.0,
+  "idle_median": 29.0
+ },
+ "reserve": null,
+ "objects": [
+  {
+   "id": "lamp_01",
+   "seconds": 60.355599999999995,
+   "first_s": null,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": 776.1,
+   "triangles": 44,
+   "fscore": 0.3887271640998407,
+   "mesh": "meshes/20261223_132300_lamp_01_a1.obj"
+  }
+ ]
+}

@@ -1,0 +1,115 @@
+// The matrix products GpuBench.cs compares on the headset's GPU: O (rows, n) = X (rows, k) x W (k, n), the weights read
+// four at a time. Sentis' own kernel (Dense.compute) computes blocks of 64 rows whatever the rows are, one float at a
+// time through group memory. Here a thread makes 4 outputs of ROWS rows and walks along k four weights-rows at a time:
+//   B32: weights in a buffer, fp32       P16: in a buffer, fp16 packed in uint2      T16: in an RGBA half texture
+//   (Qualcomm's advice for Adreno: the matrix that is read again and again through the texture cache, the other from a
+//   buffer.) SPLIT: k is divided among PARTS threads whose sums are added in group memory: more threads at work when
+//   there are few outputs. HALF: the sums in 16 bits (min16float = RelaxedPrecision on Vulkan).
+#pragma kernel B32_R1 CSNAME=B32_R1 ROWS=1 W_B32
+#pragma kernel B32_R3 CSNAME=B32_R3 ROWS=3 W_B32
+#pragma kernel P16_R1 CSNAME=P16_R1 ROWS=1 W_P16
+#pragma kernel P16_R3 CSNAME=P16_R3 ROWS=3 W_P16
+#pragma kernel P16_R8 CSNAME=P16_R8 ROWS=8 W_P16
+#pragma kernel T16_R1 CSNAME=T16_R1 ROWS=1 W_T16
+#pragma kernel T16_R3 CSNAME=T16_R3 ROWS=3 W_T16
+#pragma kernel T16_R4 CSNAME=T16_R4 ROWS=4 W_T16
+#pragma kernel T16_R8 CSNAME=T16_R8 ROWS=8 W_T16
+#pragma kernel P16S_R3 CSNAME=P16S_R3 ROWS=3 W_P16 PARTS=4
+#pragma kernel T16S_R1 CSNAME=T16S_R1 ROWS=1 W_T16 PARTS=4
+#pragma kernel T16S_R3 CSNAME=T16S_R3 ROWS=3 W_T16 PARTS=4
+#pragma kernel T16H_R3 CSNAME=T16H_R3 ROWS=3 W_T16 HALF
+#pragma kernel T16H_R4 CSNAME=T16H_R4 ROWS=4 W_T16 HALF
+#pragma kernel T16H_R8 CSNAME=T16H_R8 ROWS=8 W_T16 HALF
+#pragma kernel Tiny TINY
+#pragma kernel Fence FENCE
+
+StructuredBuffer<float4> X;
+StructuredBuffer<float4> WB32;
+StructuredBuffer<uint2> WP16;
+Texture2D<float4> WT16;
+RWStructuredBuffer<float4> O;
+RWStructuredBuffer<float> F;
+StructuredBuffer<float> FIn;
+uint Rows, K4, N4;  // rows, k / 4, n / 4
+
+#if defined(TINY)
+[numthreads(64, 1, 1)]
+void Tiny(uint3 id : SV_DispatchThreadID)
+{
+    O[id.x] = O[id.x] * 1.0001 + 0.0001;
+}
+#elif defined(FENCE)
+[numthreads(1, 1, 1)]
+void Fence(uint3 id : SV_DispatchThreadID)
+{
+    F[0] = FIn[0];
+}
+#else
+
+#ifdef HALF
+#define REAL4 min16float4
+#else
+#define REAL4 float4
+#endif
+
+REAL4 Weight(uint n, uint k)
+{
+#if defined(W_B32)
+    return (REAL4)WB32[k * N4 + n];
+#elif defined(W_P16)
+    uint2 p = WP16[k * N4 + n];
+    return (REAL4)float4(f16tof32(p.x), f16tof32(p.x >> 16), f16tof32(p.y), f16tof32(p.y >> 16));
+#else
+    return (REAL4)WT16.Load(int3(n, k, 0));
+#endif
+}
+
+void Walk(uint n, uint row, uint from, uint to, inout REAL4 acc[ROWS])
+{
+    for (uint k = from; k < to; k++)
+    {
+        REAL4 w0 = Weight(n, 4 * k), w1 = Weight(n, 4 * k + 1), w2 = Weight(n, 4 * k + 2), w3 = Weight(n, 4 * k + 3);
+        [unroll] for (uint r = 0; r < ROWS; r++)
+        {
+            REAL4 x = (REAL4)X[(row + r) * K4 + k];
+            acc[r] += x.x * w0 + x.y * w1 + x.z * w2 + x.w * w3;
+        }
+    }
+}
+
+#ifdef PARTS
+groupshared float4 Sums[16 * PARTS * ROWS];
+
+[numthreads(16, PARTS, 1)]
+void CSNAME(uint3 id : SV_DispatchThreadID, uint3 gt : SV_GroupThreadID)
+{
+    REAL4 acc[ROWS];
+    [unroll] for (uint r = 0; r < ROWS; r++) acc[r] = 0;
+    uint part = (K4 + PARTS - 1) / PARTS;
+    if (id.x < N4)
+        Walk(id.x, 0, gt.y * part, min(K4, (gt.y + 1) * part), acc);
+    [unroll] for (uint s = 0; s < ROWS; s++) Sums[(gt.y * ROWS + s) * 16 + gt.x] = acc[s];
+    GroupMemoryBarrierWithGroupSync();
+    if (gt.y < ROWS && id.x < N4)  // a row each
+    {
+        float4 sum = 0;
+        [unroll] for (uint p = 0; p < PARTS; p++) sum += Sums[(p * ROWS + gt.y) * 16 + gt.x];
+        O[gt.y * N4 + id.x] = sum;
+    }
+}
+#else
+[numthreads(16, 4, 1)]
+void CSNAME(uint3 id : SV_DispatchThreadID)
+{
+    uint row = id.y * ROWS;
+    if (id.x >= N4 || row >= Rows)
+        return;
+    REAL4 acc[ROWS];
+    [unroll] for (uint r = 0; r < ROWS; r++) acc[r] = 0;
+    Walk(id.x, row, 0, K4, acc);
+    [unroll] for (uint s = 0; s < ROWS; s++)
+        if (row + s < Rows)
+            O[(row + s) * N4 + id.x] = acc[s];
+}
+#endif
+#endif

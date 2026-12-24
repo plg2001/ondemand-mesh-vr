@@ -532,13 +532,15 @@ def ondevice_settings(args) -> dict:
     attempt) and its spec_long package always uses its speculator (the app reads speculator_required)."""
     meshpad = args.model == "meshpad"
     speculator = (meshpad and not args.no_speculator) or args.model == "meshinpainting"
-    return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend or "gpu",
-            "precision": args.precision or "fp16", "encoder": args.encoder, "speculator": speculator,
+    return {"model": args.model, "package": f"{ONDEVICE_DIR}/{args.model}", "backend": args.backend or "auto",
+            "encoder_backend": args.encoder_backend or "",
+            "precision": args.precision or "auto", "encoder": args.encoder, "speculator": speculator,
             "sync_readback": args.sync_readback, "max_new_tokens": args.max_new_tokens,
             "time_budget_s": args.time_budget_s, "attempts": args.attempts if meshpad else 1, "seed": args.seed,
             "scene": args.scene, "objects": [o for o in (args.objects or "").split(",") if o],
             "all_objects": bool(getattr(args, "all_objects", False)), "frame_ms": getattr(args, "frame_ms", 4),
-            "encoder_workers": args.encoder_workers, "encode_again": args.encode_again}
+            "encoder_workers": args.encoder_workers, "encode_again": args.encode_again or args.gpu_bench,
+            "gpu_bench": args.gpu_bench}
 
 
 def remote_text(adb: Adb, path: str) -> str:
@@ -670,12 +672,12 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
     manifest = there or json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     given = shlex.split(args.server_args)
     objects = given[given.index("--objects") + 1] if "--objects" in given[:-1] else ""
-    split = {"backend": args.backend or "cpu", "precision": args.precision or "fp32", "sync_readback": args.sync_readback,
+    split = {"backend": args.backend or "auto", "precision": args.precision or "auto", "sync_readback": args.sync_readback,
              "speculator": model != "meshpad" or not args.no_speculator,
              "max_new_tokens": args.max_new_tokens, "time_budget_s": args.time_budget_s} if args.split else {}
     settings = {"model": model, "package": f"{ONDEVICE_DIR}/{model}", "reserve": True, "split": bool(args.split),
                 "encoder": "edge",
-                "backend": "cpu", "precision": "fp32",  # on the Quest 2 the CPU is 5-6 times its GPU with both models
+                "backend": "cpu", "precision": "fp32",  # not yet tried on the GPU (our kernels, 23 December, beat the CPU)
                 # the edge's tokens are made with the speculator: whoever goes on with them uses it too
                 "frame_ms": args.frame_ms, "speculator": True, "sync_readback": False, "max_new_tokens": 4000,
                 "time_budget_s": 300, **split, "attempts": args.attempts if model == "meshpad" else 1, "seed": 0,
@@ -1642,17 +1644,24 @@ def add_ondevice_options(p) -> None:
     p.add_argument("--model", default="meshpad", choices=tuple(ONDEVICE_MODELS),
                    help="meshpad or meshinpainting (from the objects' sketches), meshanything (MeshAnything V2) or "
                         "fastmesh (FastMesh), from their points")
-    p.add_argument("--backend", default=None, choices=("gpu", "cpu"),
-                   help="Sentis backend on the headset (default gpu; with --split cpu, 5-6 times faster on the Quest 2)")
+    p.add_argument("--backend", default=None, choices=("auto", "gpu", "cpu"),
+                   help="where the headset runs the decoder (default auto: the app chooses for the model, "
+                        "OnDeviceSettings.Choose)")
+    p.add_argument("--encoder-backend", default=None, choices=("auto", "gpu", "cpu"),
+                   help="where the headset runs the encoder, when it is not where it runs the decoder (--backend)")
     p.add_argument("--encoder-workers", type=int, default=0, metavar="N",
                    help="worker threads while the encoder runs on the headset CPU (0: all; 1 froze the headset on 14 Dec 2026)")
     p.add_argument("--encode-again", action="store_true",
                    help="sketch models: encode also the sketches the headset keeps from an earlier run (to measure the encoder)")
+    p.add_argument("--gpu-bench", action="store_true",
+                   help="also measure the GPU's own time for a sketch and for whole decoder passes (ondevice_load.csv), "
+                        "and encode the sketches again")
     p.add_argument("--all-objects", action="store_true",
                    help="generate every object one after the other, in view or not (no need to look at them): the "
                         "model on the headset, also with session usb|wifi --split")
-    p.add_argument("--precision", default=None, choices=("fp16", "fp32"),
-                   help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32 (default fp16; with --split fp32)")
+    p.add_argument("--precision", default=None, choices=("auto", "fp16", "fp32"),
+                   help="decoder weights in memory: fp16 (half the memory, converted at every use) or fp32 "
+                        "(default auto: fp32 on the CPU, fp16 on the GPU)")
     p.add_argument("--encoder", default="start", choices=("start", "demand", "pc"),
                    help="encoder of the sketches (MeshPad) or of the points (MeshAnything V2, FastMesh: with their "
                         "normals): on the headset at start for every object (then freed), on the headset at each "

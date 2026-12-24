@@ -1,0 +1,35 @@
+// GpuBench's products with real 16-bit types in memory and in the sums (DXC, Vulkan only: Unity calls it experimental
+// there). Where they cannot run ComputeShader.IsSupported is false and GpuBench skips them.
+#pragma only_renderers vulkan
+#pragma use_dxc vulkan
+#pragma require Native16Bit
+#pragma kernel N16_R3 CSNAME=N16_R3 ROWS=3
+#pragma kernel N16_R8 CSNAME=N16_R8 ROWS=8
+
+StructuredBuffer<float4> X;
+StructuredBuffer<float16_t4> WP16;
+RWStructuredBuffer<float4> O;
+uint Rows, K4, N4;
+
+[numthreads(16, 4, 1)]
+void CSNAME(uint3 id : SV_DispatchThreadID)
+{
+    uint row = id.y * ROWS;
+    if (id.x >= N4 || row >= Rows)
+        return;
+    float16_t4 acc[ROWS];
+    [unroll] for (uint r = 0; r < ROWS; r++) acc[r] = (float16_t4)0;
+    uint at = id.x;
+    for (uint k = 0; k < K4; k++, at += 4 * N4)
+    {
+        float16_t4 w0 = WP16[at], w1 = WP16[at + N4], w2 = WP16[at + 2 * N4], w3 = WP16[at + 3 * N4];
+        [unroll] for (uint r = 0; r < ROWS; r++)
+        {
+            float16_t4 x = (float16_t4)X[(row + r) * K4 + k];
+            acc[r] += x.x * w0 + x.y * w1 + x.z * w2 + x.w * w3;
+        }
+    }
+    [unroll] for (uint s = 0; s < ROWS; s++)
+        if (row + s < Rows)
+            O[(row + s) * N4 + id.x] = (float4)acc[s];
+}

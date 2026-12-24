@@ -83,6 +83,15 @@ public class SceneObject : MonoBehaviour
     public int CachedBytes => (_cachedGlb?.Length ?? 0) + (_cachedTriangles?.Length ?? 0) * sizeof(float);
     public double LastLoadMs => _loader != null ? _loader.LastLoadMs : 0;
 
+    /// <summary>What draws the mesh in the room, also while it grows; null = the placeholder is shown.</summary>
+    public MeshFilter ShownMesh => _loader != null ? _loader.Shown : null;
+
+    /// <summary>The sketch's picture (null if there is none), the side of its frame and the direction it is seen from, in
+    /// the object's local frame.</summary>
+    public Texture2D SketchTexture => _sketch != null ? _sketch.Texture : null;
+    public float SketchSide { get; private set; }
+    public Vector3 SketchFrom { get; private set; }
+
     /// <summary>Tokens of the mesh being generated piece by piece, 0 when none is.</summary>
     public int StreamedTokens => _sequence?.Ids.Count ?? 0;
 
@@ -143,10 +152,13 @@ public class SceneObject : MonoBehaviour
         pointsGo.transform.SetParent(transform, false);
         _points = pointsGo.AddComponent<PointCloudRenderer>();
         _points.Show(LocalPoints, pointMaterial, pointSize, pointColor);
+        var radius = entry.sketch_radius > 0f ? entry.sketch_radius : 0.5f;
+        SketchSide = SketchCard.SideOf(radius);
+        float around = entry.sketch_azimuth * Mathf.Deg2Rad, up = entry.sketch_elevation * Mathf.Deg2Rad;
+        SketchFrom = new Vector3(-Mathf.Cos(up) * Mathf.Cos(around), Mathf.Sin(up), -Mathf.Cos(up) * Mathf.Sin(around));  // sketch.py, x negated
         if (sketchPng != null)
         {
-            _sketch = SketchCard.Create(transform, sketchPng, entry.sketch_radius > 0f ? entry.sketch_radius : 0.5f,
-                                        objectId);
+            _sketch = SketchCard.Create(transform, sketchPng, radius, objectId);
             if (_sketch != null)
                 _sketchPng = sketchPng;
         }

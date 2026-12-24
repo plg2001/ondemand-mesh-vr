@@ -1,0 +1,48 @@
+{
+  "label": "",
+  "link": "device",
+  "server_url": null,
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1798032873.859328,
+  "ended_pc": 1798033024.5419605,
+  "clock_offset_s": {
+    "start": 21.882,
+    "end": 21.887
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "(no server)",
+  "app_restarted": true,
+  "fps_rows": 153,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "app": {
+    "job_threads": 2,
+    "cores": "4-6"
+  },
+  "ondevice": {
+    "model": "meshpad",
+    "package": "ondevice/meshpad",
+    "backend": "auto",
+    "encoder_backend": "",
+    "precision": "auto",
+    "encoder": "start",
+    "speculator": true,
+    "sync_readback": false,
+    "max_new_tokens": 4000,
+    "time_budget_s": 300.0,
+    "attempts": 3,
+    "seed": 0,
+    "scene": "demo_room",
+    "objects": [
+      "box_01",
+      "chair_01",
+      "lamp_01"
+    ],
+    "all_objects": true,
+    "frame_ms": 4,
+    "encoder_workers": 0,
+    "encode_again": true,
+    "gpu_bench": true
+  }
+}

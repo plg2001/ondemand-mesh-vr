@@ -1,0 +1,56 @@
+{
+ "session": "20261223_143431_device",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "device",
+ "where": "headset",
+ "model": "meshpad",
+ "backend": "gpu",
+ "precision": "fp16",
+ "started": "2026-12-23T14:34:33",
+ "duration_s": 150.68263244628906,
+ "ready_s": 47.24,
+ "first_s": null,
+ "app_rss_mb": 683.0,
+ "job_threads": 2,
+ "fps": {
+  "generating_median": 72.0,
+  "idle_median": 72.0
+ },
+ "reserve": null,
+ "objects": [
+  {
+   "id": "box_01",
+   "seconds": 14.5732,
+   "first_s": null,
+   "tokens": 202,
+   "steps": 75,
+   "step_ms": 180.8,
+   "triangles": 39,
+   "fscore": 0.7409094893673754,
+   "mesh": "meshes/20261223_143606_box_01_a1.obj"
+  },
+  {
+   "id": "lamp_01",
+   "seconds": 13.6153,
+   "first_s": null,
+   "tokens": 241,
+   "steps": 92,
+   "step_ms": 97.5,
+   "triangles": 38,
+   "fscore": 0.6055146117533361,
+   "mesh": "meshes/20261223_143620_lamp_01_a1.obj"
+  },
+  {
+   "id": "chair_01",
+   "seconds": 63.6053,
+   "first_s": null,
+   "tokens": 1218,
+   "steps": 451,
+   "step_ms": 108.4,
+   "triangles": 247,
+   "fscore": 0.5345419747899159,
+   "mesh": "meshes/20261223_143723_chair_01_a1.obj"
+  }
+ ]
+}

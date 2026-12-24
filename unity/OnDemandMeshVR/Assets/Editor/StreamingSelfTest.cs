@@ -592,7 +592,7 @@ public static class StreamingSelfTest
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
                 model = Arg("-streamModel", "meshinpainting"), package = Path.GetFullPath(Arg("-streamPackage", "")),
-                backend = Arg("-streamBackend", "cpu"), precision = Arg("-streamBackend", "cpu") == "gpu" ? "fp16" : "fp32",
+                backend = Arg("-streamBackend", "cpu"), precision = "auto",  // cpu fp32, gpu fp16
                 max_new_tokens = int.Parse(Arg("-streamTokens", "4000")), encoder = "start", attempts = 1, all_objects = true, objects = objects,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
@@ -971,14 +971,13 @@ public static class StreamingSelfTest
         }
     }
 
-    /// <summary>The whole scene with the status panel, and half of it from where a user stands, without panel and
-    /// labels.</summary>
+    /// <summary>The whole scene, half of it from where a user stands without panel and labels; then the panel as the user has it, and from near.</summary>
     static void TakePicture(string name)
     {
         var output = SessionState.GetString(OutputKey, "");
         var camera = Camera.main;
         Render(camera, Path.Combine(output, $"scene_{name}.png"));
-        var hidden = UnityEngine.Object.FindObjectsByType<HeadsetStatusPanel>(FindObjectsSortMode.None).Cast<Component>()
+        var hidden = UnityEngine.Object.FindObjectsByType<StatusPanel>(FindObjectsSortMode.None).Cast<Component>()
             .Concat(UnityEngine.Object.FindObjectsByType<ObjectLabel>(FindObjectsSortMode.None)).Select(c => c.gameObject).ToList();
         hidden.ForEach(go => go.SetActive(false));
         var t = camera.transform;
@@ -999,9 +998,61 @@ public static class StreamingSelfTest
             camera.fieldOfView = 40f;
             Render(camera, Path.Combine(output, $"close_{id}_{name}.png"));
         }
+        hidden.ForEach(go => go.SetActive(true));
+        var panel = UnityEngine.Object.FindFirstObjectByType<StatusPanel>();
+        if (panel != null)
+        {
+            void Look(string file, bool near, float open = 1f)
+            {
+                t.position = new Vector3(0f, 1.6f, -0.4f);
+                t.rotation = Quaternion.Euler(8f, 0f, 0f);
+                camera.fieldOfView = 90f;  // about the headset's
+                panel.PlaceAt(t, open);
+                if (near)
+                {
+                    t.LookAt(panel.transform.position + 0.15f * panel.transform.up);
+                    camera.fieldOfView = 22f;
+                }
+                Render(camera, Path.Combine(output, file + ".png"));
+            }
+            Look($"panel_{name}", false);
+            Look($"panel_near_{name}", true);
+            if (name == "end")
+            {
+                Look("panel_folded", false, 0f);
+                foreach (var (file, edge, edgeWorks, here, alert) in new[]
+                         {
+                             ("both", StatusPanel.Edge.Online, true, true, ""), ("offline", StatusPanel.Edge.Offline, false, true, ""),
+                             ("headset", StatusPanel.Edge.NotUsed, false, true, ""), ("starting", StatusPanel.Edge.Starting, false, false, ""),
+                             ("alert", StatusPanel.Edge.Online, false, false, "<color=#ff6060>chair_01: HTTP 503: the sequence does not decode</color> (retry in 5 s)")
+                         })
+                {
+                    panel.Show(new StatusPanel.Status { Edge = edge, EdgeWorks = edgeWorks, HeadsetWorks = here, Coming = false, Model = "MeshInPainting",
+                                                        Fps = 72, Temperature = 29, Alert = alert, Busy = true }, _ => (0.5f, 12));
+                    Look($"panel_state_{file}", true);
+                }
+                const int times = 2000;  // what it costs the main thread in a frame, and whether it leaves garbage
+                panel.PlaceAt(t);
+                var bytes = GC.GetAllocatedBytesForCurrentThread();
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                for (var i = 0; i < times; i++)
+                    panel.SendMessage("LateUpdate");
+                Debug.Log(FormattableString.Invariant($"[StreamingSelfTest] panel: {watch.Elapsed.TotalMilliseconds / times * 1000:F1} us a frame, ") +
+                          $"{(GC.GetAllocatedBytesForCurrentThread() - bytes) / times} bytes, " +
+                          $"{panel.GetComponentsInChildren<Renderer>().Count(r => r.enabled)} renderers");
+                // it comes along with the head: turned, looking down and moved, the panel is at the same place of the view
+                var before = t.InverseTransformPoint(panel.transform.position);
+                t.rotation = Quaternion.Euler(35f, 70f, 0f);
+                t.position += new Vector3(0.5f, -0.3f, 0.2f);
+                for (var i = 0; i < 500; i++)
+                    panel.SendMessage("LateUpdate");
+                var off = Vector3.Distance(before, t.InverseTransformPoint(panel.transform.position));
+                Debug.Log(FormattableString.Invariant($"[StreamingSelfTest] panel: {1000f * off:F1} mm from its place of the view after a turn"));
+                Check(off < 0.01f, "the panel does not follow the head");
+            }
+        }
         t.SetPositionAndRotation(position, rotation);
         camera.fieldOfView = fov;
-        hidden.ForEach(go => go.SetActive(true));
     }
 
     static void Render(Camera camera, string path)

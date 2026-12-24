@@ -1,0 +1,175 @@
+// RADIO (MeshPad's and MeshInPainting's sketch encoder) on the headset's GPU: GpuEncoder.cs. 204 rows at a time: a thread
+// makes four outputs of four rows, the weights from fp16 RGBA textures as in GpuDecoder.compute, sums in fp32.
+#pragma kernel Mul MUL CSNAME=Mul
+#pragma kernel MulAdd MUL CSNAME=MulAdd ADD
+#pragma kernel MulGelu MUL CSNAME=MulGelu GELU
+#pragma kernel Norm NORM
+#pragma kernel Attend ATTEND
+
+#define ROWS 4
+#define HEADS 16
+#define HD4 20
+
+StructuredBuffer<float4> X, Ln, Bias;
+RWStructuredBuffer<float4> O;
+Texture2D<float4> W;
+uint Rows, RowAt, K4, N4, XRow, ORow;  // RowAt: the first row of this piece; XRow, ORow: where row 0 is
+float Eps;
+
+#ifdef MUL
+float Erf(float x)  // Abramowitz and Stegun 7.1.26: 1.5e-7
+{
+    float a = abs(x), t = 1 / (1 + 0.3275911 * a);
+    float y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+    return x < 0 ? -y : y;
+}
+
+[numthreads(16, 4, 1)]
+void CSNAME(uint3 id : SV_DispatchThreadID)
+{
+    uint n = id.x, row = RowAt + id.y * ROWS;
+    if (n >= N4 || row >= Rows)
+        return;
+    float4 acc[ROWS];
+    [unroll] for (uint r = 0; r < ROWS; r++) acc[r] = 0;
+    for (uint k = 0; k < K4; k++)
+    {
+        float4 w0 = W.Load(int3(n, 4 * k, 0)), w1 = W.Load(int3(n, 4 * k + 1, 0));
+        float4 w2 = W.Load(int3(n, 4 * k + 2, 0)), w3 = W.Load(int3(n, 4 * k + 3, 0));
+        [unroll] for (uint r = 0; r < ROWS; r++)
+        {
+            float4 x = X[(XRow + row + r) * K4 + k];
+            acc[r] += x.x * w0 + x.y * w1 + x.z * w2 + x.w * w3;
+        }
+    }
+    float4 bias = Bias[n];
+    [unroll] for (uint s = 0; s < ROWS; s++)
+        if (row + s < Rows)
+        {
+            uint at = (ORow + row + s) * N4 + n;
+            float4 y = acc[s] + bias;
+#if defined(ADD)
+            O[at] += y;
+#elif defined(GELU)
+            O[at] = 0.5 * y * (1 + float4(Erf(y.x * 0.70710678), Erf(y.y * 0.70710678), Erf(y.z * 0.70710678), Erf(y.w * 0.70710678)));
+#else
+            O[at] = y;
+#endif
+        }
+}
+#endif
+
+#ifdef NORM
+groupshared float Sum1[64];
+
+[numthreads(64, 1, 1)]
+void Norm(uint3 group : SV_GroupID, uint3 gt : SV_GroupThreadID)  // LayerNorm of a row
+{
+    uint i = gt.x, k, at = group.x * N4;
+    float s = 0;
+    for (k = i; k < N4; k += 64) s += dot(X[at + k], 1);
+    Sum1[i] = s;
+    GroupMemoryBarrierWithGroupSync();
+    float mean = 0;
+    for (k = 0; k < 64; k++) mean += Sum1[k];
+    mean /= 4 * N4;
+    GroupMemoryBarrierWithGroupSync();
+    s = 0;
+    for (k = i; k < N4; k += 64)
+    {
+        float4 d = X[at + k] - mean;
+        s += dot(d, d);
+    }
+    Sum1[i] = s;
+    GroupMemoryBarrierWithGroupSync();
+    s = 0;
+    for (k = 0; k < 64; k++) s += Sum1[k];
+    float scale = rsqrt(s / (4 * N4) + Eps);
+    for (k = i; k < N4; k += 64) O[at + k] = (X[at + k] - mean) * scale * Ln[k] + Bias[k];
+}
+#endif
+
+#ifdef ATTEND
+#define STRIDE (3 * HEADS * HD4)
+groupshared float4 Query[ROWS * HD4];
+groupshared float Scores[256 * ROWS];
+groupshared float Tops[64 * ROWS];
+groupshared float Best[ROWS];
+groupshared float4 Part[64 * ROWS];
+
+// One head of four rows over every row, each key and value read once for the four. X: (row, query heads, key heads, value heads)
+[numthreads(64, 1, 1)]
+void Attend(uint3 group : SV_GroupID, uint3 gt : SV_GroupThreadID)
+{
+    uint head = group.x, row0 = RowAt + group.y * ROWS, i = gt.x, p, d, r, t;
+    for (p = i; p < ROWS * HD4; p += 64)
+        Query[p] = X[min(row0 + p / HD4, Rows - 1) * STRIDE + head * HD4 + p % HD4];
+    float most[ROWS], sum[ROWS];
+    float4 acc[ROWS];
+    [unroll] for (r = 0; r < ROWS; r++)
+    {
+        most[r] = -1e30;
+        sum[r] = 0;
+        acc[r] = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (p = i; p < Rows; p += 64)
+    {
+        float s[ROWS];
+        [unroll] for (r = 0; r < ROWS; r++) s[r] = 0;
+        [loop] for (d = 0; d < HD4; d++)
+        {
+            float4 key = X[p * STRIDE + (HEADS + head) * HD4 + d];
+            [unroll] for (r = 0; r < ROWS; r++) s[r] += dot(Query[r * HD4 + d], key);
+        }
+        [unroll] for (r = 0; r < ROWS; r++)
+        {
+            s[r] *= 0.1118033989;  // 1 / sqrt(80)
+            Scores[p * ROWS + r] = s[r];
+            most[r] = max(most[r], s[r]);
+        }
+    }
+    [unroll] for (r = 0; r < ROWS; r++) Tops[i * ROWS + r] = most[r];
+    GroupMemoryBarrierWithGroupSync();
+    if (i < ROWS)
+    {
+        float highest = -1e30;
+        for (t = 0; t < 64; t++) highest = max(highest, Tops[t * ROWS + i]);
+        Best[i] = highest;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [loop] for (p = i; p < Rows; p += 64)
+        [unroll] for (r = 0; r < ROWS; r++)
+        {
+            float e = exp(Scores[p * ROWS + r] - Best[r]);
+            Scores[p * ROWS + r] = e;
+            sum[r] += e;
+        }
+    GroupMemoryBarrierWithGroupSync();
+    d = i % HD4;
+    if (i < 3 * HD4)
+        [loop] for (p = i / HD4; p < Rows; p += 3)
+        {
+            float4 value = X[p * STRIDE + (2 * HEADS + head) * HD4 + d];
+            [unroll] for (r = 0; r < ROWS; r++) acc[r] += Scores[p * ROWS + r] * value;
+        }
+    [unroll] for (r = 0; r < ROWS; r++)
+    {
+        Tops[i * ROWS + r] = sum[r];
+        Part[i * ROWS + r] = acc[r];
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (i < ROWS)
+    {
+        float all = 0;
+        for (t = 0; t < 64; t++) all += Tops[t * ROWS + i];
+        Best[i] = all;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (i < HD4)
+        [unroll] for (r = 0; r < ROWS; r++)
+            if (row0 + r < Rows)
+                O[((row0 + r) * HEADS + head) * HD4 + i] =
+                    (Part[i * ROWS + r] + Part[(i + HD4) * ROWS + r] + Part[(i + 2 * HD4) * ROWS + r]) / Best[r];
+}
+#endif

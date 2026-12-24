@@ -4,7 +4,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
-using System.Text;
 using System.Threading.Tasks;
 using OnDevice;
 using UnityEngine;
@@ -130,7 +129,7 @@ public class PointCloudScene : MonoBehaviour
     public bool disableStickLocomotionInEditor;
 
     [Header("Headset status panel / logging")]
-    [Tooltip("Text panel below the line of sight with server state, objects and frame rate (always on the headset)")]
+    [Tooltip("Low on the left of the view: who is working (edge, headset), a tile for every object of the room, the speed (always on the headset)")]
     public bool showStatusPanel = true;
 
     [Tooltip("Show the panel also in the Editor (there the Console is usually enough)")]
@@ -189,7 +188,7 @@ public class PointCloudScene : MonoBehaviour
     float _nextServerCheck;
     string _serverInfo = "not checked yet";
     string _lastEvent = "";
-    HeadsetStatusPanel _panel;
+    StatusPanel _panel;
     float _nextPanelUpdate;
     float _fps;
 
@@ -285,7 +284,7 @@ public class PointCloudScene : MonoBehaviour
         {
             var cam = CurrentCamera();
             if (cam != null)
-                _panel = HeadsetStatusPanel.Create(cam.transform);
+                _panel = StatusPanel.Create(cam.transform);
         }
         if (showLoadingScreen && (loadingScreenInEditor || !Application.isEditor))
         {
@@ -657,7 +656,9 @@ public class PointCloudScene : MonoBehaviour
             if (showPanel && Time.unscaledTime >= _nextPanelUpdate)
             {
                 _nextPanelUpdate = Time.unscaledTime + 0.25f;
-                _panel.SetText(StatusText());
+                if (_loaded)
+                    _panel.SetRoom(_objects);
+                _panel.Show(PanelStatus(), Progress);
             }
         }
         // Nothing is asked for (and no wait is counted) before the room is shown, with the edge as with the model on the
@@ -880,6 +881,11 @@ public class PointCloudScene : MonoBehaviour
             }
             var g = r.Last;
             var made = g.Tokens.Count - g.Resumed;
+            if (g.Resumed == 0)  // a whole mesh: the estimate for the next time
+            {
+                PlayerPrefs.SetFloat(HeadsetKey(_reserve.Settings, o), (float)seconds);
+                PlayerPrefs.Save();
+            }
             if (r.Attempts > 1)
                 edgeTokens = 0;  // the edge's sequence did not decode in the end: this mesh is another one
             var restartMs = double.IsNaN(first) ? seconds * 1e3 : (first - request.Since) * 1e3;
@@ -1249,122 +1255,83 @@ public class PointCloudScene : MonoBehaviour
         return lines;
     }
 
-    string StatusText()
+    // ------------------------------------------------------------------ the status panel
+    const string Warn = "<color=#ffb545>", Bad = "<color=#ff6b63>", End = "</color>";
+    string _alertEvent = "";
+    float _alertUntil;
+
+    /// <summary>Who is working now, how the server is, the numbers. In the split the edge works too, for every mesh the headset
+    /// makes from its encodings.</summary>
+    StatusPanel.Status PanelStatus()
     {
-        var sb = new StringBuilder();
-        sb.Append($"<b>On-demand mesh</b>   {_fps:F0} fps   mode {mode}   input {(_sketchesInUse ? "sketch" : "points")}   " +
-                  $"sticks {(_locomotionOff >= 0 ? "off" : "on")}{(AllObjects ? "   all objects" : "")}\n");
-        if (_onDevice != null)
-            sb.Append(_onDevice.State switch
-            {
-                OnDeviceReconstructor.Status.Ready =>
-                    $"On the headset <color=#70ff70>READY</color> {_onDevice.Settings.Label} (in {_onDevice.ReadySeconds:F0} s, " +
-                    $"weights {_onDevice.WeightBytes / 1048576.0:F0} MB)\n",
-                OnDeviceReconstructor.Status.Loading =>
-                    $"On the headset <color=#ffd760>LOADING</color> {_onDevice.Settings.Label}: {_onDevice.Info} " +
-                    $"({Time.realtimeSinceStartup:F0} s)\n",
-                _ => $"On the headset <color=#ff6060>FAILED</color> {_onDevice.Settings.Label}\n<size=80%>{_onDevice.Info}</size>\n"
-            });
-        else if (_starting != null)
-            sb.Append($"Edge <color=#ffd760>STARTING</color> {EffectiveServerUrl} ({_starting.elapsed_s:F0} s)\n" +
-                      $"<size=80%>{_starting.detail}</size>\n");
-        else
-            sb.Append(_serverOk
-                ? $"Edge <color=#70ff70>OK</color> {EffectiveServerUrl} ({_serverInfo})\n" + (!_split ? "" :
-                  _reserve == null ? "<color=#ff6060>The edge's model is not the headset's</color>\n" :
-                  $"The edge encodes, the headset generates: {(ReserveReady ? "ready" : _reserve.Info)}\n")
-                : $"Edge <color=#ff6060>NOT REACHABLE</color> {EffectiveServerUrl}\n<size=80%>{_serverInfo}</size>\n" +
-                  (ReserveReady ? "<color=#ffd760>The headset goes on by itself</color>\n" : _reserve != null &&
-                      _reserve.State == OnDeviceReconstructor.Status.Loading ? "<color=#ffd760>The headset is about to go on by itself</color>\n" : ""));
-        if (_loaded)
+        int onEdge = _onDevice == null ? EdgeRequests : 0, here = _inFlight.Count - onEdge;
+        var model = _onDevice ?? (_split || (!_serverOk && here > 0) ? _reserve : null);
+        return new StatusPanel.Status
         {
-            var inView = _objects.Count(o => o != null && o.inView);
-            var shown = _objects.Count(o => o != null && o.state == SceneObject.State.MeshReady);
-            var givenUp = _objects.Count(o => o != null && o.state == SceneObject.State.Failed && !o.WillRetry);
-            var partial = _objects.Count(o => o != null && o.ShowsPartialMesh);
-            var waiting = _objects.Count(o => o != null && o.inView && o.state != SceneObject.State.MeshReady &&
-                                              !(o.state == SceneObject.State.Failed && !o.WillRetry));
-            sb.Append($"Objects {_objects.Count} | in view {inView} | meshes {shown} | waiting {waiting}");
-            if (partial > 0)
-                sb.Append($" | incomplete {partial}");
-            if (givenUp > partial)
-                sb.Append($" | not served {givenUp - partial}");
-            sb.Append('\n');
-            AppendInFlight(sb);
-        }
-        if (_lastEvent.Length > 0)
-            sb.Append($"Last: {_lastEvent}");
-        return sb.ToString();
+            Edge = _onDevice != null ? StatusPanel.Edge.NotUsed : _starting != null ? StatusPanel.Edge.Starting
+                : _serverOk ? StatusPanel.Edge.Online : StatusPanel.Edge.Offline,
+            EdgeWorks = onEdge > 0 || _fetchingConditions || (_split && _serverOk && here > 0),
+            HeadsetWorks = here > 0,
+            Coming = _serverOk && (onEdge > 0 || _fetchingConditions),
+            Model = model != null ? model.Settings.Display : _health?.label ?? "",
+            Fps = _fps, Temperature = HeadsetPower.Temperature(),
+            Alert = Alert(),
+            Busy = _inFlight.Count > 0
+        };
     }
 
-    /// <summary>
-    /// The panel lines of the requests in flight: which objects, with which model, for how long, and an estimate of the
-    /// time left. The estimate is how long the same object took the last time with the same model (remembered across
-    /// runs) or, if never asked, the server's typical time (the median of its last meshes, or the mock's delay).
-    /// Several at once (server --batch): a title line, then one short line per object.
-    /// </summary>
-    void AppendInFlight(StringBuilder sb)
+    /// <summary>Of an object being made: 0-1 and the seconds left, from how long it took the last time; negative when
+    /// nobody knows, or when it takes longer than that.</summary>
+    (float part, int seconds) Progress(SceneObject o)
     {
-        if (_inFlight.Count == 0)
-            return;
-        var model = _onDevice != null || _inFlight[0].OnHeadset ? (_onDevice ?? _reserve).Settings.Label + " on the headset"
-            : _health != null && _health.label.Length > 0 ? _health.label : "edge";
-        var budget = _onDevice != null ? _onDevice.Settings.time_budget_s : _health?.budget_s ?? 0;
-        var giveUp = budget > 0 ? $", gives up at {budget:F0} s" : "";
-        if (_inFlight.Count == 1)
-        {
-            sb.Append($"<color=#ffd760>Reconstructing <b>{_inFlight[0].Object.objectId}</b></color> ({model}): ")
-              .Append(Progress(_inFlight[0])).Append(giveUp).Append('\n');
-            return;
-        }
-        sb.Append($"<color=#ffd760>Reconstructing {_inFlight.Count} together</color> ({model}{giveUp})\n");
         foreach (var request in _inFlight)
-            sb.Append($"   <b>{request.Object.objectId}</b> ").Append(Progress(request)).Append('\n');
+        {
+            if (request.Object != o)
+                continue;
+            var estimate = EstimateSeconds(o, request.OnHeadset);
+            var elapsed = Time.realtimeSinceStartupAsDouble - request.Since;
+            return estimate <= 0 ? (-1f, -1) : (Mathf.Min(0.96f, (float)(elapsed / estimate)),
+                                                estimate > elapsed ? (int)Math.Ceiling(estimate - elapsed) : -1);
+        }
+        return (-1f, -1);
     }
 
-    string Progress(InFlightRequest request)
+    /// <summary>What the user must know and the line on top does not say, or "": a model that did not load, for a while the
+    /// last failure.</summary>
+    string Alert()
     {
-        var o = request.Object;
-        var elapsed = Time.realtimeSinceStartupAsDouble - request.Since;
-        var sb = new StringBuilder($"{elapsed:F0} s");
-        var g = request.OnHeadset ? _reserve.Current : _onDevice?.Current;
-        if (request.OnHeadset)
-            return sb.Append($", {o.StreamedTokens} tokens" + (g == null ? "" : $", {g.TokensPerSecond:F1}/s")).ToString();
-        if (g != null)
-            sb.Append($", {g.Tokens.Count} tokens, {g.TokensPerSecond:F1}/s");
-        else if (o.StreamedTokens > 0)
-            sb.Append($", {o.StreamedTokens} tokens");
-        var (estimate, source) = EstimateSeconds(o);
-        if (estimate <= 0)
-            sb.Append(", no estimate yet");
-        else if (elapsed < estimate)
-            sb.Append($", about {Math.Ceiling(estimate - elapsed):F0} s left ({source} {estimate:F0} s)");
-        else
-            sb.Append($", longer than {source} ({estimate:F0} s)");
-        return sb.ToString();
+        if (_onDevice != null && _onDevice.State != OnDeviceReconstructor.Status.Ready)
+            return _onDevice.State == OnDeviceReconstructor.Status.Failed ? $"{Bad}model not loaded{End}  {_onDevice.Info}" : $"{Warn}loading{End}  {_onDevice.Info}";
+        if (_split && _reserve == null)
+            return $"{Bad}the Edge's model is not the headset's{End}";
+        if (_lastEvent != _alertEvent)
+        {
+            _alertEvent = _lastEvent;
+            _alertUntil = _lastEvent.StartsWith("<color=#ff6060>") ? Time.unscaledTime + 12f : 0f;
+        }
+        return Time.unscaledTime < _alertUntil ? _lastEvent : "";
     }
 
-    (double seconds, string source) EstimateSeconds(SceneObject o)
+    /// <summary>Seconds this object should take, 0 when nobody knows; onReserve: made by the headset in the server's place.</summary>
+    double EstimateSeconds(SceneObject o, bool onReserve)
     {
-        var key = DurationKey(o);
+        var key = onReserve ? ReserveKey(o) : DurationKey(o);
         if (key != null && PlayerPrefs.HasKey(key))
-            return (PlayerPrefs.GetFloat(key), "last time");
-        if (_onDevice == null && _health != null && _health.typical_s > 0)
-            return (_health.typical_s, "typical");
-        return (0, "");
+            return PlayerPrefs.GetFloat(key);
+        return _onDevice == null && !onReserve && _health != null ? _health.typical_s : 0;
     }
+
+    static string HeadsetKey(OnDeviceSettings s, SceneObject o) =>
+        $"ondevice_seconds/{s.model}/{s.backend}/{s.precision}/{s.encoder}/{(s.speculator ? "spec" : "nospec")}/{o.objectId}";
+
+    /// <summary>As DurationKey, for a whole mesh made by the reserve (null when it goes on from the edge's pieces: how much is
+    /// left is not known).</summary>
+    string ReserveKey(SceneObject o) => _reserve == null || (!_split && o.StreamedTokens > 0) ? null : HeadsetKey(_reserve.Settings, o);
 
     /// <summary>PlayerPrefs key of how long this object took with the server's current model (null: model unknown),
     /// or with the model on the headset and its settings.</summary>
-    string DurationKey(SceneObject o)
-    {
-        if (_onDevice != null)
-        {
-            var s = _onDevice.Settings;
-            return $"ondevice_seconds/{s.model}/{s.backend}/{s.precision}/{s.encoder}/{(s.speculator ? "spec" : "nospec")}/{o.objectId}";
-        }
-        return _health == null || _health.model.Length == 0 ? null : $"edge_seconds/{_health.backend}/{_health.model}/{o.objectId}";
-    }
+    string DurationKey(SceneObject o) => _onDevice != null ? HeadsetKey(_onDevice.Settings, o)
+        : _health == null || _health.model.Length == 0 ? null : $"edge_seconds/{_health.backend}/{_health.model}/{o.objectId}";
 
     // ------------------------------------------------------------------ manual / reconstruct-all
     [ContextMenu("Reconstruct all objects")]

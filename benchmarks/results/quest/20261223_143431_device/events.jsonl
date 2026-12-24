@@ -1,0 +1,93 @@
+{"t": 1798032951.793, "object": "box_01", "event": "requested", "where": "headset"}
+{"t": 1798032955.105, "object": "box_01", "event": "generating", "seconds": 3.3, "tokens": 1, "steps": 0}
+{"t": 1798032955.703, "object": "box_01", "event": "first", "first_s": 3.91}
+{"t": 1798032956.235, "object": "box_01", "event": "generating", "seconds": 4.4, "tokens": 19, "steps": 6}
+{"t": 1798032957.321, "object": "box_01", "event": "generating", "seconds": 5.5, "tokens": 35, "steps": 12}
+{"t": 1798032958.405, "object": "box_01", "event": "generating", "seconds": 6.6, "tokens": 51, "steps": 18}
+{"t": 1798032959.493, "object": "box_01", "event": "generating", "seconds": 7.7, "tokens": 67, "steps": 24}
+{"t": 1798032960.579, "object": "box_01", "event": "generating", "seconds": 8.8, "tokens": 85, "steps": 30}
+{"t": 1798032961.666, "object": "box_01", "event": "generating", "seconds": 9.9, "tokens": 99, "steps": 36}
+{"t": 1798032962.752, "object": "box_01", "event": "generating", "seconds": 11.0, "tokens": 115, "steps": 42}
+{"t": 1798032963.809, "object": "box_01", "event": "generating", "seconds": 12.0, "tokens": 131, "steps": 48}
+{"t": 1798032964.81, "object": "box_01", "event": "generating", "seconds": 13.0, "tokens": 158, "steps": 57}
+{"t": 1798032965.892, "object": "box_01", "event": "generating", "seconds": 14.1, "tokens": 191, "steps": 70}
+{"t": 1798032966.374, "object": "box_01", "event": "done", "seconds": 14.6, "tokens": 202, "steps": 75, "triangles": 37, "view_s": 14.6, "mesh": "meshes/20261223_143606_box_01_a1.obj", "fscore": 0.7409094893673754}
+{"t": 1798032966.374, "object": "box_01", "event": "done", "view_s": 14.581, "mesh": "meshes/20261223_143606_box_01_a1.obj", "fscore": 0.7409094893673754}
+{"t": 1798032966.392, "object": "roundtable_01", "event": "requested", "where": "headset"}
+{"t": 1798032966.393, "object": "bench_01", "event": "requested", "where": "headset"}
+{"t": 1798032966.394, "object": "lamp_01", "event": "requested", "where": "headset"}
+{"t": 1798032970.675, "object": "lamp_01", "event": "generating", "seconds": 4.3, "tokens": 1, "steps": 0}
+{"t": 1798032971.226, "object": "lamp_01", "event": "first", "first_s": 4.83}
+{"t": 1798032971.744, "object": "lamp_01", "event": "generating", "seconds": 5.4, "tokens": 19, "steps": 6}
+{"t": 1798032972.759, "object": "lamp_01", "event": "generating", "seconds": 6.4, "tokens": 42, "steps": 15}
+{"t": 1798032973.775, "object": "lamp_01", "event": "generating", "seconds": 7.4, "tokens": 68, "steps": 25}
+{"t": 1798032974.848, "object": "lamp_01", "event": "generating", "seconds": 8.5, "tokens": 97, "steps": 36}
+{"t": 1798032975.921, "object": "lamp_01", "event": "generating", "seconds": 9.5, "tokens": 126, "steps": 47}
+{"t": 1798032976.993, "object": "lamp_01", "event": "generating", "seconds": 10.6, "tokens": 155, "steps": 58}
+{"t": 1798032978.065, "object": "lamp_01", "event": "generating", "seconds": 11.7, "tokens": 182, "steps": 69}
+{"t": 1798032979.135, "object": "lamp_01", "event": "generating", "seconds": 12.7, "tokens": 215, "steps": 82}
+{"t": 1798032980.015, "object": "lamp_01", "event": "done", "seconds": 13.6, "tokens": 241, "steps": 92, "triangles": 38, "view_s": 28.2, "mesh": "meshes/20261223_143620_lamp_01_a1.obj", "fscore": 0.6055146117533361}
+{"t": 1798032980.016, "object": "lamp_01", "event": "done", "view_s": 28.22, "mesh": "meshes/20261223_143620_lamp_01_a1.obj", "fscore": 0.6055146117533361}
+{"t": 1798032980.049, "object": "chair_01", "event": "requested", "where": "headset"}
+{"t": 1798032983.284, "object": "chair_01", "event": "generating", "seconds": 3.2, "tokens": 1, "steps": 0}
+{"t": 1798032983.726, "object": "chair_01", "event": "first", "first_s": 3.68}
+{"t": 1798032984.343, "object": "chair_01", "event": "generating", "seconds": 4.3, "tokens": 23, "steps": 8}
+{"t": 1798032985.346, "object": "chair_01", "event": "generating", "seconds": 5.3, "tokens": 45, "steps": 16}
+{"t": 1798032986.376, "object": "chair_01", "event": "generating", "seconds": 6.3, "tokens": 61, "steps": 22}
+{"t": 1798032987.464, "object": "chair_01", "event": "generating", "seconds": 7.4, "tokens": 79, "steps": 28}
+{"t": 1798032988.549, "object": "chair_01", "event": "generating", "seconds": 8.5, "tokens": 95, "steps": 34}
+{"t": 1798032989.635, "object": "chair_01", "event": "generating", "seconds": 9.6, "tokens": 109, "steps": 40}
+{"t": 1798032990.693, "object": "chair_01", "event": "generating", "seconds": 10.6, "tokens": 127, "steps": 46}
+{"t": 1798032991.694, "object": "chair_01", "event": "generating", "seconds": 11.6, "tokens": 150, "steps": 55}
+{"t": 1798032992.749, "object": "chair_01", "event": "generating", "seconds": 12.7, "tokens": 185, "steps": 68}
+{"t": 1798032993.75, "object": "chair_01", "event": "generating", "seconds": 13.7, "tokens": 220, "steps": 81}
+{"t": 1798032994.793, "object": "chair_01", "event": "generating", "seconds": 14.7, "tokens": 262, "steps": 95}
+{"t": 1798032995.814, "object": "chair_01", "event": "generating", "seconds": 15.8, "tokens": 295, "steps": 106}
+{"t": 1798032996.901, "object": "chair_01", "event": "generating", "seconds": 16.9, "tokens": 322, "steps": 115}
+{"t": 1798032997.987, "object": "chair_01", "event": "generating", "seconds": 17.9, "tokens": 347, "steps": 124}
+{"t": 1798032999.073, "object": "chair_01", "event": "generating", "seconds": 19.0, "tokens": 370, "steps": 133}
+{"t": 1798033000.16, "object": "chair_01", "event": "generating", "seconds": 20.1, "tokens": 393, "steps": 142}
+{"t": 1798033001.189, "object": "chair_01", "event": "generating", "seconds": 21.1, "tokens": 417, "steps": 152}
+{"t": 1798033002.241, "object": "chair_01", "event": "generating", "seconds": 22.2, "tokens": 454, "steps": 165}
+{"t": 1798033003.273, "object": "chair_01", "event": "generating", "seconds": 23.2, "tokens": 491, "steps": 178}
+{"t": 1798033004.32, "object": "chair_01", "event": "generating", "seconds": 24.3, "tokens": 520, "steps": 189}
+{"t": 1798033005.351, "object": "chair_01", "event": "generating", "seconds": 25.3, "tokens": 533, "steps": 194}
+{"t": 1798033006.535, "object": "chair_01", "event": "generating", "seconds": 26.5, "tokens": 549, "steps": 200}
+{"t": 1798033007.705, "object": "chair_01", "event": "generating", "seconds": 27.7, "tokens": 565, "steps": 206}
+{"t": 1798033008.876, "object": "chair_01", "event": "generating", "seconds": 28.8, "tokens": 581, "steps": 212}
+{"t": 1798033010.002, "object": "chair_01", "event": "generating", "seconds": 30.0, "tokens": 597, "steps": 218}
+{"t": 1798033011.017, "object": "chair_01", "event": "generating", "seconds": 31.0, "tokens": 620, "steps": 227}
+{"t": 1798033012.017, "object": "chair_01", "event": "generating", "seconds": 32.0, "tokens": 649, "steps": 238}
+{"t": 1798033013.021, "object": "chair_01", "event": "generating", "seconds": 33.0, "tokens": 678, "steps": 249}
+{"t": 1798033014.109, "object": "chair_01", "event": "generating", "seconds": 34.1, "tokens": 712, "steps": 261}
+{"t": 1798033015.112, "object": "chair_01", "event": "generating", "seconds": 35.1, "tokens": 741, "steps": 272}
+{"t": 1798033016.269, "object": "chair_01", "event": "generating", "seconds": 36.2, "tokens": 751, "steps": 276}
+{"t": 1798033017.356, "object": "chair_01", "event": "generating", "seconds": 37.3, "tokens": 760, "steps": 279}
+{"t": 1798033018.441, "object": "chair_01", "event": "generating", "seconds": 38.4, "tokens": 767, "steps": 282}
+{"t": 1798033019.528, "object": "chair_01", "event": "generating", "seconds": 39.5, "tokens": 776, "steps": 285}
+{"t": 1798033020.6, "object": "chair_01", "event": "generating", "seconds": 40.6, "tokens": 783, "steps": 288}
+{"t": 1798033021.697, "object": "chair_01", "event": "generating", "seconds": 41.6, "tokens": 804, "steps": 295}
+{"t": 1798033022.713, "object": "chair_01", "event": "generating", "seconds": 42.7, "tokens": 832, "steps": 305}
+{"t": 1798033023.739, "object": "chair_01", "event": "generating", "seconds": 43.7, "tokens": 861, "steps": 316}
+{"t": 1798033024.77, "object": "chair_01", "event": "generating", "seconds": 44.7, "tokens": 890, "steps": 327}
+{"t": 1798033025.788, "object": "chair_01", "event": "generating", "seconds": 45.7, "tokens": 919, "steps": 338}
+{"t": 1798033026.817, "object": "chair_01", "event": "generating", "seconds": 46.8, "tokens": 950, "steps": 349}
+{"t": 1798033027.984, "object": "chair_01", "event": "generating", "seconds": 47.9, "tokens": 978, "steps": 359}
+{"t": 1798033029.077, "object": "chair_01", "event": "generating", "seconds": 49.0, "tokens": 985, "steps": 362}
+{"t": 1798033030.164, "object": "chair_01", "event": "generating", "seconds": 50.1, "tokens": 994, "steps": 365}
+{"t": 1798033031.25, "object": "chair_01", "event": "generating", "seconds": 51.2, "tokens": 1001, "steps": 368}
+{"t": 1798033032.337, "object": "chair_01", "event": "generating", "seconds": 52.3, "tokens": 1010, "steps": 371}
+{"t": 1798033033.435, "object": "chair_01", "event": "generating", "seconds": 53.4, "tokens": 1022, "steps": 375}
+{"t": 1798033034.547, "object": "chair_01", "event": "generating", "seconds": 54.5, "tokens": 1044, "steps": 383}
+{"t": 1798033035.583, "object": "chair_01", "event": "generating", "seconds": 55.5, "tokens": 1071, "steps": 394}
+{"t": 1798033036.625, "object": "chair_01", "event": "generating", "seconds": 56.6, "tokens": 1100, "steps": 405}
+{"t": 1798033037.642, "object": "chair_01", "event": "generating", "seconds": 57.6, "tokens": 1126, "steps": 415}
+{"t": 1798033038.705, "object": "chair_01", "event": "generating", "seconds": 58.7, "tokens": 1152, "steps": 425}
+{"t": 1798033039.757, "object": "chair_01", "event": "generating", "seconds": 59.7, "tokens": 1178, "steps": 435}
+{"t": 1798033040.831, "object": "chair_01", "event": "generating", "seconds": 60.8, "tokens": 1201, "steps": 444}
+{"t": 1798033041.855, "object": "chair_01", "event": "generating", "seconds": 61.8, "tokens": 1208, "steps": 447}
+{"t": 1798033042.957, "object": "chair_01", "event": "generating", "seconds": 62.9, "tokens": 1217, "steps": 450}
+{"t": 1798033043.659, "object": "chair_01", "event": "done", "seconds": 63.6, "tokens": 1218, "steps": 451, "triangles": 217, "view_s": 91.9, "mesh": "meshes/20261223_143723_chair_01_a1.obj", "fscore": 0.5345419747899159}
+{"t": 1798033043.66, "object": "chair_01", "event": "done", "view_s": 91.866, "mesh": "meshes/20261223_143723_chair_01_a1.obj", "fscore": 0.5345419747899159}
+{"t": 1798033043.762, "object": "cylinder_01", "event": "requested", "where": "headset"}
+{"t": 1798033043.763, "object": "table_01", "event": "requested", "where": "headset"}

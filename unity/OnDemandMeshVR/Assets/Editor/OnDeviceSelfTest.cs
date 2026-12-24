@@ -28,7 +28,7 @@ using UnityEngine;
 /// Menu Tools > On-device, or in batch mode (Unity closed; exit code 0 = passed):
 ///   Unity.exe -batchmode -projectPath unity/OnDemandMeshVR -executeMethod OnDeviceSelfTest.RunFromCommandLine
 ///     -logFile selftest.log [-ondevicePackage DIR] [-ondeviceBackend gpu|cpu] [-ondevicePrecision fp16|fp32]
-///     [-ondeviceParts encoder,decoder] [-ondeviceResult result.json]
+///     [-ondeviceParts encoder,decoder] [-ondeviceEngine kernels|sentis] [-ondeviceResult result.json]
 /// </summary>
 public static class OnDeviceSelfTest
 {
@@ -76,6 +76,7 @@ public static class OnDeviceSelfTest
         // batch mode: nothing resumes a task that yields, so the runtime does not yield and every readback waits:
         // the whole test runs inside this call
         MeshPadRuntime.YieldToFrames = false;
+        MeshPadRuntime.OwnKernels = Arg("-ondeviceEngine", "kernels") != "sentis";
         var ok = false;
         try
         {
@@ -92,6 +93,35 @@ public static class OnDeviceSelfTest
         finally
         {
             MeshPadRuntime.YieldToFrames = true;
+            Debug.Log($"[OnDeviceSelfTest] SELFTEST {(ok ? "PASSED" : "FAILED")}");
+            EditorApplication.Exit(ok ? 0 : 1);
+        }
+    }
+
+    /// <summary>The GPU bench of the headset (GpuBench) on this PC's GPU, in batch mode: -executeMethod
+    /// OnDeviceSelfTest.BenchFromCommandLine [-force-vulkan] (the headset's API); passed = every product that ran is right.</summary>
+    public static void BenchFromCommandLine()
+    {
+        var ok = false;
+        try
+        {
+            CsvLog.Folder = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Temp"));
+            var task = GpuBench.RunAsync(null, false);
+            if (!task.IsCompleted)
+                Debug.LogError("[OnDeviceSelfTest] the bench did not run synchronously");
+            else
+            {
+                var products = task.Result.Where(r => r.Test == "product" && string.IsNullOrEmpty(r.Detail)).ToList();
+                ok = products.Count > 10 && products.All(r => r.Error < (r.Kernel.Contains("H_") || r.Kernel.StartsWith("N16") ? 0.1 : 1e-3));
+            }
+        }
+        catch (Exception e)
+        {
+            Debug.LogError($"[OnDeviceSelfTest] {e}");
+        }
+        finally
+        {
+            CsvLog.Folder = null;
             Debug.Log($"[OnDeviceSelfTest] SELFTEST {(ok ? "PASSED" : "FAILED")}");
             EditorApplication.Exit(ok ? 0 : 1);
         }
@@ -257,7 +287,7 @@ public static class OnDeviceSelfTest
                     maxDiff = Math.Max(maxDiff, Math.Abs(mine[i] - cond[i]));
                     maxRef = Math.Max(maxRef, Math.Abs(cond[i]));
                 }
-                Line($"encoder: loaded in {loadS:F1} s ({runtime.EncoderBytes / 1048576.0:F0} MB), encoded in {encS:F2} s, " +
+                Line($"encoder ({runtime.EncoderEngine}): loaded in {loadS:F1} s ({runtime.EncoderBytes / 1048576.0:F0} MB), encoded in {encS:F2} s, " +
                      $"max |diff| {maxDiff.ToString("E2", inv)} (relative {(maxDiff / maxRef).ToString("E2", inv)})");
                 ok &= maxDiff / maxRef < 2e-3;
                 runtime.UnloadEncoder();
@@ -268,7 +298,7 @@ public static class OnDeviceSelfTest
                 var maxNew = expected.MetaInt("max_new_tokens");
                 var t0 = DateTime.Now;
                 await runtime.LoadDecoderAsync();
-                Line($"decoder + speculator: loaded in {(DateTime.Now - t0).TotalSeconds:F1} s ({runtime.DecoderBytes / 1048576.0:F0} MB)");
+                Line($"decoder + speculator ({runtime.DecoderEngine}): loaded in {(DateTime.Now - t0).TotalSeconds:F1} s ({runtime.DecoderBytes / 1048576.0:F0} MB)");
                 var o = new GenerateOptions
                 {
                     Greedy = true, MaxNewTokens = maxNew, Speculator = true, SyncReadback = true, KeepLogits = true,

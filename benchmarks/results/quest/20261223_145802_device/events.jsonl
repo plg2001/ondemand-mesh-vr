@@ -1,0 +1,55 @@
+{"t": 1798034322.103, "object": "laptop_01", "event": "requested", "where": "headset"}
+{"t": 1798034322.11, "object": "bench_01", "event": "requested", "where": "headset"}
+{"t": 1798034322.111, "object": "lamp_01", "event": "requested", "where": "headset"}
+{"t": 1798034326.309, "object": "lamp_01", "event": "generating", "seconds": 4.2, "tokens": 3, "steps": 0}
+{"t": 1798034326.615, "object": "lamp_01", "event": "first", "first_s": 4.5}
+{"t": 1798034327.367, "object": "lamp_01", "event": "generating", "seconds": 5.3, "tokens": 22, "steps": 7}
+{"t": 1798034328.439, "object": "lamp_01", "event": "generating", "seconds": 6.3, "tokens": 41, "steps": 14}
+{"t": 1798034329.456, "object": "lamp_01", "event": "generating", "seconds": 7.3, "tokens": 60, "steps": 21}
+{"t": 1798034330.512, "object": "lamp_01", "event": "generating", "seconds": 8.4, "tokens": 92, "steps": 33}
+{"t": 1798034331.551, "object": "lamp_01", "event": "generating", "seconds": 9.4, "tokens": 136, "steps": 49}
+{"t": 1798034332.598, "object": "lamp_01", "event": "generating", "seconds": 10.5, "tokens": 180, "steps": 65}
+{"t": 1798034333.622, "object": "lamp_01", "event": "generating", "seconds": 11.5, "tokens": 222, "steps": 81}
+{"t": 1798034333.813, "object": "lamp_01", "event": "done", "seconds": 11.7, "tokens": 223, "steps": 82, "triangles": 44, "view_s": 11.7, "mesh": "meshes/20261223_145853_lamp_01_a1.obj", "fscore": 0.3887271640998407}
+{"t": 1798034333.814, "object": "lamp_01", "event": "done", "view_s": 11.712, "mesh": "meshes/20261223_145853_lamp_01_a1.obj", "fscore": 0.3887271640998407}
+{"t": 1798034333.833, "object": "box_01", "event": "requested", "where": "headset"}
+{"t": 1798034338.032, "object": "box_01", "event": "generating", "seconds": 4.2, "tokens": 3, "steps": 0}
+{"t": 1798034338.35, "object": "box_01", "event": "first", "first_s": 4.52}
+{"t": 1798034339.104, "object": "box_01", "event": "generating", "seconds": 5.3, "tokens": 24, "steps": 7}
+{"t": 1798034340.054, "object": "box_01", "event": "done", "seconds": 6.2, "tokens": 43, "steps": 14, "triangles": 12, "view_s": 18.0, "mesh": "meshes/20261223_145900_box_01_a1.obj", "fscore": 0.35382240417872524}
+{"t": 1798034340.055, "object": "box_01", "event": "done", "view_s": 17.954, "mesh": "meshes/20261223_145900_box_01_a1.obj", "fscore": 0.35382240417872524}
+{"t": 1798034340.158, "object": "roundtable_01", "event": "requested", "where": "headset"}
+{"t": 1798034340.159, "object": "cylinder_01", "event": "requested", "where": "headset"}
+{"t": 1798034340.16, "object": "chair_01", "event": "requested", "where": "headset"}
+{"t": 1798034342.116, "object": "chair_01", "event": "generating", "seconds": 2.0, "tokens": 3, "steps": 0}
+{"t": 1798034342.25, "object": "chair_01", "event": "first", "first_s": 2.09}
+{"t": 1798034343.172, "object": "chair_01", "event": "generating", "seconds": 3.0, "tokens": 57, "steps": 18}
+{"t": 1798034344.181, "object": "chair_01", "event": "generating", "seconds": 4.0, "tokens": 105, "steps": 34}
+{"t": 1798034345.241, "object": "chair_01", "event": "generating", "seconds": 5.1, "tokens": 150, "steps": 49}
+{"t": 1798034346.272, "object": "chair_01", "event": "generating", "seconds": 6.1, "tokens": 192, "steps": 63}
+{"t": 1798034347.316, "object": "chair_01", "event": "generating", "seconds": 7.2, "tokens": 234, "steps": 77}
+{"t": 1798034348.374, "object": "chair_01", "event": "generating", "seconds": 8.2, "tokens": 272, "steps": 91}
+{"t": 1798034349.405, "object": "chair_01", "event": "generating", "seconds": 9.2, "tokens": 305, "steps": 104}
+{"t": 1798034350.407, "object": "chair_01", "event": "generating", "seconds": 10.2, "tokens": 334, "steps": 115}
+{"t": 1798034351.41, "object": "chair_01", "event": "generating", "seconds": 11.2, "tokens": 367, "steps": 126}
+{"t": 1798034352.496, "object": "chair_01", "event": "generating", "seconds": 12.3, "tokens": 399, "steps": 138}
+{"t": 1798034353.584, "object": "chair_01", "event": "generating", "seconds": 13.4, "tokens": 429, "steps": 150}
+{"t": 1798034354.663, "object": "chair_01", "event": "generating", "seconds": 14.5, "tokens": 459, "steps": 162}
+{"t": 1798034355.724, "object": "chair_01", "event": "generating", "seconds": 15.6, "tokens": 491, "steps": 174}
+{"t": 1798034356.726, "object": "chair_01", "event": "generating", "seconds": 16.6, "tokens": 520, "steps": 185}
+{"t": 1798034357.8, "object": "chair_01", "event": "generating", "seconds": 17.6, "tokens": 546, "steps": 195}
+{"t": 1798034358.803, "object": "chair_01", "event": "generating", "seconds": 18.6, "tokens": 569, "steps": 204}
+{"t": 1798034359.806, "object": "chair_01", "event": "generating", "seconds": 19.6, "tokens": 592, "steps": 213}
+{"t": 1798034360.809, "object": "chair_01", "event": "generating", "seconds": 20.6, "tokens": 617, "steps": 222}
+{"t": 1798034361.811, "object": "chair_01", "event": "generating", "seconds": 21.7, "tokens": 640, "steps": 231}
+{"t": 1798034362.867, "object": "chair_01", "event": "generating", "seconds": 22.7, "tokens": 666, "steps": 241}
+{"t": 1798034363.87, "object": "chair_01", "event": "generating", "seconds": 23.7, "tokens": 689, "steps": 250}
+{"t": 1798034364.873, "object": "chair_01", "event": "generating", "seconds": 24.7, "tokens": 714, "steps": 259}
+{"t": 1798034365.876, "object": "chair_01", "event": "generating", "seconds": 25.7, "tokens": 737, "steps": 268}
+{"t": 1798034366.96, "object": "chair_01", "event": "generating", "seconds": 26.8, "tokens": 762, "steps": 277}
+{"t": 1798034367.962, "object": "chair_01", "event": "generating", "seconds": 27.8, "tokens": 785, "steps": 286}
+{"t": 1798034368.965, "object": "chair_01", "event": "generating", "seconds": 28.8, "tokens": 810, "steps": 295}
+{"t": 1798034369.969, "object": "chair_01", "event": "generating", "seconds": 29.8, "tokens": 833, "steps": 304}
+{"t": 1798034370.972, "object": "chair_01", "event": "generating", "seconds": 30.8, "tokens": 856, "steps": 313}
+{"t": 1798034372.023, "object": "chair_01", "event": "done", "seconds": 31.9, "tokens": 873, "steps": 320, "triangles": 184, "view_s": 49.9, "mesh": "meshes/20261223_145932_chair_01_a1.obj", "fscore": 0.32044755070202807}
+{"t": 1798034372.024, "object": "chair_01", "event": "done", "view_s": 49.922, "mesh": "meshes/20261223_145932_chair_01_a1.obj", "fscore": 0.32044755070202807}

@@ -25,14 +25,16 @@ namespace OnDevice
 
         public string model = "meshpad";             // meshpad | meshinpainting (from the sketches) | meshanything (MeshAnything V2) | fastmesh: from the points
         public string package = "ondevice/meshpad";  // relative to persistentDataPath, or an absolute folder (Editor)
-        public string backend = "gpu";               // gpu | cpu
-        public string precision = "fp16";            // decoder weights in memory: fp16 | fp32
+        public string backend = "auto";              // of the decoder: gpu | cpu | auto (Choose)
+        public string precision = "auto";            // decoder weights in memory: fp16 | fp32 | auto (our kernels keep fp16 whatever it says)
         public string encoder = "start";             // start (all objects at load, then freed) | demand | pc | edge (reserve: the server sends its output)
+        public string encoder_backend = "";          // cpu | gpu | auto, when the encoder's is not the decoder's ("" = the same)
         public bool reserve;                         // MeshInPainting: the edge generates, the headset goes on without it when it is lost
         public bool split;                           // with reserve: the edge only encodes, the headset generates every mesh
         public float frame_ms = 4;                   // main-thread time per frame to queue the networks (0 = a whole pass at once)
         public int encoder_workers;                  // worker threads while the encoder runs on the CPU (0 = all): 1 froze the Quest 2 (14 December)
         public bool encode_again;                    // encoder start: encode also the sketches kept from an earlier run (to measure it)
+        public bool gpu_bench;                       // also the GPU's own time for a sketch and for whole passes (GpuEncoder, GpuDecoder), in ondevice_load.csv
         public bool speculator = true;               // MeshPad only
         public bool sync_readback;
         public int max_new_tokens = 4000;
@@ -49,6 +51,23 @@ namespace OnDevice
 
         public string PackageDir => Path.IsPathRooted(package) ? package : Path.Combine(Application.persistentDataPath, package);
         public BackendType Backend => backend == "cpu" ? BackendType.CPU : BackendType.GPUCompute;
+        public string EncoderOn => string.IsNullOrEmpty(encoder_backend) ? backend : encoder_backend;
+        public BackendType EncoderBackend => EncoderOn == "cpu" ? BackendType.CPU : BackendType.GPUCompute;
+
+        /// <summary>"auto" becomes gpu or cpu here, so that everything after it (logs, times kept, screens) says the real one.
+        /// The GPU has our kernels for the two sketch models (GpuEncoder, GpuDecoder); with Sentis' the CPU is several times
+        /// faster than it on the Quest 2 (3-4 December), so the other models stay there.</summary>
+        public OnDeviceSettings Choose()
+        {
+            var best = InputKind == "sketch" && GpuNetwork.TexturesSupported ? "gpu" : "cpu";
+            if (encoder_backend == "auto")
+                encoder_backend = best;
+            if (backend == "auto")
+                backend = best;
+            if (precision == "auto")
+                precision = backend == "cpu" ? "fp32" : "fp16";
+            return this;
+        }
 
         /// <summary>What the model generates from: "sketch" (MeshPad) or "points" (MeshAnything V2, FastMesh).</summary>
         public string InputKind => model == "meshpad" || model == "meshinpainting" ? "sketch" : "points";
@@ -65,7 +84,7 @@ namespace OnDevice
             {
                 if (!File.Exists(path))
                     return null;
-                var s = JsonUtility.FromJson<OnDeviceSettings>(File.ReadAllText(path));
+                var s = JsonUtility.FromJson<OnDeviceSettings>(File.ReadAllText(path)).Choose();
                 Debug.Log($"[OnDevice] {path}: {s.model}, {s.backend}, {s.precision}, encoder {s.encoder}, " +
                           $"speculator {s.speculator}, at most {s.max_new_tokens} tokens / {s.time_budget_s:F0} s, " +
                           (s.split ? "the edge encodes and the headset generates, " : s.reserve ? "only when the edge server is lost, " : "") +
@@ -238,7 +257,7 @@ namespace OnDevice
                 if (s.model != "meshpad" && s.model != "meshanything" && s.model != "fastmesh" && s.model != "meshinpainting")
                     throw new NotSupportedException($"model '{s.model}' has no on-device version");
                 BeginStep($"package {Path.GetFileName(dir)} · manifest.json");
-                _rt = new MeshPadRuntime(dir, s.Backend, s.precision == "fp32");
+                _rt = new MeshPadRuntime(dir, s.Backend, s.precision == "fp32", s.EncoderBackend);
                 if (_rt.Input != s.InputKind || _rt.Kind != s.model)
                     throw new InvalidDataException($"{dir} holds {_rt.Kind}, not {s.model}");
                 var id = _rt.PackageId.Length > 8 ? _rt.PackageId.Substring(0, 8) : _rt.PackageId;
@@ -279,10 +298,10 @@ namespace OnDevice
                     Info = "loading the encoder";
                     var t = Stopwatch.StartNew();
                     // always in fp16, whatever the decoder's precision (MeshPadRuntime.LoadEncoderAsync)
-                    var encoderOn = $"{s.backend.ToUpperInvariant()} fp16";
+                    var encoderOn = $"{s.EncoderOn.ToUpperInvariant()} fp16";
                     BeginStep($"{_rt.PartsText("encoder", "encoder2")} · {encoderOn}");
                     await _rt.LoadEncoderAsync(ct);
-                    OnDeviceLog.AppendLoad(s, "encoder", t.Elapsed.TotalSeconds, _rt.EncoderBytes, "", "");
+                    OnDeviceLog.AppendLoad(s, "encoder", t.Elapsed.TotalSeconds, _rt.EncoderBytes, "", $"{s.EncoderOn} {_rt.EncoderEngine}");
                     EndStep();
                     if (s.encoder == "start")
                     {
@@ -297,10 +316,16 @@ namespace OnDevice
                                 continue;  // kept from an earlier run
                             Info = Points ? $"encoding the points of {o.Id}" : $"encoding the sketch of {o.Id}";
                             var e = Stopwatch.StartNew();
+                            if (s.gpu_bench && _rt.EncoderEngine == "kernels")  // the GPU's own time, whole
+                            {
+                                await _rt.EncodeAsync(SketchImage.Strokes(o.Sketch), true, 0, true);
+                                OnDeviceLog.AppendLoad(s, "bench encode", e.Elapsed.TotalSeconds, 0, o.Id, "unpaced");
+                                e.Restart();
+                            }
                             var (cond, prepare) = await EncodeAsync(o);
                             _conds[o.Id] = cond;
                             if (!Points)
-                                ConditionStore.SaveOwn(_rt.PackageId, s.backend, o.Sketch, cond.Cond);
+                                ConditionStore.SaveOwn(_rt.PackageId, s.EncoderOn, o.Sketch, cond.Cond);
                             OnDeviceLog.AppendLoad(s, "encode", e.Elapsed.TotalSeconds, 0, o.Id,
                                                    prepare == null ? "" : PrepareDetail(prepare));
                             StepDone++;
@@ -315,8 +340,23 @@ namespace OnDevice
                 var d = Stopwatch.StartNew();
                 BeginStep($"{_rt.PartsText("decoder", "speculator", "refine", "face")} · {Where}");  // the last two: FastMesh's
                 await _rt.LoadDecoderAsync(ct);
-                OnDeviceLog.AppendLoad(s, "decoder", d.Elapsed.TotalSeconds, _rt.DecoderBytes, "", "");
+                OnDeviceLog.AppendLoad(s, "decoder", d.Elapsed.TotalSeconds, _rt.DecoderBytes, "", $"{s.backend} {_rt.DecoderEngine}");
                 EndStep();
+                if (s.gpu_bench && _rt.DecoderEngine == "kernels")
+                    foreach (var o in wanted)
+                        if (_conds.TryGetValue(o.Id, out var c))
+                        {
+                            d.Restart();
+                            BeginStep("GPU bench · whole passes");
+                            var g = await _rt.GenerateAsync(c.Cond, new GenerateOptions
+                            {
+                                Greedy = true, MaxNewTokens = 90, Speculator = true, Unpaced = true
+                            }, null, ct);
+                            OnDeviceLog.AppendLoad(s, "bench decode", d.Elapsed.TotalSeconds, 0, o.Id, FormattableString.Invariant(
+                                $"unpaced: prefill {g.PrefillMs:F1} ms, step p50 {g.StepPercentile(0.5):F2} ms, p90 {g.StepPercentile(0.9):F2} ms, {g.Steps} steps"));
+                            EndStep();
+                            break;
+                        }
                 if (s.reserve)  // the memory and the first run of every part now, not when the server has just been lost
                 {
                     d.Restart();
@@ -370,7 +410,7 @@ namespace OnDevice
             var kept = 0;
             foreach (var o in wanted)
             {
-                var cond = ConditionStore.LoadOwn(_rt.PackageId, Settings.backend, o.Sketch);
+                var cond = ConditionStore.LoadOwn(_rt.PackageId, Settings.EncoderOn, o.Sketch);
                 if (cond == null)
                     continue;
                 _conds[o.Id] = new Conditions { Cond = cond };
@@ -403,7 +443,7 @@ namespace OnDevice
         async Task<(Conditions cond, PointInput.Prepared prepare)> EncodeAsync(ObjectInput o)
         {
             var workers = JobsUtility.JobWorkerCount;
-            if (Settings.encoder_workers > 0 && Settings.Backend == BackendType.CPU)
+            if (Settings.encoder_workers > 0 && Settings.EncoderBackend == BackendType.CPU)
                 JobsUtility.JobWorkerCount = Math.Min(Settings.encoder_workers, workers);
             try
             {
@@ -535,6 +575,9 @@ namespace OnDevice
                     r.TotalMs = total.Elapsed.TotalMilliseconds;
                     OnDeviceLog.AppendTiming(s, objectId, a, g, a == 1 ? r.PrepareMs : 0, a == 1 ? r.EncoderMs : 0, ok,
                                              r.TotalMs, meshFile);
+                    if (_rt.DecoderEngine == "kernels")
+                        OnDeviceLog.AppendLoad(s, "pace", g.DecodeMs / 1000, 0, objectId, FormattableString.Invariant(
+                            $"share {GpuPace.Share:F2} ms a frame, {GpuPace.Missed} frames missed since the start"));
                     if (ok)
                     {
                         r.Ok = true;

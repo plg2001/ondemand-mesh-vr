@@ -269,13 +269,33 @@ static class SelfTest
             var six = new List<string> { "box_01", "chair_01", "table_01", "bookcase_01", "lamp_01", "bench_01" };
             var s = new SessionSettings
             {
-                Where = "headset", HeadsetModel = "meshinpainting", Backend = "cpu", Precision = "fp32", Encoder = "start",
+                Where = "headset", HeadsetModel = "meshinpainting", Backend = "cpu", EncoderOn = "cpu", Precision = "fp32", Encoder = "start",
                 HeadsetBudget = 900, HeadsetTokens = 4000, AllObjects = true, Speculator = true, HeadsetObjects = six,
             };
             var line = Cmd.Join(s.DeviceCommand("session", "device"));
             Expect(line == @"tools\quest\quest.py session device --model meshinpainting --backend cpu --precision fp32 " +
                            "--encoder start --max-new-tokens 4000 --time-budget-s 900 --export --all-objects --objects " +
                            "box_01,chair_01,table_01,bookcase_01,lamp_01,bench_01", line);
+        });
+        Add("settings_the_model_says_where_it_runs", _ =>
+        {
+            foreach (var (model, best) in new[] { ("meshpad", "gpu"), ("fastmesh", "cpu"), ("meshinpainting", "gpu"), ("meshanything", "cpu") })
+            {
+                var s = new SessionSettings { Where = "headset", HeadsetModel = model };
+                s.RunWhereBest();
+                Expect(s.Backend == best && s.EncoderOn == best, $"{model}: {s.Backend}, encoder {s.EncoderOn}");
+                Expect(!Cmd.Join(s.DeviceCommand("session", "device")).Contains("auto"), "auto is still written");
+                Expect(s.AlignTo("{\"model\": \"" + model + "\", \"backend\": \"auto\", \"precision\": \"auto\"}") || s.Backend == best, "aligned elsewhere");
+                Expect(s.Backend == best && s.EncoderOn == best, $"{model} after the headset's auto: {s.Backend}");
+            }
+            var pad = new SessionSettings { Where = "headset", HeadsetModel = "meshpad" };
+            pad.RunOn("cpu");  // the user's own choice, the encoder left where it was
+            pad.ChooseHeadsetModel("meshpad");
+            Expect(pad.Backend == "cpu" && pad.Precision == "fp32" && pad.EncoderOn == "gpu", $"{pad.Backend} {pad.Precision} {pad.EncoderOn}");
+            pad.ChooseHeadsetModel("fastmesh");
+            Expect(pad.Backend == "cpu" && pad.EncoderOn == "cpu" && pad.Precision == "fp32", $"FastMesh: {pad.Backend} {pad.EncoderOn} {pad.Precision}");
+            pad.ChooseHeadsetModel("meshinpainting");
+            Expect(pad.Backend == "gpu" && pad.EncoderOn == "gpu" && pad.Precision == "fp16", $"MeshInPainting: {pad.Backend} {pad.EncoderOn} {pad.Precision}");
         });
         Add("settings_edge_session_command", _ =>
         {

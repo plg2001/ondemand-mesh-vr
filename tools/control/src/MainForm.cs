@@ -836,6 +836,7 @@ sealed class MainForm : Form
         Directory.CreateDirectory(snapshotDir);
         async System.Threading.Tasks.Task Shot(string name)
         {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;  // opened that way: an empty picture
             await System.Threading.Tasks.Task.Delay(700);
             var bounds = Bounds;
             using var bitmap = new Bitmap(bounds.Width, bounds.Height);

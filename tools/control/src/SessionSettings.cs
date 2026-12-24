@@ -14,8 +14,36 @@ sealed class SessionSettings
     public string Label = "";                           // a name for the measure (quest.py session --label)
 
     // the model on the headset (quest.py ondevice push / session device)
-    public string HeadsetModel = "meshpad", Backend = "gpu", Precision = "fp16", Encoder = "start";
+    public string HeadsetModel = "meshpad", Backend = "gpu", EncoderOn = "gpu", Precision = "fp16", Encoder = "start";
     public bool Speculator = true, AllObjects = true;
+    /// <summary>MeshPad and MeshInPainting, from the sketches: the ones with our own GPU kernels (GpuDecoder, GpuEncoder).</summary>
+    public bool FromSketches => HeadsetModel == "meshpad" || HeadsetModel == "meshinpainting";
+    public bool OwnKernels => FromSketches && Backend == "gpu";
+
+    /// <summary>The model key: another model goes where it runs best, the same one stays where the user put it.</summary>
+    public void ChooseHeadsetModel(string model)
+    {
+        if (model == HeadsetModel) return;
+        HeadsetModel = model;
+        RunWhereBest();
+    }
+
+    /// <summary>Where the model just chosen runs best on the headset (Quest 2, December 2026), as OnDeviceSettings.Choose
+    /// in the app: the GPU with our own kernels, the CPU with Sentis'.</summary>
+    public void RunWhereBest()
+    {
+        RunOn(FromSketches ? "gpu" : "cpu");
+        EncoderOn = Backend;
+    }
+
+    /// <summary>The decoder there, its weights as they are faster (our kernels only keep fp16).</summary>
+    public void RunOn(string backend)
+    {
+        Backend = backend;
+        Precision = OwnKernels ? "fp16" : "fp32";
+        if (!FromSketches) EncoderOn = backend;  // the encoder has a key of its own only with the sketches
+    }
+
     public decimal HeadsetBudget = 300, HeadsetTokens = 4000;
     public List<string> HeadsetObjects = new List<string>();   // empty = all
 
@@ -125,8 +153,13 @@ sealed class SessionSettings
         Where = s.Get("session_where", "headset") == "edge" ? "edge" : "headset";
         Label = s.Get("session_label", "");
         HeadsetModel = s.Get("od_model", "meshpad");
-        Backend = s.Get("od_backend", "gpu");
-        Precision = s.Get("od_precision", "fp16");
+        RunWhereBest();
+        if (s.Get("od_decoder_on", "") is "cpu" or "gpu")
+        {
+            Backend = s.Get("od_decoder_on", Backend);
+            EncoderOn = s.Get("od_encoder_on", "") is "cpu" or "gpu" ? s.Get("od_encoder_on", "") : Backend;
+            Precision = OwnKernels ? "fp16" : s.Get("od_precision", Precision);
+        }
         Encoder = s.Get("od_encoder", "start") == "demand" ? "demand" : "start";  // «sul PC» was removed on 15 Dec
         Speculator = s.GetBool("od_speculator", true);
         AllObjects = s.GetBool("od_all_objects", true);
@@ -170,7 +203,8 @@ sealed class SessionSettings
         s.Set("session_where", Where);
         s.Set("session_label", Label);
         s.Set("od_model", HeadsetModel);
-        s.Set("od_backend", Backend);
+        s.Set("od_decoder_on", Backend);
+        s.Set("od_encoder_on", EncoderOn);
         s.Set("od_precision", Precision);
         s.Set("od_encoder", Encoder);
         s.Set("od_speculator", Speculator);
@@ -283,8 +317,8 @@ sealed class SessionSettings
         var server = new List<string> { "--backend", "model", "--model", HeadsetModel, "--time-budget-s", Cmd.Num(HeadsetBudget),
                                         "--batch", HeadsetModel == "meshpad" ? "3" : "8" };
         if (HeadsetObjects.Count > 0) server.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
-        var a = Quest("session", SessionLink, ServerArgsOption(server), "--split", "--backend", Backend, "--precision", Precision,
-                      "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget));
+        var a = Quest("session", SessionLink, ServerArgsOption(server), "--split", "--backend", Backend, "--precision", Precision);
+        a.AddRange(new[] { "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget) });
         if (HeadsetModel == "meshpad" && !Speculator) a.Add("--no-speculator");
         if (AllObjects) a.Add("--all-objects");  // the headset makes every mesh: all of them, wherever it looks
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
@@ -297,8 +331,9 @@ sealed class SessionSettings
     {
         var a = new List<string> { @"tools\quest\quest.py" };
         a.AddRange(command);
-        a.AddRange(new[] { "--model", HeadsetModel, "--backend", Backend, "--precision", Precision, "--encoder", Encoder,
-                           "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget), "--export" });
+        a.AddRange(new[] { "--model", HeadsetModel, "--backend", Backend });
+        if (EncoderOn != Backend) a.AddRange(new[] { "--encoder-backend", EncoderOn });
+        a.AddRange(new[] { "--precision", Precision, "--encoder", Encoder, "--max-new-tokens", Cmd.Num(HeadsetTokens), "--time-budget-s", Cmd.Num(HeadsetBudget), "--export" });
         if (HeadsetModel == "meshpad" && !Speculator) a.Add("--no-speculator");
         if (AllObjects) a.Add("--all-objects");
         if (HeadsetObjects.Count > 0) a.AddRange(new[] { "--objects", string.Join(",", HeadsetObjects) });
@@ -321,8 +356,14 @@ sealed class SessionSettings
         if (string.Equals(Json.Str(j, "reserve"), "true", StringComparison.OrdinalIgnoreCase)) return false;  // the edge's reserve
         bool Bool(string key, bool fallback) => j.ContainsKey(key) ? string.Equals(Json.Str(j, key), "true", StringComparison.OrdinalIgnoreCase) : fallback;
         HeadsetModel = Str("model", HeadsetModel);
-        Backend = Str("backend", Backend);
-        Precision = Str("precision", Precision);
+        RunWhereBest();  // what the app does with "auto" (quest.py without --backend)
+        if (Str("backend", "") is "cpu" or "gpu")
+        {
+            RunOn(Str("backend", Backend));
+            EncoderOn = Backend;
+        }
+        if (Str("encoder_backend", "") is "cpu" or "gpu") EncoderOn = Str("encoder_backend", EncoderOn);
+        if (!OwnKernels && Str("precision", "") is ("fp16" or "fp32")) Precision = Str("precision", Precision);
         Encoder = Str("encoder", Encoder) == "demand" ? "demand" : "start";
         Speculator = Bool("speculator", Speculator);
         AllObjects = Bool("all_objects", false);
@@ -335,6 +376,6 @@ sealed class SessionSettings
     /// <summary>What a session of the page starts (quest.py and its options).</summary>
     public List<string> SessionCommand() => UsesServer ? EdgeSessionCommand() : DeviceCommand("session", "device");
 
-    string Snapshot() => string.Join("|", HeadsetModel, Backend, Precision, Encoder, Speculator, AllObjects,
+    string Snapshot() => string.Join("|", HeadsetModel, Backend, EncoderOn, Precision, Encoder, Speculator, AllObjects,
                                      HeadsetBudget, HeadsetTokens, string.Join(",", HeadsetObjects));
 }
