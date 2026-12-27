@@ -480,12 +480,12 @@ exporter, `WarmUpMesh.cs`: so the first real mesh does not pay for glTFast's sta
 the component's ⋮ menu: *Reconstruct all objects*, *Remove all meshes*, *Retry failed objects*,
 *Print memory report* (objects in view, meshes shown and their triangles, memory of the points and of the cache).
 
-In the headset a small **status panel** is low on the left of the view (`StatusPanel.cs`). On top who is working: the edge server and the headset (amber = it is making
+In the headset a small **status panel** is in front of the user, below the line of sight (`StatusPanel.cs`). On top who is working: the edge server and the headset (amber = it is making
 meshes; both in the split), the link between them (its dots run while something is coming, a red cross when the server is lost) and the server's lamp: online,
 starting, offline, or not used when the headset works alone. Below, one tile for every object of the room, always the same one: grey = waiting (its sketch, or some of its
 points), amber = being made, with the mesh growing over the sketch, a bar and the seconds left; light = finished; red = failed. However many objects are made together the
 panel keeps its size. At the bottom tokens per second with their last 12 seconds, the model, the temperature of the headset's battery; an error takes their place. With nothing being made
-it folds down to the line on top. It follows the head, always at the same place of the view. It draws the room's own meshes and sketches, without
+it folds down to the line on top. It is fixed to the head, as the first panel was. It draws the room's own meshes and sketches, without
 copies or lights. The time left is estimated from the time the same object took the last time with the same model (remembered
 by the app between launches); if it has never been requested, the server's typical time. Above each object with a mesh
 a **label** appears (*Show Object Labels*, `ObjectLabel.cs`) with model, triangles, time and the accuracy measured by

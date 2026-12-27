@@ -1044,11 +1044,10 @@ public static class StreamingSelfTest
                 var before = t.InverseTransformPoint(panel.transform.position);
                 t.rotation = Quaternion.Euler(35f, 70f, 0f);
                 t.position += new Vector3(0.5f, -0.3f, 0.2f);
-                for (var i = 0; i < 500; i++)
-                    panel.SendMessage("LateUpdate");
+                panel.SendMessage("LateUpdate");
                 var off = Vector3.Distance(before, t.InverseTransformPoint(panel.transform.position));
                 Debug.Log(FormattableString.Invariant($"[StreamingSelfTest] panel: {1000f * off:F1} mm from its place of the view after a turn"));
-                Check(off < 0.01f, "the panel does not follow the head");
+                Check(off < 0.001f && Mathf.Abs(before.x) < 0.001f, "the panel is not in front of the head");
             }
         }
         t.SetPositionAndRotation(position, rotation);

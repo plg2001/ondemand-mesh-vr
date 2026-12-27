@@ -6,7 +6,7 @@ using TMPro;
 using UnityEngine;
 
 /// <summary>
-/// The status panel of the headset, small, low on the left of the view. On top who is working: the edge server and the headset
+/// The status panel of the headset, small, in front of the user below the line of sight, fixed to the head. On top who is working: the edge server and the headset
 /// (amber = it is making meshes), the link between them (its dots run when something is coming) and the server's lamp.
 /// Below, a tile for every object of the room, always the same one: grey = waiting (its sketch, or some of its points), amber =
 /// being made, with the mesh growing over the sketch, a bar and the seconds left; light = finished. However many are made
@@ -34,9 +34,9 @@ public class StatusPanel : MonoBehaviour
     // the panel in millimetres, y down from its top
     const float Width = 372f, HeaderHeight = 58f, Side = 10f, Gap = 5f, TileHeight = 76f, RowGap = 8f, FooterHeight = 50f;
     const float LinkFrom = 142f, LinkTo = 240f;
-    // where it is: metres from the eyes, degrees to the left and below where the head points (of its middle when open)
-    const float Distance = 1.0f, ToTheLeft = 23f, Below = 24f;
-    const float Lag = 0.08f;     // seconds it takes to come along with the head
+    // where it is, in metres from the eyes: the middle of its top edge when open, and how much it is tilted towards them
+    static readonly Vector3 Place = new Vector3(0f, -0.16f, 1.03f);
+    const float Tilt = 15f;
     const float FoldAfter = 6f;  // seconds with nothing being made
 
     static readonly Color Back = Hex(0x14181d), Tile = Hex(0x262e37), Rule = Hex(0x3a444e), Amber = Hex(0xf0a72a),
@@ -76,7 +76,7 @@ public class StatusPanel : MonoBehaviour
     enum Look { Waiting, Working, Stopped, Done, Failed, Out }
 
     readonly List<Cell> _cells = new List<Cell>();
-    Transform _head, _body, _top, _flow;
+    Transform _body, _top, _flow;
     PanelPainter _paper, _sheet;                 // the background and the line on top; the tiles' flat part
     TextMeshPro _left, _right, _footer;
     TextMeshPro[] _rows;
@@ -91,8 +91,6 @@ public class StatusPanel : MonoBehaviour
     readonly float[] _rates = new float[Bars];
     float _lastBar, _lastCount;
     float _open, _lastNews = float.NegativeInfinity;
-    bool _placed;
-    Quaternion _turn = Quaternion.identity;  // the head's, a moment ago
 
     /// <summary>Tokens per second, of all the objects being made.</summary>
     public float Rate { get; private set; }
@@ -101,7 +99,7 @@ public class StatusPanel : MonoBehaviour
     public static StatusPanel Create(Transform head)
     {
         var panel = new GameObject("Status Panel").AddComponent<StatusPanel>();
-        panel._head = head;
+        panel.transform.SetParent(head, false);  // moved by the headset's own pose, up to the moment a frame is shown
         panel.Build();
         return panel;
     }
@@ -138,6 +136,7 @@ public class StatusPanel : MonoBehaviour
         _sheet = new PanelPainter(Width);
         Part("Sheet", _body, _sheet.Mesh, _flat, 2);
         _bodyHeight = FooterHeight;
+        Seat();
         _footer = Label("Footer", _body, 0f, 0f, Width - 2 * Side, 20f, TextAlignmentOptions.Left);
         Fold(0f);
     }
@@ -197,6 +196,7 @@ public class StatusPanel : MonoBehaviour
         rows = Mathf.CeilToInt((float)objects.Count / _columns);
         _tileWidth = (Width - 2 * Side - (_columns - 1) * Gap) / _columns;
         _bodyHeight = rows * (TileHeight + RowGap) + FooterHeight;
+        Seat();
         _body.localPosition = Vector3.zero;
         for (var i = 0; i < objects.Count; i++)
             _cells.Add(MakeCell(objects[i], Side + i % _columns * (_tileWidth + Gap), i / _columns * (TileHeight + RowGap)));
@@ -501,37 +501,22 @@ public class StatusPanel : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ every frame
-    void OnEnable() => _placed = false;
+    void LateUpdate() => Animate(Time.unscaledDeltaTime);
 
-    void LateUpdate()
-    {
-        if (_head == null)
-            return;
-        Follow(Time.unscaledDeltaTime);
-        Animate(Time.unscaledDeltaTime);
-    }
-
-    /// <summary>In front of this camera at once, open or folded (the pictures of the tests).</summary>
+    /// <summary>In front of this camera, open or folded (the pictures of the tests).</summary>
     public void PlaceAt(Transform head, float open = 1f)
     {
-        var was = _head;
-        _head = head;
-        _placed = false;
-        Follow(0f);
+        transform.SetParent(head, false);
         Fold(open);
         Animate(0f);
-        _head = was;
-        _placed = false;
     }
 
-    /// <summary>Always at the same place of the view: it goes where the head goes, softly.</summary>
-    void Follow(float dt)
+    /// <summary>Its top edge, when open, at its place: the panel's own origin is at its bottom.</summary>
+    void Seat()
     {
-        _turn = _placed ? Quaternion.Slerp(_turn, _head.rotation, 1f - Mathf.Exp(-dt / Lag)) : _head.rotation;
-        _placed = true;
-        var turn = _turn * Quaternion.Euler(Below, -ToTheLeft, 0f);
-        var full = 0.001f * (HeaderHeight + _bodyHeight);
-        transform.SetPositionAndRotation(_head.position + turn * new Vector3(0f, -0.5f * full, Distance), turn);
+        var turn = Quaternion.Euler(Tilt, 0f, 0f);
+        transform.localRotation = turn;
+        transform.localPosition = Place - turn * new Vector3(0f, 0.001f * (HeaderHeight + _bodyHeight), 0f);
     }
 
     void Animate(float dt)
