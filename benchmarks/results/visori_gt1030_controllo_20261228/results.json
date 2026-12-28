@@ -1,0 +1,105 @@
+{
+  "meta": {
+    "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 8 --no-quality --no-turns",
+    "tours": [
+      "20261213_153943_wifi",
+      "20261214_162646_wifi",
+      "20261215_102607_wifi",
+      "20261215_104116_wifi",
+      "20261215_104311_wifi",
+      "20261218_161031_wifi",
+      "20261219_125342_wifi"
+    ],
+    "visits": "7 giri registrati con il Quest e NVIDIA GeForce GT 1030",
+    "room_s": 120.0,
+    "window_s": 300,
+    "warm_s": 30,
+    "together": false,
+    "seed": 0,
+    "started": "2026-12-28T16:44:59",
+    "server": {
+      "status": "ok",
+      "max_batch": 8,
+      "backend": "model",
+      "model": "meshinpainting",
+      "model_display": "MeshInPainting",
+      "variant": "spec_long",
+      "device": "cuda",
+      "device_name": "NVIDIA GeForce GT 1030",
+      "precision": "fp32",
+      "attn": "sdpa",
+      "load_s": 17.13,
+      "time_budget_s": 300.0,
+      "input": "sketch",
+      "encoder_device": "cpu",
+      "rows": 8,
+      "turns": false,
+      "engine": "passes",
+      "graphs": 20,
+      "generating": 0,
+      "paused": 0,
+      "waiting": 0,
+      "conditions": 12,
+      "preparing": 0,
+      "preparing_total": 12,
+      "preparing_text": "prefetch \u00b7 12 sketches \u00b7 RADIO v2.5-H \u00b7 cpu + prefill of each start",
+      "encode_mean_s": 2.91,
+      "label": "MeshInPainting",
+      "current": null,
+      "stream": true,
+      "condition": true,
+      "weights": "b5f29c996b543d73",
+      "requests_served": 0,
+      "uptime_s": 35.6,
+      "objects": "all",
+      "typical_s": 0.0,
+      "budget_s": 300.0,
+      "server_time": 1798472699.1081147,
+      "cpu_s": 170.47,
+      "accuracy_objects": [],
+      "startup_s": 17.2
+    }
+  },
+  "holds": {
+    "first": 0,
+    "10": 0,
+    "20": 0,
+    "30": 3
+  },
+  "runs": [
+    {
+      "headsets": 3,
+      "window_s": 300,
+      "generating": 3.6129032258064515,
+      "waiting": 0.5466893039049237,
+      "idle": 0.34125636672325976,
+      "server_cpu": 0.6099803209065664,
+      "client_cpu": 0.023489583333333335,
+      "figures": {
+        "objects": 83,
+        "done": 83,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.195,
+          "p95": 13.253
+        },
+        "mesh_s": {
+          "median": 15.165,
+          "p95": 29.083
+        },
+        "still_s": {
+          "median": 0.079,
+          "p95": 0.24
+        },
+        "in_time": {
+          "first": 0.7349397590361446,
+          "10": 0.37349397590361444,
+          "20": 0.6265060240963856,
+          "30": 0.9518072289156626
+        },
+        "per_minute": 16.6
+      }
+    }
+  ]
+}

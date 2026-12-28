@@ -29,6 +29,13 @@ its speculator) · `mip_pc` (MeshInPainting from point clouds) · `tables`. Ever
 `points` (the three point-cloud models again with `benchmarks.run_benchmarks`, true and estimated normals) is optional:
 only with `--only points`.
 
+How many headsets this GPU serves (about an hour): `bash docker/run.sh --only headsets`. It exports the on-device package,
+checks that objects taking turns get the same meshes on this GPU, whose memory keeps the paused ones (`headset_check`), times a
+decoder pass with 1 to 64 objects (`headset_passes`), measures 1 to 120 simulated headsets against the real server
+(`headsets`: `benchmarks/headsets.py`) and computes thousands of visits from the two, with the objects taking turns, as the
+server does, and in order of arrival, as it did before (`headset_hours`: `benchmarks/edge_model.py`). Read
+`headsets/summary.md` and `headsets/model.md` in the run's folder.
+
 ## Results
 
 `benchmarks/results/ubuntu3090_<timestamp>/`: `tabelle.md` and `tabelle.xlsx` (summary per model, points vs sketches,

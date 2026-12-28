@@ -16,9 +16,11 @@ static class Forecast
         Last(repo, model, where, backend).Seconds;
 
     /// <summary>The session the forecast comes from (null when none) and its seconds per object.</summary>
-    public static (string Dir, Dictionary<string, double> Seconds) Last(Repo repo, string model, string where, string backend)
+    public static (string Dir, Dictionary<string, double> Seconds) Last(Repo repo, string model, string where, string backend) =>
+        Last(repo.QuestResults, model, where, backend);
+
+    internal static (string Dir, Dictionary<string, double> Seconds) Last(string root, string model, string where, string backend)
     {
-        var root = repo.QuestResults;
         if (Directory.Exists(root))
             foreach (var dir in Directory.GetDirectories(root).OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
             {
@@ -37,6 +39,7 @@ static class Forecast
     {
         var session = SessionFiles.ReadJson(Path.Combine(dir, "session.json"));
         if (session == null) return null;
+        if (session.ContainsKey("simulated")) return null;  // other headsets shared the Edge: other times
         bool onHeadset = Json.Str(session, "link") == "device";
         if (onHeadset != (where == "headset")) return null;
         bool remote = string.Equals(Json.Str(session, "server_remote"), "true", StringComparison.OrdinalIgnoreCase);

@@ -1,0 +1,247 @@
+{
+  "meta": {
+    "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 8 --no-quality",
+    "tours": [
+      "20261213_153943_wifi",
+      "20261214_162646_wifi",
+      "20261215_102607_wifi",
+      "20261215_104116_wifi",
+      "20261215_104311_wifi",
+      "20261218_161031_wifi",
+      "20261219_125342_wifi"
+    ],
+    "visits": "7 giri registrati con il Quest e NVIDIA GeForce GT 1030",
+    "room_s": 120.0,
+    "window_s": 300,
+    "warm_s": 30,
+    "together": false,
+    "seed": 0,
+    "started": "2026-12-28T12:57:07",
+    "server": {
+      "status": "ok",
+      "max_batch": 8,
+      "backend": "model",
+      "model": "meshinpainting",
+      "model_display": "MeshInPainting",
+      "variant": "spec_long",
+      "device": "cuda",
+      "device_name": "NVIDIA GeForce GT 1030",
+      "precision": "fp32",
+      "attn": "sdpa",
+      "load_s": 6.62,
+      "time_budget_s": 300.0,
+      "input": "sketch",
+      "encoder_device": "cpu",
+      "engine": "passes",
+      "graphs": 20,
+      "generating": 0,
+      "waiting": 0,
+      "conditions": 12,
+      "preparing": 0,
+      "preparing_total": 12,
+      "preparing_text": "prefetch \u00b7 12 sketches \u00b7 RADIO v2.5-H \u00b7 cpu + prefill of each start",
+      "encode_mean_s": 1.82,
+      "label": "MeshInPainting",
+      "current": null,
+      "stream": true,
+      "condition": true,
+      "weights": "b5f29c996b543d73",
+      "requests_served": 0,
+      "uptime_s": 23.2,
+      "objects": "all",
+      "typical_s": 0.0,
+      "budget_s": 300.0,
+      "server_time": 1798459027.4436316,
+      "accuracy_objects": [],
+      "startup_s": 6.7
+    }
+  },
+  "holds": {
+    "first": 1,
+    "10": 0,
+    "20": 1,
+    "30": 1
+  },
+  "runs": [
+    {
+      "server_cpu": null,
+      "client_cpu": null,
+      "headsets": 1,
+      "window_s": 300,
+      "generating": 1.0952380952380953,
+      "waiting": 0.0,
+      "idle": 0.7329931972789115,
+      "figures": {
+        "objects": 30,
+        "done": 30,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.147,
+          "p95": 0.361
+        },
+        "mesh_s": {
+          "median": 11.886,
+          "p95": 18.145
+        },
+        "in_time": {
+          "first": 0.9666666666666667,
+          "10": 0.43333333333333335,
+          "20": 1.0,
+          "30": 1.0
+        },
+        "per_minute": 6.0
+      }
+    },
+    {
+      "server_cpu": null,
+      "client_cpu": null,
+      "headsets": 2,
+      "window_s": 300,
+      "generating": 2.5803108808290154,
+      "waiting": 0.616580310880829,
+      "idle": 0.5233160621761658,
+      "figures": {
+        "objects": 59,
+        "done": 58,
+        "left": 1,
+        "failed": 0,
+        "first_s": {
+          "median": 0.201,
+          "p95": 22.151
+        },
+        "mesh_s": {
+          "median": 16.573,
+          "p95": 41.509
+        },
+        "in_time": {
+          "first": 0.6610169491525424,
+          "10": 0.3559322033898305,
+          "20": 0.5932203389830508,
+          "30": 0.847457627118644
+        },
+        "per_minute": 11.6
+      }
+    },
+    {
+      "server_cpu": null,
+      "client_cpu": null,
+      "headsets": 3,
+      "window_s": 300,
+      "generating": 3.4728813559322034,
+      "waiting": 0.6101694915254238,
+      "idle": 0.37966101694915255,
+      "figures": {
+        "objects": 83,
+        "done": 82,
+        "left": 1,
+        "failed": 0,
+        "first_s": {
+          "median": 0.246,
+          "p95": 12.196
+        },
+        "mesh_s": {
+          "median": 14.565,
+          "p95": 31.78
+        },
+        "in_time": {
+          "first": 0.6506024096385542,
+          "10": 0.3614457831325301,
+          "20": 0.6867469879518072,
+          "30": 0.9397590361445783
+        },
+        "per_minute": 16.4
+      }
+    },
+    {
+      "server_cpu": null,
+      "client_cpu": null,
+      "headsets": 4,
+      "window_s": 300,
+      "generating": 4.393887945670628,
+      "waiting": 1.8115449915110358,
+      "idle": 0.33276740237691,
+      "figures": {
+        "objects": 107,
+        "done": 107,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 4.956,
+          "p95": 18.22
+        },
+        "mesh_s": {
+          "median": 18.017,
+          "p95": 36.441
+        },
+        "in_time": {
+          "first": 0.3364485981308411,
+          "10": 0.21495327102803738,
+          "20": 0.5700934579439252,
+          "30": 0.8691588785046729
+        },
+        "per_minute": 21.4
+      }
+    },
+    {
+      "server_cpu": null,
+      "client_cpu": null,
+      "headsets": 5,
+      "window_s": 300,
+      "generating": 6.633276740237691,
+      "waiting": 4.298811544991511,
+      "idle": 0.025466893039049237,
+      "figures": {
+        "objects": 135,
+        "done": 135,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 11.524,
+          "p95": 27.997
+        },
+        "mesh_s": {
+          "median": 24.887,
+          "p95": 45.957
+        },
+        "in_time": {
+          "first": 0.23703703703703705,
+          "10": 0.15555555555555556,
+          "20": 0.35555555555555557,
+          "30": 0.6444444444444445
+        },
+        "per_minute": 27.0
+      }
+    },
+    {
+      "server_cpu": null,
+      "client_cpu": null,
+      "headsets": 6,
+      "window_s": 300,
+      "generating": 6.795952782462058,
+      "waiting": 6.7740303541315345,
+      "idle": 0.03204047217537943,
+      "figures": {
+        "objects": 158,
+        "done": 158,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 15.277,
+          "p95": 38.116
+        },
+        "mesh_s": {
+          "median": 27.878,
+          "p95": 55.144
+        },
+        "in_time": {
+          "first": 0.22784810126582278,
+          "10": 0.16455696202531644,
+          "20": 0.35443037974683544,
+          "30": 0.5759493670886076
+        },
+        "per_minute": 31.6
+      }
+    }
+  ]
+}

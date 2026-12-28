@@ -1,7 +1,7 @@
 """MeshInPainting's pass engine (models/mesh_wrappers/passes.py) on the real weights: the same tokens as
 MeshInPaintingReference (CPU, fp32, the headset's algorithm), alone, in a group of different objects that join and
-leave at different passes, in a group that joins from the kept starts (no prefill), and in rows so short that most
-objects outgrow them and go on in a long one.
+leave at different passes, in a group that joins from the kept starts (no prefill), in rows so short that most
+objects outgrow them and go on in a long one, and taking turns in half the rows, paused and taken back all the time.
 
     python models/check_passes.py                         # the 12 objects of demo_room
     python models/check_passes.py --objects box_01 lamp_01 --rows 4
@@ -12,6 +12,7 @@ Needs the on-device package with the scene's conditions (python models/export_on
 from __future__ import annotations
 
 import argparse
+import gc
 import sys
 import time
 from pathlib import Path
@@ -34,6 +35,7 @@ def main(argv=None) -> int:
     from mesh_wrappers import ondevice as od
     from mesh_wrappers.ondevice_meshinpainting import MeshInPaintingReference
     from mesh_wrappers.passes import PassEngine
+    from mesh_wrappers.turns import Turns
 
     pkg = od.PACKAGES / "meshinpainting"
     cond_file = pkg / f"cond_{args.scene}.safetensors"
@@ -45,6 +47,11 @@ def main(argv=None) -> int:
     conds = {o: conds_file.tensor(o).float() for o in objects}
     device = ("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device
 
+    def forget():
+        """The memory of what is no longer named: also of an engine, whose replaced method keeps it alive in a circle."""
+        gc.collect()
+        torch.cuda.empty_cache()
+
     engine = PassEngine(pkg, device, rows=args.rows)
     limit = engine.max_new_tokens
     print(f"engine: {engine.describe()}, limit {limit} tokens", flush=True)
@@ -54,6 +61,7 @@ def main(argv=None) -> int:
         t0 = time.perf_counter()
         want[o] = ref.sample_tokens(conds[o], seed=None, max_new_tokens=limit).tokens
         print(f"  reference {o}: {len(want[o])} tokens ({time.perf_counter() - t0:.0f} s, CPU)", flush=True)
+    del ref
 
     alone = {}
     for o in objects:
@@ -76,7 +84,7 @@ def main(argv=None) -> int:
 
     rows = engine.rows
     del engine  # its memory, for the other one
-    torch.cuda.empty_cache()
+    forget()
     engine, outgrown = PassEngine(pkg, device, rows=rows, short=SHORT), []
     set_aside = engine._set_aside
     engine._set_aside = lambda k: outgrown.append(engine._rows[k].key) or set_aside(k)
@@ -85,14 +93,24 @@ def main(argv=None) -> int:
     print(f"  in {engine.rows} rows of {SHORT} positions: {time.perf_counter() - t0:.1f} s, {len(outgrown)} objects "
           f"went on in {engine.long_rows} long ones", flush=True)
 
+    del engine, set_aside
+    forget()
+    engine = PassEngine(pkg, device, rows=max(2, rows // 2), turns=Turns(still_s=0.0))
+    for o in objects:
+        engine.prepare(o, conds[o])
+    t0 = time.perf_counter()
+    turns = dict(zip(objects, engine.generate([conds[o] for o in objects], limit, starts=objects)))
+    print(f"  taking turns in {engine.rows} rows: {time.perf_counter() - t0:.1f} s, {sum(r.pauses for r in turns.values())} pauses",
+          flush=True)
+
     bad = 0
     for o in objects:
-        same = [r[o].tokens == want[o] for r in (alone, together, known, short)]
+        same = [r[o].tokens == want[o] for r in (alone, together, known, short, turns)]
         bad += not all(same)
         print(f"{o}: " + ", ".join(f"{name} {'same' if ok else 'DIFFERENT'}" for name, ok in
-                                   zip(("alone", "together", "from its kept start", "in short rows"), same)))
+                                   zip(("alone", "together", "from its kept start", "in short rows", "taking turns"), same)))
     print(f"{len(objects) - bad}/{len(objects)} objects with the reference's tokens, alone, together, from the kept "
-          "starts and in short rows")
+          "starts, in short rows and taking turns")
     return 1 if bad else 0
 
 

@@ -1,0 +1,275 @@
+{
+  "meta": {
+    "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 8 --no-quality",
+    "tours": [
+      "20261213_153943_wifi",
+      "20261214_162646_wifi",
+      "20261215_102607_wifi",
+      "20261215_104116_wifi",
+      "20261215_104311_wifi",
+      "20261218_161031_wifi",
+      "20261219_125342_wifi"
+    ],
+    "visits": "7 giri registrati con il Quest e NVIDIA GeForce GT 1030",
+    "room_s": 120.0,
+    "window_s": 300,
+    "warm_s": 30,
+    "together": false,
+    "seed": 0,
+    "started": "2026-12-28T14:37:07",
+    "server": {
+      "status": "ok",
+      "max_batch": 16,
+      "backend": "model",
+      "model": "meshinpainting",
+      "model_display": "MeshInPainting",
+      "variant": "spec_long",
+      "device": "cuda",
+      "device_name": "NVIDIA GeForce GT 1030",
+      "precision": "fp32",
+      "attn": "sdpa",
+      "load_s": 11.05,
+      "time_budget_s": 300.0,
+      "input": "sketch",
+      "encoder_device": "cpu",
+      "rows": 8,
+      "turns": true,
+      "engine": "passes",
+      "graphs": 20,
+      "generating": 0,
+      "paused": 0,
+      "waiting": 0,
+      "conditions": 12,
+      "preparing": 0,
+      "preparing_total": 12,
+      "preparing_text": "prefetch \u00b7 12 sketches \u00b7 RADIO v2.5-H \u00b7 cpu + prefill of each start",
+      "encode_mean_s": 2.28,
+      "label": "MeshInPainting",
+      "current": null,
+      "stream": true,
+      "condition": true,
+      "weights": "b5f29c996b543d73",
+      "requests_served": 0,
+      "uptime_s": 28.3,
+      "objects": "all",
+      "typical_s": 0.0,
+      "budget_s": 300.0,
+      "server_time": 1798465027.1661015,
+      "cpu_s": 155.95,
+      "accuracy_objects": [],
+      "startup_s": 11.1
+    }
+  },
+  "holds": {
+    "first": 6,
+    "10": 0,
+    "20": 1,
+    "30": 1
+  },
+  "runs": [
+    {
+      "headsets": 1,
+      "window_s": 300,
+      "generating": 1.1578947368421053,
+      "waiting": 0.0,
+      "idle": 0.7249575551782682,
+      "server_cpu": 0.2712298561422812,
+      "client_cpu": 0.015885416666666666,
+      "figures": {
+        "objects": 30,
+        "done": 30,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.139,
+          "p95": 0.359
+        },
+        "mesh_s": {
+          "median": 12.046,
+          "p95": 18.925
+        },
+        "still_s": {
+          "median": 0.068,
+          "p95": 0.384
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.4,
+          "20": 1.0,
+          "30": 1.0
+        },
+        "per_minute": 6.0
+      }
+    },
+    {
+      "headsets": 2,
+      "window_s": 300,
+      "generating": 2.831918505942275,
+      "waiting": 0.006791171477079796,
+      "idle": 0.5823429541595926,
+      "server_cpu": 0.4078133570387472,
+      "client_cpu": 0.01796875,
+      "figures": {
+        "objects": 59,
+        "done": 59,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.168,
+          "p95": 0.346
+        },
+        "mesh_s": {
+          "median": 15.218,
+          "p95": 33.647
+        },
+        "still_s": {
+          "median": 0.081,
+          "p95": 3.745
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.3898305084745763,
+          "20": 0.711864406779661,
+          "30": 0.9322033898305084
+        },
+        "per_minute": 11.8
+      }
+    },
+    {
+      "headsets": 3,
+      "window_s": 300,
+      "generating": 3.733898305084746,
+      "waiting": 0.006779661016949152,
+      "idle": 0.38813559322033897,
+      "server_cpu": 0.6019818924816099,
+      "client_cpu": 0.023020833333333334,
+      "figures": {
+        "objects": 83,
+        "done": 83,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.174,
+          "p95": 0.341
+        },
+        "mesh_s": {
+          "median": 13.332,
+          "p95": 29.629
+        },
+        "still_s": {
+          "median": 0.079,
+          "p95": 3.725
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.42168674698795183,
+          "20": 0.7831325301204819,
+          "30": 0.9518072289156626
+        },
+        "per_minute": 16.6
+      }
+    },
+    {
+      "headsets": 4,
+      "window_s": 300,
+      "generating": 7.055837563451776,
+      "waiting": 0.008460236886632826,
+      "idle": 0.32148900169204736,
+      "server_cpu": 0.6702889292859018,
+      "client_cpu": 0.029270833333333333,
+      "figures": {
+        "objects": 107,
+        "done": 106,
+        "left": 1,
+        "failed": 0,
+        "first_s": {
+          "median": 0.179,
+          "p95": 0.435
+        },
+        "mesh_s": {
+          "median": 20.037,
+          "p95": 37.33
+        },
+        "still_s": {
+          "median": 3.124,
+          "p95": 4.126
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.205607476635514,
+          "20": 0.4953271028037383,
+          "30": 0.822429906542056
+        },
+        "per_minute": 21.2
+      }
+    },
+    {
+      "headsets": 5,
+      "window_s": 300,
+      "generating": 9.62605752961083,
+      "waiting": 0.015228426395939087,
+      "idle": 0.116751269035533,
+      "server_cpu": 0.8731263494752255,
+      "client_cpu": 0.034166666666666665,
+      "figures": {
+        "objects": 135,
+        "done": 134,
+        "left": 1,
+        "failed": 0,
+        "first_s": {
+          "median": 0.185,
+          "p95": 0.354
+        },
+        "mesh_s": {
+          "median": 21.264,
+          "p95": 37.389
+        },
+        "still_s": {
+          "median": 3.21,
+          "p95": 4.229
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.21481481481481482,
+          "20": 0.4666666666666667,
+          "30": 0.7481481481481481
+        },
+        "per_minute": 26.8
+      }
+    },
+    {
+      "headsets": 6,
+      "window_s": 300,
+      "generating": 16.658206429780034,
+      "waiting": 0.03722504230118443,
+      "idle": 0.021996615905245348,
+      "server_cpu": 0.9648124851592956,
+      "client_cpu": 0.038489583333333334,
+      "figures": {
+        "objects": 158,
+        "done": 158,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.185,
+          "p95": 0.314
+        },
+        "mesh_s": {
+          "median": 33.087,
+          "p95": 57.014
+        },
+        "still_s": {
+          "median": 5.054,
+          "p95": 7.407
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.1518987341772152,
+          "20": 0.3291139240506329,
+          "30": 0.4430379746835443
+        },
+        "per_minute": 31.6
+      }
+    }
+  ]
+}

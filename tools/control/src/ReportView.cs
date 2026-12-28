@@ -54,7 +54,9 @@ sealed class ReportView : Control
         var model = SessionPage.ModelName(r.Model.Length > 0 ? r.Model : "?");
         if (r.OnHeadset) return $"{model} sul visore" + (r.Backend.Length > 0 ? $", {r.Backend.ToUpperInvariant()} {r.Precision}" : "");
         if (r.Split) return $"{model} sul visore, encoding sull'Edge" + (r.Remote ? " remoto" : "");
-        return $"{model} sull'Edge" + (r.Remote ? " remoto" : "") + (r.Link == "usb" ? ", cavo USB" : r.Link == "wifi" ? ", Wi-Fi" : "");
+        return $"{model} sull'Edge" + (r.Remote ? " remoto" : "") +
+               (r.Others == 1 ? " con un altro visore simulato" : r.Others > 1 ? $" con altri {r.Others} visori simulati" : "") +
+               (r.NoTurns ? ", senza turni" : "") + (r.Link == "usb" ? ", cavo USB" : r.Link == "wifi" ? ", Wi-Fi" : "");
     }
 
     static readonly TextFormatFlags Line = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;

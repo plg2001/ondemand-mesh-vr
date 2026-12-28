@@ -67,6 +67,31 @@ def test_measures_table_has_one_explicit_row_per_object_failed_ones_too(tmp_path
     assert (chair["oggetto"], chair["esito"], chair["triangoli"]) == ("chair_01", "tempo scaduto", "")
 
 
+def test_measures_say_if_the_objects_took_turns(tmp_path):
+    """The same session with the server's two rules, and one of a server that knows neither."""
+    from test_quest_report import _streamed_session
+    for name, server in (("20261229_100000_usb", {"turns": True}), ("20261229_110000_usb", {"turns": False}), ("20261220_100000_usb", {})):
+        (tmp_path / name).mkdir()
+        folder = _streamed_session(tmp_path / name)
+        session = json.loads((folder / "session.json").read_text("utf-8"))
+        (folder / "session.json").write_text(json.dumps({**session, "server": {**(session.get("server") or {}), **server}}), "utf-8")
+    measures.write(tmp_path, tmp_path / "misure.csv")
+    with (tmp_path / "misure.csv").open(encoding="utf-8-sig", newline="") as f:
+        found = {(r["sessione"], r["a_turno"]) for r in csv.DictReader(f, delimiter=";")}
+    assert found == {("20261229_100000_usb", "si"), ("20261229_110000_usb", "no"), ("20261220_100000_usb", "")}
+
+
+def test_measures_say_how_many_simulated_headsets_shared_the_edge(tmp_path):
+    from test_quest_report import _shared_session, _streamed_session
+    for name, build in (("20261228_100000_usb", _streamed_session), ("20261228_110000_usb", _shared_session)):
+        (tmp_path / name).mkdir()
+        build(tmp_path / name)
+    assert measures.write(tmp_path, tmp_path / "misure.csv") == 8  # the simulated ones have no rows of their own
+    with (tmp_path / "misure.csv").open(encoding="utf-8-sig", newline="") as f:
+        found = {(r["sessione"], r["visori_simulati"]) for r in csv.DictReader(f, delimiter=";")}
+    assert found == {("20261228_100000_usb", ""), ("20261228_110000_usb", "3")}
+
+
 def test_prepare_installs_and_copies_every_package_without_changing_the_mode(tmp_path, monkeypatch):
     packages = tmp_path / "ondevice"
     for model, extra in (("meshpad", {}), ("fastmesh", {}), ("meshanything", {"random_weights": True})):

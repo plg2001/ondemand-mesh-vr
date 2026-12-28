@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SESSIONS = ROOT / "benchmarks" / "results" / "quest"
 TABLE = ROOT / "benchmarks" / "results" / "misure.csv"
 COLUMNS = ("etichetta", "sessione", "data", "ora", "visore", "dove", "collegamento", "modello", "calcolo",
-           "precisione", "server", "oggetto", "esito", "primo_pezzo_s", "secondi", "token", "triangoli", "fscore",
+           "precisione", "server", "visori_simulati", "a_turno", "oggetto", "esito", "primo_pezzo_s", "secondi", "token", "triangoli", "fscore",
            "fps_generando",
            "fps_altrimenti", "durata_sessione_s", "memoria_app_mb")
 MODELS = {"meshpad": "MeshPad", "meshanything": "MeshAnything V2", "fastmesh": "FastMesh",
@@ -77,6 +77,8 @@ def session_rows(folder: Path) -> list[dict]:
               "collegamento": LINKS.get(session.get("link"), session.get("link") or ""),
               "modello": MODELS.get(model, model), "calcolo": compute, "precisione": precision,
               "server": "" if on_headset else server.get("device_name") or "",
+              "visori_simulati": (session.get("simulated") or {}).get("headsets") or "",
+              "a_turno": {True: "si", False: "no"}.get(server.get("turns"), ""),
               "fps_generando": _number(fps.get("generating_median"), 0),
               "fps_altrimenti": _number(fps.get("idle_median"), 0),
               "durata_sessione_s": _number(data.get("duration_s"), 0),

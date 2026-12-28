@@ -246,6 +246,52 @@ def _load(folder: Path) -> SimpleNamespace:
                            app_fps=app_fps, target=target, startup=startup, steady=steady, spans=spans)
 
 
+def shared_edge(ses) -> Optional[dict]:
+    """quest.py session --simulated N: the waits of the real headset and of the simulated ones over the same seconds, from
+    the first object the real one saw to its last mesh (``window_s``), by the same count (benchmarks.headsets.figures).
+    ``asking``: how many of the simulated ones asked for something in them: who has its whole room asks for nothing.
+    ``missing``: what the real one asked for and did not have yet at the end, not among its waits. None: it had the edge
+    for itself."""
+    cfg = ses.session.get("simulated")
+    if not cfg:
+        return None
+    from benchmarks.headsets import figures  # which reads the sessions with this module
+
+    seconds = lambda row, key: None if _f(row, key) is None else _f(row, key) / 1e3  # noqa: E731
+    mine, log = [e for e in ses.events if e.get("source") in ("edge", "reserve")], ses.folder / "events.jsonl"
+    asked = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    missing = {e["object"] for e in asked if e["event"] == "requested"} - {e["object"] for e in ses.events}
+    shown = [ses.clocks.app(e["timestamp"]) - (ses.offset or 0) for e in mine]
+    first = min((at - seconds(e, "visible_to_mesh_ms") for at, e in zip(shown, mine)), default=ses.start)
+    last = max(shown) if shown and not missing else ses.end
+    theirs = [r for r in _read_csv(ses.folder / "simulated.csv") if first <= _f(r, "seen_epoch") < last]
+    real = [{"first_s": seconds(e, "visible_to_first_ms"), "mesh_s": seconds(e, "visible_to_mesh_ms"), "outcome": "done",
+             "measured": True} for e in mine]
+    others = [{"first_s": _f(r, "first_s"), "mesh_s": _f(r, "mesh_s"), "outcome": r["outcome"], "measured": True} for r in theirs]
+    return {**cfg, "window_s": last - first, "asking": len({r["headset"] for r in theirs}), "real": figures(real, last - first),
+            "others": figures(others, last - first), "missing": sorted(missing)}
+
+
+def shared_lines(shared: dict) -> list[str]:
+    from benchmarks.headsets import LIMITS, limit_cells, percent, two_waits, wait
+
+    lines = ["## Il visore vero tra quelli simulati", "",
+             f"Il visore vero ha aspettato per {wait(shared['window_s'])} s, dal primo oggetto visto all'ultima mesh. Visori "
+             f"simulati (`benchmarks.headsets`) che intanto chiedevano oggetti: **{shared['asking']} su {shared['headsets']}**. "
+             f"Ripetono le sessioni registrate, una stanza nuova ogni {shared['room_s']:g} s in media, finché la sessione finisce; "
+             "chi ha già visto tutta la sua stanza non chiede niente. Si contano gli oggetti visti in quei secondi, e i tempi "
+             "partono dall'ingresso nella vista.", "",
+             "| Visore | Oggetti | Primo pezzo, mediana [s] | 95% [s] | Mesh intera, mediana [s] | 95% [s] | "
+             + limit_cells(lambda name, said: said) + " |", "|" + "---|" * (6 + len(LIMITS))]
+    for name, key in (("vero", "real"), ("simulati", "others")):
+        f = shared[key]
+        cells = [two_waits(f["first_s"]), two_waits(f["mesh_s"]), limit_cells(lambda name, said: percent(f["in_time"][name]))]
+        lines.append(f"| {name} | {f['objects']} | " + " | ".join(cells if f["objects"] else "–" * (4 + len(LIMITS))) + " |")
+    if shared["missing"]:
+        lines += ["", f"Chiesti dal visore vero e non ancora arrivati alla fine: {', '.join(shared['missing'])}."]
+    return lines + [""]
+
+
 def _generating(spans, r, margin: float = 0.0) -> bool:
     t = float(r["headset_time"])
     return any(a - margin <= t <= b + margin for a, b in spans)
@@ -288,6 +334,11 @@ def summarize(folder: Path) -> str:
                      "sessioni: meglio ripeterla.")
     elif opened.get("job_threads"):
         lines.append(f"- App: {opened['job_threads']} thread di lavoro, core {opened.get('cores')}")
+    shared = shared_edge(ses)
+    if shared:
+        lines.append(f"- Altri visori sullo stesso Edge: **{shared['headsets']} simulati**")
+    if "--no-turns" in (session.get("server_args") or ""):
+        lines.append("- Oggetti a turno: no (`--no-turns`)")
     device_rows, device_load = ses.device_rows, ses.device_load
     if ses.reserve:
         by_headset = sum(1 for e in events if e.get("source") == "reserve")
@@ -301,6 +352,8 @@ def summarize(folder: Path) -> str:
         lines.append(f"- Richieste all'Edge: {len(app)}; mesh dalla cache: "
                      f"{sum(1 for e in events if e.get('source') == 'cache')}")
     lines.append("")
+    if shared:
+        lines += shared_lines(shared)
     lines += reserve_lines(ses) if ses.reserve else ondevice_lines(folder, session, device_rows, device_load)
 
     if app:
@@ -440,6 +493,11 @@ def accuracy_lines(server: list[dict]) -> list[str]:
                   f"decoder, in media {typical:.1f} per oggetto (mediana). «Insieme» = quanti oggetti erano in "
                   "generazione al massimo con questo (lui compreso); «Attesa» = coda per l'encoder e per un posto nel "
                   "gruppo.", ""]
+        paused = [_f(r, "paused_ms") / 1e3 for r in together if _f(r, "pauses")]
+        if paused:
+            lines += [f"Gli oggetti erano più dei posti: {len(paused)} su {len(together)} hanno lasciato il posto ad altri e ripreso "
+                      f"dopo (`mesh_wrappers/turns.py`), {_median(paused):.1f} s in mediana e {max(paused):.1f} al massimo, "
+                      "compresi in «Attesa».", ""]
     if ok:
         extra = (" Insieme | Attesa [s] |", "---|---|") if together else ("", "")
         lines += ["Accuratezza rispetto alla mesh originale (nuvola densa di `build_scene.py`): F-score all'1% della "
@@ -784,7 +842,8 @@ def session_data(folder: Path) -> dict:
             "first_s": _median([o["first_s"] for o in objects]),  # the first piece of the meshes the Edge streamed
             "app_rss_mb": _median([_f(r, "rss_mb") for r in s.device_rows]),
             "job_threads": (s.session.get("app") or {}).get("job_threads"),
-            "fps": {"generating_median": generating, "idle_median": idle}, "reserve": reserve, "objects": objects}
+            "fps": {"generating_median": generating, "idle_median": idle}, "reserve": reserve, "simulated": shared_edge(s),
+            "objects": objects}
 
 
 def main(argv=None) -> int:

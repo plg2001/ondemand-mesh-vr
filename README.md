@@ -21,6 +21,12 @@ to measure how much performance drops (section 9.2). Since 2 December the Edge s
 Claudia's own sketch-to-mesh model, a MeshPad fork with a smaller decoder (section 9.6), and since 3 December it runs
 on the headset itself too (section 9.7).
 
+**Phase 4, many headsets on one Edge** (since 28 December 2026): how many headsets can a single Edge that generates meshes
+serve, and how can that number be raised? One headset is real, the others are simulated clients of the same server, with the
+instants of the recorded sessions (section 9.3f). The first step to raise it: when the objects are more than a decoder pass
+can carry they take turns, so each shows its first piece at once (section 9.3g). What others have done, in Italian:
+[`docs/stato_arte_molti_visori.md`](docs/stato_arte_molti_visori.md).
+
 Documentation (the documents in `docs/` are in Italian):
 - [`docs/stato_progetto.md`](docs/stato_progetto.md): **read this first**. Where the project stands, what was measured, what is not verified, what is left to do.
 - [`docs/requisiti_calcolo.md`](docs/requisiti_calcolo.md): analysis of VRAM/RAM, bandwidth, FLOPs and energy, and incompatibilities with ARM64/Horizon OS.
@@ -341,6 +347,7 @@ python -m edge.server --backend model --model fastmesh --encode-on-request   # t
 python -m edge.server --backend model --model meshanything --raw-points      # the points as sent, as until 20 December 2026
 python -m edge.server --backend model --model meshanything --samples 1       # one sample per object instead of several
 python -m edge.server --backend model --model meshanything --batch 8         # up to 8 objects together (also meshpad, meshinpainting)
+python -m edge.server --backend model --model meshinpainting --batch 8 --no-turns   # who has a place keeps it to the end (section 9.3g)
 ```
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
@@ -585,7 +592,9 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: limits in seconds and
   tokens, for MeshPad and MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
   `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
-  for MeshPad, MeshInPainting and MeshAnything V2 = `--batch N` (on with 8 for the last two), the method of the classical
+  for MeshPad, MeshInPainting and MeshAnything V2 = `--batch N` (on with 8 for the last two), «a turno» for MeshInPainting (on;
+  off = `--no-turns`, 9.3g; back on when the window is closed), «Altri visori» = `--simulated N`:
+  simulated headsets that share the Edge with the real one (9.3f; back to 0 when the window is closed), the method of the classical
   reconstruction, the mock's wait, «Server» = this PC or another one through SSH (section 7, way 3), and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
   server options, «Copia il comando», «API») and the **forecast**: for each chosen object the time of the last saved
   session with the same model in the same place.
@@ -616,7 +625,8 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
 - **Risultati** (results): the folders of `benchmarks/results/quest` with date, place and model, filtered by model,
   place, objects and day; the selected session **drawn**: what ran where, the same numbers, one row per object (preview,
   time as a bar with a tick where its first piece appeared, tokens or the server's steps, F-score) and the app's fps over
-  the session with the generation spans shaded. **Ticking two sessions** shows their comparison object by object (the two times, how many times slower, the two
+  the session with the generation spans shaded; «con altri N visori simulati» when the Edge was shared (such a session makes no
+  forecast). **Ticking two sessions** shows their comparison object by object (the two times, how many times slower, the two
   F-scores), e.g. CPU against GPU. Sessions saved before 7 December have no `summary.json`: they are read from their
   CSVs and the F-score shows «–» until «Rigenera il riassunto». Also: open the folder, open `summary.md`, «Cancella»
   (the ticked folders go to the Windows Recycle Bin, after a confirmation), CSV copy.
@@ -877,9 +887,9 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
   the others have finished, in the same memory laid out as fewer rows of 2048. Larger GPUs have rows of 2048 only.
 - **What depends on the sketch only is done before anybody looks**: at start, in the background, the scene's sketches are
   encoded (as with every model, section 8) and the start of their generation (the prefill and the first step) is computed
-  and kept, 9.5 MB per sketch, so a request joins the group in 5 ms instead of 250. `/health`: `engine: passes`,
-  `max_batch` (the rows), `graphs`, `conditions` (sketches already encoded), `preparing` (the scene's sketches not ready
-  yet).
+  and kept, 9.5 MB per sketch, so a request joins the group in 5 ms instead of 250. `/health`: `engine: passes`, `rows`,
+  `max_batch` (the requests a client may keep open: twice the rows, since the objects take turns, 9.3g), `graphs`, `conditions`
+  (sketches already encoded), `preparing` (the scene's sketches not ready yet).
 - **The mesh grows in the headset** (12 December, `"stream": true` in `/health`): `POST
   /reconstruct?format=sketch&stream=1` answers while it generates, one JSON object per line: `{"t": [token ids]}` after
   every pass, `{"wait": n}` after a second of silence, and at the end `{"done": {...}}` (times, tokens, accuracy, and the
@@ -892,7 +902,8 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
   server that is lost leaves them too, and the headset goes on from there (9.3c) or, without the reserve, the object is
   asked for again when the server answers (the pieces shown stay: the same tokens come again).
 - **Same meshes**: `python models/check_passes.py` (the 12 objects of `demo_room` against the reference on the CPU,
-  alone, in a group, from the kept starts, and in rows so short that most outgrow them): 12/12 identical on the GT 1030.
+  alone, in a group, from the kept starts, in rows so short that most outgrow them, and paused and taken back all the time):
+  12/12 identical on the GT 1030.
 - **Measure**: `python -m benchmarks.passes_scene --server-args "--backend model --model meshinpainting --batch 8"
   --every 0` (all at once) or `--every 2` (an object entering the view every 2 s), sending the app's sketches with at
   most `max_batch` open requests, as the app; `--stream` as the new app, with the time to the first triangle;
@@ -914,8 +925,9 @@ The 12 objects of `demo_room` on the GT 1030 (11-12 December, `benchmarks/result
 | the same, starts prepared, streamed | **0.15 s** | **13.0 s** | **23.6 s** | **0.10 s** | **10.1 s** | **36.1 s** |
 
 With twelve objects at once the last four wait for one of the group's eight places: they show their first piece after
-1-7 s. 11 of the 12 meshes are byte-identical to the previous server's; the bookcase is the
-headset's (856 tokens), because the fp16 server takes another branch at a near-tie (1043 tokens).
+1-7 s (within 0.5 s since 28 December, taking turns: 9.3g; `passaggi_scena_turni_insieme_20261228_170456`). 11 of the 12 meshes are
+byte-identical to the previous server's; the bookcase is the headset's (856 tokens), because the fp16 server takes another branch at a
+near-tie (1043 tokens).
 
 ### 9.3c The headset goes on when the Edge is lost (the reserve)
 
@@ -1053,6 +1065,209 @@ the last four wait for one of the eight places, and the short ones pay for the c
 25. With three (lamp, monitor, laptop) each is ready in 15-21 s, against 20-32 s alone in the authors' loop. On the Quest 2 with
 the server on an RTX 3090 (23 December): all twelve 37.5 s after the first request, against 104 s one at a time on 20 December,
 each one's first piece after 0.2-0.4 s, median F-score 0.64 (0.66), 72 frames per second.
+
+### 9.3f Many headsets on one Edge: one real, the others simulated
+
+How many headsets can one Edge serve? Since 28 December `benchmarks/headsets.py` puts simulated headsets to work on the
+real server: clients that send it the app's requests, at the instants at which the objects entered the view of whoever
+wore the Quest 2 in the recorded sessions. They draw nothing; the server cannot tell them from a real one (only their
+`User-Agent`, `sim-headset/03`, does, and nothing in it looks at that). Design, with the approaches left out:
+`docs/superpowers/specs/2026-12-28-visori-simulati-design.md`.
+
+```powershell
+python -m benchmarks.headsets --tours                    # the recorded visits they repeat
+python -m benchmarks.headsets --check                    # one of them against each session recorded with this Edge
+python -m benchmarks.headsets --headsets 1 2 3 4 5 6     # the waits as they grow (about 6 minutes for each number)
+python -m benchmarks.edge_model benchmarks/results/visori_gt1030_20261228 --room-s 60 120 240   # thousands of visits, computed
+python tools/quest/quest.py session wifi --simulated 4 --server-args "--backend model --model meshinpainting --batch 8"
+```
+
+- **The app's rules** (`PointCloudScene.cs`, `EdgeClient.cs`): an object is asked for once per room, when it enters the
+  view, with at most `max_batch` requests open; the mesh is read while it grows; after a lost connection or a server's error
+  the object is asked for again after 10 s, then 20, 40, up to 300, not after a refusal or a time limit; `/health` every 5 s
+  when nothing is open. The network time recorded in the session is added, half before the request and half to what comes
+  back.
+- **The instants**: `ondemand_events.csv` of the sessions with the Edge in which at least 10 objects were seen and none waited
+  more than 5 s to be asked for (15 sessions so far; the others say when the app could ask, not when the object was seen).
+  When at least 3 were recorded with the same GPU only those are used: with meshes that come sooner one looks around faster.
+- **From room to room**: each headset repeats one of those visits, then goes to another room with its meshes forgotten, and
+  so on; it stays 120 s on average (`--room-s`), between half and one and a half times as much. The mean is 6 objects per
+  minute, in bursts: 12 in the first 9-27 s of a room, then none. Whoever leaves drops the meshes still missing.
+- **What is measured**: every wait starts when the object enters the view, not when the request leaves, so an Edge that
+  cannot keep up does not hide who has yet to ask. Four things are asked of the Edge, each counted on its own: the first
+  piece within 1 s and the whole mesh within 10 (Nielsen's limits, as in the paper), then within 20 and 30, for Edges that
+  need as long for one headset alone. It holds N headsets when 95% of the objects are in time («almeno N», at least, in the
+  summary: not even the highest number tried was too many). An object that never came counts as late.
+- **What is assumed, not measured**: the time in a room; that every room has as many objects as `demo_room`, as difficult,
+  with their sketches already encoded; that who waits does not look around more slowly; a Wi-Fi that does not get crowded
+  (an object takes 1.1 KB up and 4.3 KB down: 100 headsets, 0.5 Mbit/s).
+
+**Is one of them like the real one?** `--check` repeats with one simulated headset the five sessions recorded with this
+Edge (GT 1030, `--batch 8`), object by object (`benchmarks/results/visori_fedelta_20261228`): the requests reach the server
+within 0.18 s of the recorded instants (0.68 in one session, where two objects waited for one of the eight places: that
+instant depends on the GPU); all 59 objects get the same tokens; the first piece comes after 0.15 s (0.14 with the Quest)
+and the mesh after 10.3 (10.7), medians; the room is complete after 28.6-39.3 s (27.1-41.1).
+
+**How many does the GT 1030 hold?** MeshInPainting with `--batch 8`, five minutes for each number of headsets
+(`benchmarks/results/visori_gt1030_20261228`), with the server as it was that morning: who has a place in the passes keeps it until
+its mesh is finished (now `--no-turns`; what taking turns changes is in 9.3g):
+
+| Headsets | Objects | First piece, median / 95% [s] | Whole mesh, median / 95% [s] | First piece within 1 s | Mesh within 10 s | 20 s | 30 s |
+|---|---|---|---|---|---|---|---|
+| 1 | 30 | 0.15 / 0.36 | 11.9 / 18.1 | 97% | 43% | 100% | 100% |
+| 2 | 59 | 0.20 / 22.2 | 16.6 / 41.5 | 66% | 36% | 59% | 85% |
+| 3 | 83 | 0.25 / 12.2 | 14.6 / 31.8 | 65% | 36% | 69% | 94% |
+| 4 | 107 | 5.0 / 18.2 | 18.0 / 36.4 | 34% | 21% | 57% | 87% |
+| 5 | 135 | 11.5 / 28.0 | 24.9 / 46.0 | 24% | 16% | 36% | 64% |
+| 6 | 158 | 15.3 / 38.1 | 27.9 / 55.1 | 23% | 16% | 35% | 58% |
+
+Two headsets look worse than three because five minutes hold few visits (with two headsets, five): when two of them enter a
+room together, 24 objects arrive in 11 s, and that one moment decides the numbers. The server is regular, though: a
+decoder pass takes a time that depends on how many objects it carries (9.3b), and an object always takes the same number of
+passes. `benchmarks/edge_model.py` computes its queue from these two, pass by pass, for the same simulated headsets. It
+first repeats the measure above: 570 of 572 objects end in the same way, their meshes 0.3-1.7 s from the
+measured instants (median per object, for each number of headsets), once the passes are as slow as other programs made them
+in those minutes (1.02-1.23 times). Then it computes 2000 visits for each number of headsets, with the GPU free. Headsets
+held:
+
+| Mean time in a room | First piece within 1 s | Mesh within 10 s | 20 s | 30 s |
+|---|---|---|---|---|
+| 60 s | 1 | 0 | 1 | 2 |
+| 120 s | 1 | 0 | 2 | 4 |
+| 240 s | 1 | 0 | 2 | 6 |
+
+With other random visits these numbers change by one at most (with rooms of 120 s, 30 s is held by 3 or 4). So this Edge
+serves one headset; looking at the whole mesh alone, two within 20 s and three or four within 30. **The first piece gives way
+before the mesh**: two people who look around at the same moment ask for more objects than a pass has places (8), and nothing
+of the others appears until one is finished (what was done about it: 9.3g). The average load says little: with one headset the GPU
+is idle three quarters of the time, and yet there is no room for a second one.
+
+On the RTX 3090 a pass takes 10 ms whether it carries 1 object or 12, so what runs out is the places. **Forecast, not
+measured yet** (`forecast_rtx_3090_*.md`, the same folder): with 8 places it holds about 7 headsets (first piece within 1 s)
+or 27 (mesh within 10 s), with 12 places about 17 or 40 (with turns: 9.3g). More places on the same card are already a way to raise
+the number. To measure it there, with 64 places: `bash docker/run.sh --only headsets` (about an hour).
+
+**The server**: with more requests open than asyncio's threads (CPUs + 4) the objects waiting for a place held all of them, and
+a finished mesh waited behind them to be sent; the model never saw more requests than threads. The requests now have
+threads of their own (`REQUEST_THREADS`, 512). The pass engine captures its CUDA graphs for 16, 32 and 64 objects too: before,
+with `--batch 32`, a pass with 9 cost as one with 32. `/health` says the processor time used (`cpu_s`): the summary compares
+it with the headsets', to tell when it is a program that is full and not the GPU.
+
+**A session with the Quest among them**: `quest.py session usb|wifi --simulated N` (EdgeControl: Sessione, «Altri visori»; not
+remembered, each busy session is asked for). The server starts, the others work for 20 s, then the app opens on the Quest,
+which enters an Edge already busy. The simulated ones never finish: they go from room to room until the session is ended, and the page says
+«puoi terminare, gli altri visori continuano» as soon as the real one has all its meshes. The summary puts its waits next to theirs over
+the seconds in which it waited, says how many of them asked for something meanwhile (one that has its whole room asks for nothing) and names
+what it asked for and did not get; `simulated.csv` has one row per object of theirs. The server's rows for them go to
+`simulated_requests.csv` and their meshes are not kept, so every table and forecast still reads the real headset only (`misure.csv` has the
+columns `visori_simulati` and `a_turno`, 9.3g). The app is the same: no new APK. The two sessions made with the Quest 2 worn are in 9.3g.
+
+### 9.3g Objects take turns: the first piece at once, however many ask
+
+What gives way first is the first piece, not the mesh (9.3f): the eight places of a pass are taken, and of whoever comes next
+nothing appears until somebody else's mesh is finished, although one pass, 50 ms, would be enough to show something. Since
+28 December, with MeshInPainting and `--batch`, the objects take turns when they are more than the places
+(`models/mesh_wrappers/turns.py`; the choice and what was left out: `docs/superpowers/specs/2026-12-28-turni-design.md`):
+
+1. an object that has just arrived goes first, for one turn: 5 passes, about 0.3 s, its first 5 triangles (a faster GPU makes
+   more of them in the same time: about 25 on the RTX 3090);
+2. one place goes round the objects that have stood still for 3 s, whoever has waited longest first, 5 passes each on any GPU;
+3. all the other places go in order of arrival, so that as many meshes as possible are finished in time.
+
+- **Who leaves its place loses nothing**: its key/value cache (10-55 MB) is kept and comes back later; the tokens are the same
+  (`models/check_passes.py`: 12 objects out of 12 in half the places, over 100 pauses). A GPU of 4 GB or more keeps it in its own memory,
+  as long as the paused ones take at most a quarter of what was free at start; the others go to the PC's RAM (4-21 ms each way on the
+  GT 1030, less than a pass), again at most a quarter of what was free: beyond that a new object waits as before.
+- **The headset** may keep open twice as many requests as there are places (`max_batch`, 16), so the whole room is known to the
+  server, which decides the order. The app reads that number already: no new APK. While an object is paused its stream
+  says `{"wait": n}` every second, as when it waits in the queue.
+- **`--no-turns`** (EdgeControl: «a turno») is the server as before, to compare: a session with the Quest among simulated headsets
+  can be made once with each. `/health`: `turns`, `rows`, `paused`; the log: `pauses`, `paused_ms` (part of `queue_ms`).
+
+**Measured on the GT 1030**: the headsets of 9.3f again, at the same instants (`benchmarks/results/visori_gt1030_turni_20261228`).
+"Still" is the longest time a mesh stands without a new piece, after its first: 95% of the objects stay below it.
+
+| Headsets | Objects | First piece within 1 s | First piece, 95% [s] | Mesh, median [s] | Mesh, 95% [s] | Mesh within 20 s | Mesh within 30 s | Still, 95% [s] |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 30 | 97% → **100%** | 0.4 | 11.9 → 12.0 | 18.1 → 18.9 | 100% | 100% | 0.4 |
+| 2 | 59 | 66% → **100%** | 22.2 → 0.3 | 16.6 → 15.2 | 41.5 → 33.6 | 59% → 71% | 85% → 93% | 3.7 |
+| 3 | 83 | 65% → **100%** | 12.2 → 0.3 | 14.6 → 13.3 | 31.8 → 29.6 | 69% → 78% | 94% → 95% | 3.7 |
+| 4 | 107 | 34% → **100%** | 18.2 → 0.4 | 18.0 → 20.0 | 36.4 → 37.3 | 57% → 50% | 87% → 82% | 4.1 |
+| 5 | 135 | 24% → **100%** | 28.0 → 0.4 | 24.9 → 21.3 | 46.0 → 37.4 | 36% → 47% | 64% → 75% | 4.2 |
+| 6 | 158 | 23% → **100%** | 38.1 → 0.3 | 27.9 → 33.1 | 55.1 → 57.0 | 35% → 33% | 58% → 44% | 7.4 |
+
+In those minutes other programs made the passes 1.06-1.12 times as long as on their own (1.02-1.23 in the morning), so the two halves
+of the table are not quite alike. The calculation of 9.3f repeats this measure too, from one to six headsets: 570 of 572 objects end
+in the same way, their meshes 0.2-0.5 s from the measured instants (medians). So it can say what the rule alone changes, on the same
+visits and with passes as slow as they were: in order of arrival (computed) → taking turns (measured):
+
+| Headsets | First piece within 1 s | Mesh within 20 s | Mesh within 30 s |
+|---|---|---|---|
+| 1 | 97% → 100% | 100% | 100% |
+| 2 | 66% → 100% | 75% → 71% | 93% |
+| 3 | 76% → 100% | 81% → 78% | 95% |
+| 4 | 32% → 100% | 54% → 50% | 87% → 82% |
+| 5 | 27% → 100% | 49% → 47% | 84% → 75% |
+| 6 | 20% → 100% | 31% → 33% | 56% → 44% |
+
+**Control**, the same afternoon: the same server with `--no-turns` and three headsets
+(`benchmarks/results/visori_gt1030_controllo_20261228`). The first piece comes within 1 s for 73% of the objects, as in the morning
+(65%): it is the rule that brings it to 100%, not something else changed in the server. The whole mesh within 30 s for 95% (94% in the
+morning, 95% with turns). The calculation repeats this measure too: 83 objects of 83 end in the same way.
+
+**Computed over 2000 visits** with the GPU free (`model.md`), in order of arrival → taking turns, headsets held:
+
+| Mean time in a room | First piece within 1 s | Mesh within 10 s | Mesh within 20 s | Mesh within 30 s | First piece within 1 s and mesh within 30 |
+|---|---|---|---|---|---|
+| 60 s | 1 → at least 3 | 0 | 1 | 2 | 1 → **2** |
+| 120 s | 1 → at least 4 | 0 | 2 → 1 | 4 → 3 | 1 → **3** |
+| 240 s | 1 → at least 6 | 0 | 2 | 6 → 5 | 1 → **5** |
+
+With rooms of 120 s, three headsets have 86% of their meshes within 20 s (88% in order) and 98% within 30 (99%), and a mesh that has
+begun stands still for 3.5 s at most (95% of the objects); with four, 76% (79%), 93% (95%) and 4.3 s.
+
+**Forecast for the RTX 3090, not measured** (`forecast_rtx_3090_8.md` and `_12.md`, rooms of 120 s): only the time of its passes was
+measured there; that a cache is moved inside the card in 0.5 ms is assumed (1 ms on the GT 1030, whose memory is 20 times slower).
+
+| Places in a pass | First piece within 1 s | Mesh within 10 s | Mesh within 20 s | Mesh within 30 s | First piece within 1 s and mesh within 10 |
+|---|---|---|---|---|---|
+| 8 | 7 → at least 36 | 27 → 25 | 35 → 32 | 36 → 35 | 7 → **25** |
+| 12 | 17 → at least 50 | 40 → 37 | 50 → 46 | 50 → 48 | 17 → **37** |
+
+The calculation found what the GT 1030 could not show: the first version of the rule would have done harm there. It moved every paused
+object through the PC's memory, which at the GT 1030's pace takes about as long as a pass on that card, while all the places wait: with
+8 places and 30 headsets 57% of the meshes within 10 s, against 90% in order of arrival. Hence the caches kept in the card's memory
+and the round's short turns: 83%, against 89% (2000 visits).
+
+**The app in Unity's editor**, with the server on the GT 1030 and all the 12 objects in view at once (`StreamingSelfTest`, `-streamExpect
+growing`; `benchmarks/results/app_turni_20261228`): each object is asked for once, nine are paused once or twice and go on, and the
+twelve meshes are the server's. The first pieces took 0.9-1.8 s there, because Unity draws with the same GPU.
+
+**With the Quest 2 worn**, on Wi-Fi with the GT 1030 and `--simulated 2`, all the 12 objects: one session with turns, one without. In
+both, while it waited, one of the two simulated headsets asked for the same six objects; the other had its whole room already.
+
+| Session (`benchmarks/results/quest/`) | First piece within 1 s | First piece, longest [s] | Mesh, median [s] | Mesh, longest [s] | fps |
+|---|---|---|---|---|---|
+| `20261228_172525_wifi`, in order | 6 of 12 | 12.8 | 14.5 | 27.8 | 72 |
+| `20261228_172249_wifi`, taking turns | **12 of 12** | 0.14 | 14.5 | 30.8 | 72 |
+
+The calculation finds the waits of a real headset as it finds those of the simulated ones: with the same requests at the same instants, its
+meshes come 0.5 and 0.8 s from the measured moments (medians; 1.5 s at most). It can also answer the same requests with the other rule: in
+both sessions 6 objects of 12 have their first piece within 1 s in order and all 12 with turns, and the last mesh comes at the same moment
+(`sessions.md` in the folder of the measure, written by
+`python -m benchmarks.edge_model benchmarks/results/visori_gt1030_turni_20261228 --sessions SESSION...`).
+
+- **The first piece no longer depends on how many ask**: within 1 s for all the 572 objects, from one headset to six. It was the first
+  thing to give way.
+- **The whole mesh pays for it**: the GPU makes as many passes as before, and moving the caches takes some of its time. On the same
+  visits, up to 5 meshes in a hundred fewer are in time with up to four headsets, 9 fewer within 30 s with five and 12 with six.
+- Asking for both, the first piece within 1 s and the whole mesh within 30, this PC goes from one headset to three (two with rooms of
+  60 s, five with 240); with three the real server gave 83 objects out of 83, and 79.
+- **A mesh that has begun may stand still** for 3-5 s (7 with six headsets), with only 5 triangles on show after its first turn. The
+  app takes the sketch away at the first piece, so for those seconds there is little to look at: its lines could stay until the mesh
+  is whole (not made).
+- **Still to do**: the measure on the RTX 3090 (`bash docker/run.sh --only headsets`), where the paused caches have never been kept in the
+  card's memory yet.
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

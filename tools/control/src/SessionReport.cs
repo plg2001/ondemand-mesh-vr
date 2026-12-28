@@ -105,6 +105,8 @@ sealed class SessionReport
     public int? JobThreads;  // of the app: with one, a model on the headset holds the frames back (quest.py start_app)
     public bool FromSummary;
     public bool Split;   // the Edge encoded the sketches, the headset generated the meshes
+    public int Others;   // simulated headsets that shared the Edge
+    public bool NoTurns;  // its server had the rule before 28 December (--no-turns)
     public readonly List<ReportObject> Objects = new List<ReportObject>();
     public readonly List<(double T, int Fps)> Fps = new List<(double, int)>();           // seconds since the start
     public readonly List<(double From, double To, string Id)> Spans = new List<(double, double, string)>();  // generating, idem
@@ -151,6 +153,9 @@ sealed class SessionReport
         r.Split = session != null && session.TryGetValue("reserve", out var kept) && kept is Dictionary<string, object> reserve &&
                   string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase);
         r.Headset = Json.Str(session, "headset") ?? "";
+        r.NoTurns = (Json.Str(session, "server_args") ?? "").Contains("--no-turns");
+        if (session != null && session.TryGetValue("simulated", out var crowd) && crowd is Dictionary<string, object> others)
+            r.Others = (int)(Json.Num(others, "headsets") ?? 0);
         var cfg = session != null && session.TryGetValue("ondevice", out var c) ? c as Dictionary<string, object> : null;
         if (cfg != null)
         {

@@ -99,6 +99,11 @@ sealed class SessionSettings
 
     public bool Batching => CanBatch && BatchOn;
 
+    /// <summary>With more objects than a pass carries, who arrives has its first piece at once, in the place of another
+    /// (mesh_wrappers/turns.py). Off (--no-turns) = the rule before 28 December, for the session being prepared: never saved.</summary>
+    public bool Turns = true;
+    public bool CanTakeTurns => Batching && EdgeModel == "meshinpainting";
+
     /// <summary>The models whose server gives the headset its encodings (quest.py RESERVE_MODELS): those from sketches.</summary>
     static bool Encodes(string model) => model == "meshinpainting" || model == "meshpad";
 
@@ -136,6 +141,11 @@ sealed class SessionSettings
     /// session being prepared: never saved.</summary>
     public bool EdgeOffOn;
     public decimal EdgeOffAfter = 10;
+
+    /// <summary>Simulated headsets that share the Edge with the real one in a session (quest.py --simulated). Never saved: the
+    /// next measures would be of a busy Edge without anyone having asked for it.</summary>
+    public decimal Others;
+    public bool CanHaveOthers => !OnHeadset && Link != "sim";
 
     static List<string> List(string csv) => (csv ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).ToList();
 
@@ -260,6 +270,7 @@ sealed class SessionSettings
             if (EdgePrecision != "auto") a.AddRange(new[] { "--precision", EdgePrecision });
             if (EdgeTokens > 0) a.AddRange(new[] { "--max-new-tokens", Cmd.Num(EdgeTokens) });
             if (Batching) a.AddRange(new[] { "--batch", Cmd.Num(Batch) });
+            if (CanTakeTurns && !Turns) a.Add("--no-turns");
         }
         else if (EdgeBackend == "classical")
         {
@@ -306,6 +317,7 @@ sealed class SessionSettings
         var a = Quest("session", SessionLink, ServerArgsOption(ServerArgs(true)));
         if (CanReserve && ReserveOn) a.Add("--reserve");
         if (CanReserve && EdgeOffOn) a.Add("--edge-off-after=" + Cmd.Num(EdgeOffAfter));
+        if (CanHaveOthers && Others > 0) a.Add("--simulated=" + Cmd.Num(Others));
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());
         return a;
     }

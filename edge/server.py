@@ -44,7 +44,10 @@ Several objects at once (--batch N, MeshPad, MeshInPainting and MeshAnything V2)
 time: one that arrives while others are generating joins them between two decoder passes, up to N together
 (reconstruction.BatchedSketchBackend, PassesBackend, RacesBackend);
 /health max_batch says how many requests a client may keep open (1 without --batch), generating / waiting how many
-are being generated now and how many wait for a place; X-Batch-Mean / X-Batch-Max (log batch_mean, batch_max) how many
+are being generated now and how many wait for a place. MeshInPainting takes turns when the objects are more than the N of a
+pass (/health rows, turns; --no-turns: no): a new one has its first piece at once, in the place of another, which is paused
+(/health paused; log paused_ms, part of queue_ms, and pauses) and goes on later with the same mesh; the client may then keep
+open 2 N requests. X-Batch-Mean / X-Batch-Max (log batch_mean, batch_max) how many
 objects were generated together with this one, on average and at most.
 
 The scene before anyone asks: every model encodes the objects of --scene (sketches or point clouds; only those of
@@ -74,9 +77,11 @@ with the original one, i.e. with the dense reference cloud that data/scenes/buil
 the bounding-box diagonal), X-Precision, X-Recall, X-Chamfer-L2 and X-Quality-Ms: the time of this evaluation, which
 is included in X-Server-Ms (subtract it for the latency of the reconstruction alone; --no-quality turns it off).
 /health also gives typical_s (median server time of the last meshes, or the mock delay) and budget_s (time budget,
-0 = none): the client's inputs for estimating how long a request will take; and server_time (seconds since 1970), so
-that a client on another PC can measure the difference between the two clocks. Every log row has t_epoch, the same
-kind of time: unlike the local "timestamp" it does not depend on the server's time zone.
+0 = none): the client's inputs for estimating how long a request will take; cpu_s, the processor time this program has
+used, so that whoever measures it can tell when the program is what is full, not the GPU (benchmarks/headsets.py); and
+server_time (seconds since 1970), so that a client on another PC can measure the difference between the two clocks.
+Every log row has t_epoch, the same kind of time: unlike the local "timestamp" it does not depend on the server's time
+zone.
 """
 from __future__ import annotations
 
@@ -86,6 +91,7 @@ import base64
 import contextlib
 import csv
 import datetime as dt
+import functools
 import io
 import json
 import re
@@ -94,6 +100,7 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Optional
 
@@ -117,9 +124,10 @@ LOG_FIELDS = ["timestamp", "request_id", "source", "object_id", "status", "backe
               "bytes_in", "bytes_out", "vertices", "triangles", "queue_ms", "preprocess_ms", "inference_ms",
               "postprocess_ms", "export_ms", "server_ms", "decode_steps", "detail", "client", "user_agent",
               "quality_ms", "fscore", "precision", "recall", "chamfer_l2", "mesh_file", "t_epoch", "batch_mean",
-              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens", "first_triangle_ms"]
+              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens", "first_triangle_ms", "paused_ms", "pauses"]
 MESH_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.glb$")
 KEEP_ROWS = 10000  # requests kept in memory for GET /requests
+REQUEST_THREADS = 512  # requests open at a time: each holds a thread while its object waits and is generated
 
 
 class RequestLog:
@@ -201,11 +209,18 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     weights = weights_id(backend.manifest) if conditions else ""  # and which official weights it belongs to
     batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
     streams_running: set = set()  # keeps the tasks of streamed requests referenced until they end
+    # The requests' own threads. asyncio's pool has a handful (CPUs + 4): with many headsets the objects waiting for a
+    # place held them all, and a finished mesh waited behind them to be exported and sent
+    request_threads = ThreadPoolExecutor(REQUEST_THREADS, thread_name_prefix="request")
     log = RequestLog(log_csv)
     state = {"served": 0, "started": time.time(), "durations": [], "rows": [], "current": None}
     describe = backend.describe()
     label = describe.get("model_display", describe["model"])
     budget_s = getattr(backend, "time_budget_s", None) or 0.0
+
+    async def generate(function, *args, **kwargs):
+        call = functools.partial(function, *args, **kwargs)
+        return await asyncio.get_running_loop().run_in_executor(request_threads, call)
 
     def record(row: dict) -> None:
         log.write(row)
@@ -234,9 +249,9 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             try:
                 extra = {} if on_tokens is None else {"on_tokens": on_tokens, "on_start": on_start}
                 if sketch is not None:
-                    rec: Reconstruction = await asyncio.to_thread(backend.reconstruct_sketch, sketch, seed, **extra)
+                    rec: Reconstruction = await generate(backend.reconstruct_sketch, sketch, seed, **extra)
                 else:
-                    rec = await asyncio.to_thread(backend.reconstruct, xyz, normals, seed, **extra)
+                    rec = await generate(backend.reconstruct, xyz, normals, seed, **extra)
                 t_export = time.perf_counter()
                 glb = await asyncio.to_thread(export_glb, rec.mesh, getattr(backend, "flat_shading", False))
                 export_ms = (time.perf_counter() - t_export) * 1e3
@@ -283,6 +298,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 row[f"{stage}_ms"] = _ms(rec.info[f"{stage}_s"] * 1e3)
         if rec.info.get("first_triangle_s") is not None:
             row["first_triangle_ms"] = _ms(rec.info["first_triangle_s"] * 1e3)
+        if "pauses" in rec.info:
+            row.update(paused_ms=_ms(rec.info["paused_s"] * 1e3), pauses=rec.info["pauses"])
         if quality:
             row.update(fscore=f"{quality['fscore@0.01']:.4f}", precision=f"{quality['precision']:.4f}",
                        recall=f"{quality['recall']:.4f}", chamfer_l2=f"{quality['chamfer_l2']:.6f}")
@@ -333,7 +350,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 "triangles": len(rec.mesh.faces), "vertices": len(rec.mesh.vertices),
                 "raw_triangles": i["raw_triangles"] or 0, "centre": i["centre"], "scale": i["scale"],
                 "truncated": bool(i.get("truncated")), "batch_max": int(i.get("batch_max", 1)),
-                "first_triangle_ms": round(i["first_triangle_s"] * 1e3, 1) if i.get("first_triangle_s") else None}
+                "first_triangle_ms": round(i["first_triangle_s"] * 1e3, 1) if i.get("first_triangle_s") else None,
+                "paused_ms": round(i.get("paused_s", 0.0) * 1e3, 1), "pauses": i.get("pauses", 0)}
         for key, name in (("fscore", "X-FScore"), ("precision", "X-Precision"), ("recall", "X-Recall"),
                           ("chamfer_l2", "X-Chamfer-L2")):
             if name in headers:
@@ -348,8 +366,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         the end {"done": {...}} or {"error": ..., "status": ...}. A client that leaves drops its object (499)."""
         loop, lines, client = asyncio.get_running_loop(), asyncio.Queue(), {"here": True}
 
-        def on_tokens(ids: list) -> bool:  # called by the engine's thread
-            if client["here"]:
+        def on_tokens(ids: list) -> bool:  # called by the engine's thread; without tokens: is the client still there?
+            if ids and client["here"]:
                 loop.call_soon_threadsafe(lines.put_nowait, {"t": ids})
             return client["here"]
 
@@ -419,6 +437,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
+                "cpu_s": round(time.process_time(), 2),
                 "accuracy_objects": sorted(references) if references else [], **(startup or {})}
 
     @app.post("/reconstruct", response_class=Response,
@@ -540,6 +559,10 @@ def parse_args(argv=None) -> argparse.Namespace:
                         "while others are generating joins them); MeshInPainting then runs its pass engine (fp32, CUDA "
                         "graphs, the headset's tokens), MeshAnything V2 one for the samples of all the objects (fp16); "
                         "without it one at a time, as before. With the mock: N requests at once")
+    p.add_argument("--no-turns", action="store_true",
+                   help="MeshInPainting with --batch: an object that has a place in the passes keeps it until its mesh is finished, "
+                        "as until 28 December 2026, instead of leaving it for a while to one that has just arrived "
+                        "(mesh_wrappers/turns.py): to measure what the turns change")
     p.add_argument("--mock-delay-s", type=float, default=0.0, help="mock: simulated inference time per request")
     p.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this PC only; 0.0.0.0 = whole LAN")
     p.add_argument("--port", type=int, default=8000)
@@ -589,7 +612,7 @@ def make_backend(args: argparse.Namespace, log=print, progress=None):
                 raise RuntimeError("--batch with MeshInPainting runs the spec_long package (no --variant ss_ctrl)")
             log(f"[edge] loading MeshInPainting's pass engine on {args.device}, up to {args.batch} objects together...")
             return PassesBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log,
-                                 progress=progress)
+                                 progress=progress, turns=not args.no_turns)
         log(f"[edge] loading MeshPad on {args.device}, up to {args.batch} objects together...")
         return BatchedSketchBackend(args.batch, args.device, args.time_budget_s, args.max_new_tokens, log=log,
                                     encoder_device=args.encoder_device, progress=progress, keep=not args.encode_on_request)

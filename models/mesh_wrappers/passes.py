@@ -21,7 +21,10 @@ tokens it gets alone (tests/test_passes.py; models/check_passes.py on the real w
   joins by copying its 9.5 MB of cache, a few ms instead of about 250, and shows its first triangle one pass later;
 * on a GPU under 4 GB the rows are short (SHORT_ROW), so that 8 fit in the memory the other programs leave: a sequence
   that fills its row is set aside on the CPU and goes on when the others have finished, in the same memory laid out as
-  fewer rows of CAPACITY positions.
+  fewer rows of CAPACITY positions;
+* with ``turns`` (turns.Turns) there can be more sequences than rows: one that has just arrived takes the row of another, which
+  is paused and goes on later from the cache it had, with the same tokens. A GPU with memory to spare keeps that cache; else it
+  goes to the CPU: on the GT 1030 4 ms (210 positions) to 21 ms (1200) to leave, and as much to come back, less than a pass.
 On CUDA every pass is replayed from a CUDA graph captured for its (rows, cache columns) bucket.
 """
 from __future__ import annotations
@@ -40,14 +43,16 @@ import numpy as np
 from .ondevice import BOS, COND_IDS, EOS, PAD, SPECIAL, SafetensorsFile, detokenize, mesh_tokens, read_manifest
 from .ondevice_meshinpainting import FaceIds16
 from .progress import quiet, size_text
+from .turns import Turns
 
 CAPACITY = 2048  # positions per row: ShapeLlama's max_position_embeddings
-BATCH_BUCKETS = (1, 2, 4, 8)
+BATCH_BUCKETS = (1, 2, 4, 8, 16, 32, 64)  # objects a CUDA graph is captured for: a pass takes the next of these
 CAPACITY_BUCKETS = (512, 1024, 1536, 2048)
 SHORT_ROW = 1280  # positions per row on a small GPU: about 1070 tokens (demo_room's 12 objects take 43 to 885)
 SMALL_GPU = 4 * 2**30  # bytes
 SLOTS = 3  # tokens fed per row per pass
 STARTS = 32  # sketches whose start is kept, the latest used (9.5 MB each in the CPU's memory)
+SPARE_SHARE = 0.25  # of a big GPU's memory still free once the model is loaded: what the paused sequences may keep there
 
 
 def fit_rows(free_bytes: int, rows: int, capacity: int, bytes_per_position: int, margin: int = 160 * 2**20) -> int:
@@ -57,6 +62,11 @@ def fit_rows(free_bytes: int, rows: int, capacity: int, bytes_per_position: int,
     if free_bytes <= margin:
         return 1
     return max(1, min(rows, (free_bytes - margin) // per_row))
+
+
+def spare_memory(free_bytes: int, total_bytes: int) -> int:
+    """Bytes of a GPU for the caches of the paused sequences: none on a small one, which the rows fill."""
+    return 0 if total_bytes < SMALL_GPU else int(SPARE_SHARE * free_bytes)
 
 
 def lay_out_rows(free_bytes: int, total_bytes: int, rows: int, capacity: int,
@@ -79,6 +89,8 @@ class PassResult:
     rows_sum: int = 0                           # sum over its passes of the rows in each pass
     rows_max: int = 0
     limit: int = 0                              # max_new_tokens it was generated with (mesh_tokens' buffer)
+    pauses: int = 0                             # times it left its row to others before it had finished (turns)
+    paused_s: float = 0.0                       # how long in all: not in decode_s
 
     @property
     def rows_mean(self) -> float:
@@ -98,7 +110,11 @@ class _Row:
     pending: list      # tokens chosen by the last pass, fed by the next one
     next_pos: int      # position of pending[0]
     t_decode: float    # when its prefill ended
-    cache: Optional[tuple] = None  # (keys, values) on the CPU while the sequence is set aside
+    cache: Optional[tuple] = None  # (keys, values) while the sequence is set aside or paused
+    since: float = 0.0  # paused: up to when paused_s counts
+    order: int = 0      # these three are written by turns.Turns
+    turn: int = 0
+    shown: float = 0.0
 
 
 @dataclass
@@ -120,10 +136,12 @@ class PassEngine:
     """The package's decoder and speculator on one device, generating up to ``rows`` sequences per pass."""
 
     def __init__(self, folder: Path, device: str = "cpu", rows: int = 8, capacity: int = CAPACITY,
-                 graphs: bool = True, starts: int = STARTS, short: Optional[int] = None, progress=None):
+                 graphs: bool = True, starts: int = STARTS, short: Optional[int] = None, progress=None,
+                 turns: Optional[Turns] = None):
         """capacity: positions of the longest sequence; short: positions per row, None = as the GPU allows
         (lay_out_rows); progress: told each step of the load (begin / advance: decoder layers, speculator, KV cache,
-        CUDA graphs)."""
+        CUDA graphs); turns: the rule by which more sequences than rows share them, None = who has a row keeps it until it
+        has finished."""
         import torch
 
         p = progress if progress is not None else quiet
@@ -195,6 +213,10 @@ class PassEngine:
         self.use_graphs = bool(graphs) and str(device).startswith("cuda")
         self._rows: list[_Row] = []
         self._aside: list[_Row] = []  # sequences that outgrew their short row, in order
+        self.turns = turns
+        self._paused: list[_Row] = []  # with turns: those that others have taken the row of
+        self.spare_bytes = 0  # of the GPU's memory for their caches: beyond that they go to the CPU
+        self.paused_bytes = float("inf")  # once they take so much of the CPU's memory, no other is paused for a new one
         self._starts: OrderedDict = OrderedDict()  # start -> _Start, the latest used last
         self.max_starts = int(starts)
         self._graphs: dict = {}
@@ -214,6 +236,8 @@ class PassEngine:
                     p.advance(len(self._graphs))
             free, total = torch.cuda.mem_get_info(torch.device(device))
             p.advance(text=f"{text} · VRAM {size_text(total - free)}/{size_text(total)}")
+        if str(device).startswith("cuda"):
+            self.spare_bytes = spare_memory(*torch.cuda.mem_get_info(torch.device(device)))
         self._lay_out(False)
 
     def _lay_out(self, long: bool) -> None:
@@ -225,27 +249,49 @@ class PassEngine:
         self.batch_buckets = _buckets(places, BATCH_BUCKETS)
         self.capacity_buckets = tuple(c for c in _buckets(self.capacity, CAPACITY_BUCKETS) if not long or c > self.short)
 
+    @property
+    def paused(self) -> int:
+        """Sequences begun and waiting for their next turn."""
+        return len(self._paused)
+
+    def _all(self) -> list[_Row]:
+        return self._rows + self._paused + self._aside
+
     def __len__(self) -> int:
-        return len(self._rows) + len(self._aside)
+        return len(self._rows) + len(self._paused) + len(self._aside)
 
     def room(self) -> int:
-        """How many sequences can join now: none while one that outgrew its row waits for a long one or is in it."""
-        return 0 if self._aside or self.capacity > self.short else self.rows - len(self._rows)
+        """How many sequences can join now, one after the other, in a free row or with turns in somebody else's: none while one
+        that outgrew its row waits for a long one or is in it."""
+        full = self._taken("cpu") >= self.paused_bytes
+        return min(self._places(), self.rows - len(self._rows)) if full else self._places()
+
+    def _taken(self, where: str) -> int:
+        """Bytes of the paused sequences' caches there: "cuda" or "cpu"."""
+        return self.bytes_per_position * sum(r.next_pos for r in self._paused if r.cache[0].device.type == where)
+
+    def _places(self) -> int:
+        """As room(), whatever memory the paused ones take: who was let in when there was some must not find the door closed."""
+        if self._aside or self.capacity > self.short:
+            return 0
+        return self.turns.room(self._rows, self.rows) if self.turns is not None else self.rows - len(self._rows)
 
     def describe(self) -> dict:
         return {"rows": self.rows, "capacity": self.short, "longest": self.longest, "device": self.device,
-                "precision": "fp32", "graphs": len(self._graphs), "starts": len(self._starts)}
+                "precision": "fp32", "graphs": len(self._graphs), "starts": len(self._starts),
+                "turns": self.turns is not None}
 
     def keys(self) -> list:
-        return [r.key for r in self._rows + self._aside]
+        return [r.key for r in self._all()]
 
     def items(self) -> list:
         """(key, result so far) of every sequence not finished."""
-        return [(r.key, r.result) for r in self._rows + self._aside]
+        return [(r.key, r.result) for r in self._all()]
 
     def reset(self) -> None:
         """Forgets every sequence (after a failed pass): the rows are free again."""
         self._rows.clear()
+        self._paused.clear()
         self._aside.clear()
         self._lay_out(False)
 
@@ -356,7 +402,7 @@ class PassEngine:
 
     def _finish(self, r: _Row, now: float) -> PassResult:
         r.result.truncated = r.result.tokens[-1] != EOS
-        r.result.decode_s = now - r.t_decode
+        r.result.decode_s = now - r.t_decode - r.result.paused_s
         return r.result
 
     def _remove(self, k: int) -> None:
@@ -367,27 +413,64 @@ class PassEngine:
             self._rows[k] = self._rows[last]
         self._rows.pop()
 
-    def _set_aside(self, k: int) -> None:
-        """Row k is full: its sequence leaves with its cache and waits for a long row."""
+    def _leave(self, k: int) -> _Row:
+        """The sequence in row k leaves it, its cache in the GPU's spare memory as long as it fits there, else on the CPU."""
         r = self._rows[k]
-        r.cache = tuple(m[:, k, :, :r.next_pos].to("cpu", copy=True) for m in (self.K, self.V))
-        self._aside.append(r)
+        fits = self._taken("cuda") + r.next_pos * self.bytes_per_position <= self.spare_bytes
+        r.cache = tuple(m[:, k, :, :r.next_pos].to(m.device if fits else "cpu", copy=True) for m in (self.K, self.V))
         self._remove(k)
+        return r
+
+    def _come_back(self, r: _Row) -> None:
+        """A sequence that had left goes on in the first free row."""
+        for memory, kept in zip((self.K, self.V), r.cache):
+            memory[:, len(self._rows), :, :r.next_pos].copy_(kept)
+        r.cache = None
+        self._rows.append(r)
+
+    def _set_aside(self, k: int) -> None:
+        """Row k is full: its sequence waits for a long row."""
+        self._aside.append(self._leave(k))
 
     def _resume(self) -> None:
         """The sequences set aside take the long rows, as many as there are, when the short ones have finished."""
         if self.capacity == self.short:
-            if self._rows or not self._aside:
+            if self._rows or self._paused or not self._aside:
                 return
             self._lay_out(True)
         while self._aside and len(self._rows) < self.long_rows:
-            r, k = self._aside.pop(0), len(self._rows)
-            for memory, kept in zip((self.K, self.V), r.cache):
-                memory[:, k, :, :r.next_pos].copy_(kept)
-            r.cache = None
-            self._rows.append(r)
+            self._come_back(self._aside.pop(0))
         if not self._rows:
             self._lay_out(False)
+
+    def _pause(self, k: int) -> None:
+        since = time.perf_counter()
+        r = self._leave(k)
+        r.since = since
+        r.result.pauses += 1
+        self._paused.append(r)
+
+    def _take_turns(self) -> None:
+        """More sequences than rows: those that are not in the next pass leave their rows to those that are."""
+        now = time.perf_counter()
+        for r in self._paused:  # told at every pass: a time budget does not run meanwhile
+            r.result.paused_s, r.since = r.result.paused_s + now - r.since, now
+        if not self._paused:
+            return
+        chosen = self.turns.choose(self._rows, self._paused, self.rows, now)
+        for k in reversed(range(len(self._rows))):
+            if self._rows[k] not in chosen:
+                self._pause(k)
+        for r in [r for r in self._paused if r in chosen]:
+            self._paused.remove(r)
+            self._come_back(r)
+            r.result.paused_s += time.perf_counter() - r.since
+
+    def _begin(self, row: _Row) -> None:
+        """A new sequence, in the first free row."""
+        if self.turns is not None:
+            self.turns.joins(row, time.perf_counter())
+        self._rows.append(row)
 
     def knows(self, start) -> bool:
         """This sketch joins without a prefill."""
@@ -408,7 +491,7 @@ class PassEngine:
         result.steps = result.rows_sum = result.rows_max = 1  # its first step, whenever it was made
         now = time.perf_counter()
         result.prefill_s = now - t0
-        self._rows.append(_Row(key, result, copy.copy(kept.faces), list(kept.pending), kept.next_pos, now))
+        self._begin(_Row(key, result, copy.copy(kept.faces), list(kept.pending), kept.next_pos, now))
 
     def _keep(self, start, k: int, row: _Row) -> None:
         n = row.next_pos
@@ -418,12 +501,14 @@ class PassEngine:
             self._starts.popitem(last=False)
 
     def join(self, key, cond, max_new_tokens: Optional[int] = None, start=None) -> Optional[PassResult]:
-        """A new sequence in the first free row: its prefill and first step, alone. Returns its result if it is
-        already finished (then it takes no row), else None. start: the sketch's key, to keep what they leave and take
-        it from there the next time."""
+        """A new sequence in the first free row, or with turns in that of another, which is paused: its prefill and first
+        step, alone. Returns its result if it is already finished (then it takes no row), else None. start: the sketch's
+        key, to keep what they leave and take it from there the next time."""
         torch = self.torch
-        if not self.room():
+        if not self._places():
             raise RuntimeError(f"no free row ({self.rows}, {len(self)} sequences not finished)")
+        if len(self._rows) == self.rows:
+            self._pause(self._rows.index(self.turns.last(self._rows)))
         want = int(max_new_tokens or self.manifest["generation"]["max_new_tokens"])
         result = PassResult(limit=min(want, self.max_new_tokens))
         if start is not None and self.knows(start) and result.limit > len(self._starts[start].tokens):
@@ -460,13 +545,15 @@ class PassEngine:
         row = _Row(key, result, faces, new, self.prefix + len(fed), t_decode)
         if self._end(result, row.next_pos):
             return self._finish(row, time.perf_counter())
-        self._rows.append(row)
+        self._begin(row)
         if start is not None:
             self._keep(start, k, row)
         return None
 
     def step(self) -> list[tuple[object, PassResult]]:
         """One pass for every active row; returns the sequences that finished, as (key, result)."""
+        if self.turns is not None:
+            self._take_turns()
         n = len(self._rows)
         if not n:
             return []
@@ -481,12 +568,17 @@ class PassEngine:
             fac[k, :len(fed)] = [r.faces.next(tk) for tk in fed]
             pos[k] = np.arange(r.next_pos, r.next_pos + SLOTS)  # padding slots: the next positions, overwritten later
             last[k] = len(fed) - 1
+        since = time.perf_counter()
         xyz = self._pass(b, self._columns(int(pos.max())), ids, fac, pos, last, n)
         now = time.perf_counter()
+        if self.turns is not None and n == self.rows:
+            self.turns.pass_s = now - since
         ended = []
         for k, r in enumerate(self._rows):
             res = r.result
             res.steps += 1
+            if self.turns is not None:
+                self.turns.passed(r, now)
             res.rows_sum += n
             res.rows_max = max(res.rows_max, n)
             x = xyz[k][0]
@@ -509,14 +601,13 @@ class PassEngine:
 
     def drop(self, key) -> PassResult:
         """Takes a sequence out (its time budget ran out): what it generated so far, truncated."""
-        k = next(i for i, r in enumerate(self._rows + self._aside) if r.key == key)
-        r = (self._rows + self._aside)[k]
+        r = next(r for r in self._all() if r.key == key)
         result = self._finish(r, time.perf_counter())
         result.truncated = True
-        if k < len(self._rows):
-            self._remove(k)
+        if r in self._rows:
+            self._remove(self._rows.index(r))
         else:
-            self._aside.remove(r)
+            (self._paused if r in self._paused else self._aside).remove(r)
         self._resume()
         return result
 
@@ -576,9 +667,10 @@ class _Job:
     t_join: float = 0.0
     deadline: Optional[float] = None
 
-    def deliver(self, tokens: list) -> bool:
-        """The tokens generated since the last delivery, to the listener; False when it has left."""
-        if self.on_tokens is None or len(tokens) == self.sent:
+    def deliver(self, tokens: Sequence = ()) -> bool:
+        """The tokens generated since the last delivery, to the listener, or none, to know if it is still there; False when
+        it has left."""
+        if self.on_tokens is None:
             return True
         new, self.sent = list(tokens[self.sent:]), len(tokens)
         try:
@@ -605,8 +697,8 @@ class PassWorker:
     def submit(self, cond, budget_s: Optional[float] = None, max_new_tokens: Optional[int] = None,
                on_tokens: Optional[Callable] = None, start=None) -> Future:
         """on_tokens(ids), called by the engine's thread after the join and after every pass with the new tokens of this
-        sequence (it must return at once); returning False = nobody listens any more: the sequence is dropped. start:
-        the sketch's key (PassEngine.join)."""
+        sequence, none while it waits (it must return at once); returning False = nobody listens any more: the sequence is
+        dropped. start: the sketch's key (PassEngine.join)."""
         job = _Job(cond, budget_s, max_new_tokens, Future(), time.perf_counter(), on_tokens, start)
         with self._cv:
             if self._closed:
@@ -683,7 +775,7 @@ class PassWorker:
                         self._done(job, finished)
                 self._hand_out()
                 now = time.perf_counter()
-                for job in [j for j in e.keys() if j.deadline is not None and now > j.deadline]:
+                for job in [j for j, so_far in e.items() if j.deadline is not None and now > j.deadline + so_far.paused_s]:
                     result = e.drop(job)
                     job.future.set_exception(BudgetExceeded(Finished(job, result, job.t_submit, job.t_join),
                                                             job.budget_s))
@@ -706,7 +798,15 @@ class PassWorker:
             self.running = len(e)
 
     def _hand_out(self) -> None:
-        """The new tokens of every sequence still running, to its listener; those whose listener left are dropped."""
+        """The new tokens of every sequence still running, to its listener; those whose listener left are dropped, and so are
+        the requests that wait for a place."""
         for job, result in self.engine.items():
             if not job.deliver(result.tokens):
                 job.future.set_exception(Cancelled(Finished(job, self.engine.drop(job), job.t_submit, job.t_join)))
+        with self._cv:
+            waiting = list(self._queue)
+        for job in waiting:  # only this thread takes them out
+            if not job.deliver():
+                with self._cv:
+                    self._queue.remove(job)
+                job.future.set_exception(Cancelled(Finished(job, PassResult(truncated=True), job.t_submit, time.perf_counter())))

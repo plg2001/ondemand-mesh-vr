@@ -1231,3 +1231,103 @@ def test_the_report_says_what_the_app_chose():
     row = {"backend": "gpu", "precision": "fp16"}
     assert [quest_report.ran_on({"backend": b}, row, "backend") for b in ("auto", "cpu")] == ["gpu", "cpu"]
     assert quest_report.ran_on({}, row, "precision") == "fp16"
+
+
+# ----------------------------------------------------------------------------- one real headset, the others simulated
+def _requests(path):
+    import csv
+    with path.open(encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def test_what_the_server_did_for_the_simulated_headsets_is_set_aside(tmp_path):
+    """The reports, the tables, the forecasts and EdgeControl read edge_requests.csv and meshes/: the real headset only."""
+    rows = ["timestamp,object_id,status,client,user_agent,mesh_file,t_epoch",
+            "2026-12-28T12:00:00,box_01,ok,127.0.0.1,sim-headset/01,a_box_01.glb,1.0",
+            "2026-12-28T12:00:01,box_01,ok,192.168.1.9,UnityPlayer/6000.3,b_box_01.glb,2.0",
+            "2026-12-28T12:00:02,lamp_01,error,127.0.0.1,sim-headset/02,,3.0"]
+    (tmp_path / "edge_requests.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    (tmp_path / "meshes").mkdir()
+    for name in ("a_box_01.glb", "b_box_01.glb"):
+        (tmp_path / "meshes" / name).write_bytes(b"glb")
+    assert quest.set_simulated_aside(tmp_path) == 2
+    assert [r["user_agent"] for r in _requests(tmp_path / "edge_requests.csv")] == ["UnityPlayer/6000.3"]
+    assert [r["object_id"] for r in _requests(tmp_path / "simulated_requests.csv")] == ["box_01", "lamp_01"]
+    assert [p.name for p in (tmp_path / "meshes").iterdir()] == ["b_box_01.glb"]  # the others are the same objects again
+    assert quest.set_simulated_aside(tmp_path) == 0  # nothing left to set aside: the file stays
+    assert len(_requests(tmp_path / "simulated_requests.csv")) == 2
+
+
+def test_a_session_beside_simulated_headsets(monkeypatch, tmp_path, capsys):
+    """session --simulated N from the first to the last line, with a real server, the real other headsets and a fake adb:
+    they are at work before the app opens (the real headset enters a busy Edge) and until the user ends the session."""
+    import json
+    import time
+    import urllib.request
+    from benchmarks import measures
+    from live_edge import ScriptedModel, live, sketch_png
+
+    class Recorder:
+        rows, last_app, last_app_at = 0, None, 0.0
+
+        def __init__(self, *args, **kw):
+            pass
+
+        def start(self):
+            pass
+
+        stop = start
+
+    asked_before_the_app = []
+
+    class Headset(_Headset):
+        def opens(self, command):
+            super().opens(command)
+            asked_before_the_app.append(model.requests)
+
+    model, log = ScriptedModel(places=8, passes=2, pass_s=0.02), tmp_path / "server_log.csv"
+    sessions = tmp_path / "quest"
+    for name, fake in (("QUEST_RESULTS", sessions), ("SERVER_LOG", log), ("clock_offset", lambda adb: None),
+                       ("headset_utc_offset", lambda adb: 3600), ("FpsRecorder", Recorder), ("ProgressPrinter", Recorder),
+                       ("SIMULATED_WARM_S", 2.0), ("drop_early_input", lambda: 0)):
+        monkeypatch.setattr(quest, name, fake)
+    monkeypatch.setattr(measures, "TABLE", tmp_path / "misure.csv")
+    with live(model, log_csv=log) as base:
+        def user_ends_it():  # after the app has asked for an object
+            urllib.request.urlopen(urllib.request.Request(
+                f"{base}/reconstruct?format=sketch&object_id=box_01", data=sketch_png(), method="POST",
+                headers={"User-Agent": "UnityPlayer/6000.3"}), timeout=30).read()
+            return "enter"
+
+        monkeypatch.setattr(quest, "wait_for_end", user_ends_it)
+        args = ["--port", base.rsplit(":", 1)[1], "session", "usb", "--simulated", "8", "--simulated-room-s", "2"]
+        assert quest.cmd_session(Headset(), quest.build_parser().parse_args(args)) == 0
+        asked = model.requests
+        time.sleep(1)
+        assert model.requests == asked  # they have stopped with the session
+    assert len(asked_before_the_app) == 1 and asked_before_the_app[0] > 0
+    folder, = sessions.iterdir()
+    assert [r["user_agent"] for r in _requests(folder / "edge_requests.csv")] == ["UnityPlayer/6000.3"]
+    assert {r["outcome"] for r in _requests(folder / "simulated.csv")} >= {"done"}
+    assert json.loads((folder / "session.json").read_text(encoding="utf-8"))["simulated"] == {"headsets": 8, "room_s": 2.0}
+
+
+def test_simulated_headsets_need_an_edge_that_makes_the_meshes(monkeypatch, tmp_path, capsys):
+    """On the headset alone, or with the encoder only on the Edge, there is nothing to share: said, not simulated."""
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def far_enough(*args, **kw):
+        raise Reached
+
+    monkeypatch.setattr(quest, "push_package", lambda adb, args, package: {"model": "meshpad", "backend": "cpu"})
+    monkeypatch.setattr(quest, "push_reserve", lambda adb, args, package: {"model": "meshpad", "split": True})
+    monkeypatch.setattr(quest, "QUEST_RESULTS", tmp_path)
+    monkeypatch.setattr(quest, "clock_offset", far_enough)
+    server = "--backend model --model meshinpainting --batch 8"
+    for options in (["device"], ["usb", "--split", "--server-args", server]):
+        with pytest.raises(Reached):
+            quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", *options, "--simulated", "3"]))
+        assert "--simulated is ignored" in capsys.readouterr().out, options

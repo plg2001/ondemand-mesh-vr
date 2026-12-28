@@ -1,0 +1,41 @@
+{
+  "label": "",
+  "link": "wifi",
+  "server_url": "http://192.168.1.10:8000",
+  "package": "com.DefaultCompany.VRTemplate",
+  "headset": "Quest 2",
+  "started_pc": 1798475183.6199503,
+  "ended_pc": 1798475365.549668,
+  "clock_offset_s": {
+    "start": 26.447,
+    "end": 26.458
+  },
+  "headset_utc_offset_s": 3600,
+  "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 8 --no-turns",
+  "app_restarted": true,
+  "fps_rows": 186,
+  "ended_by": "enter",
+  "early_enters_ignored": 0,
+  "app": {
+    "job_threads": 2,
+    "cores": "4-6"
+  },
+  "simulated": {
+    "headsets": 2,
+    "room_s": 120
+  },
+  "server": {
+    "label": "MeshInPainting",
+    "backend": "model",
+    "model": "meshinpainting",
+    "variant": "spec_long",
+    "device": "cuda",
+    "device_name": "NVIDIA GeForce GT 1030",
+    "precision": "fp32",
+    "budget_s": 300.0,
+    "objects": "all",
+    "max_batch": 8,
+    "rows": 8,
+    "turns": false
+  }
+}

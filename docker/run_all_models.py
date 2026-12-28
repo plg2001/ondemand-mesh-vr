@@ -28,7 +28,12 @@ CRITICAL = {"gpu"}  # a step whose failure stops the run
 # "mip_pc_true" run those two models on 8192 surface points with the true normals (instead of the sparse cloud with
 # normals estimated by the server), to see whether their runaway generations (10083 tokens) come from the input
 OPTIONAL = {"points", "mav2_true", "mip_pc_true", "export_mip", "export_meshpad", "paper_system", "paper_edge",
-            "paper_steps", "paper_check", "paper_meshpad_batch"}
+            "paper_steps", "paper_check", "paper_meshpad_batch", "headset_check", "headset_passes", "headsets", "headset_hours"}
+# --only headsets: how many headsets this GPU serves. First that objects paused for others, kept in this GPU's memory, get the
+# same meshes; the time of a pass with 1 to 64 objects (it reads the on-device package), simulated headsets against the real
+# server (~6 minutes per number), then what the two give over thousands of visits (benchmarks/edge_model.py), the objects
+# taking turns or in order
+HEADSETS = ["export_mip", "headset_check", "headset_passes", "headsets", "headset_hours"]
 # --paper: the measurements of the paper on this GPU (most important first: the PC may be switched off). The paper_* steps
 # write to their own new folders (below); the others into the run's folder, next to system.json
 PAPER = ["gpu", "export_meshpad", "export_mip", "paper_system", "paper_edge", "paper_steps", "paper_check",
@@ -91,6 +96,15 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
         # MeshPad one object at a time and all twelve together (MeshInPainting's: the paper_edge rows and the "mip" step)
         "paper_meshpad_batch": [PY, "models/test_meshpad_batch.py", "--all-objects", "--groups", "1", "12",
                                 "--out", PAPER_MESHPAD],
+        # optional: HEADSETS
+        "headset_check": [PY, "models/check_passes.py", "--rows", "8"],
+        "headset_passes": [PY, "paper/scripts/step_timing.py", "--out", str(out / "headset_passes"),
+                           "--batches", "1", "2", "4", "8", "16", "32", "64"],
+        "headsets": [PY, "-m", "benchmarks.headsets", "--headsets", "1", "10", "20", "40", "60", "80", "100", "120",
+                     "--server-args", "--backend model --model meshinpainting --time-budget-s 300 --batch 64 --no-quality",
+                     "--out", str(out / "headsets")],
+        "headset_hours": [PY, "-m", "benchmarks.edge_model", str(out / "headsets"), "--room-s", "60", "120", "240",
+                          "--passes", str(out / "headset_passes" / "exp2b.json")],
         # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
         "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }
@@ -113,6 +127,8 @@ def main() -> int:
     unknown = [s for s in (args.only or []) + args.skip if s not in plan]
     if unknown:
         ap.error(f"unknown step(s) {unknown}; available: {' '.join(plan)}")
+    if args.only is not None:
+        args.only = [s for name in args.only for s in (HEADSETS if name == "headsets" else [name])]
     if args.paper:
         chosen = [s for s in PAPER if s not in args.skip]
     else:

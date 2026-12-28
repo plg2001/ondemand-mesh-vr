@@ -366,6 +366,56 @@ static class SelfTest
             var before = new SessionSettings { HeadsetModel = "fastmesh" };
             Expect(!before.AlignTo("{\"model\": \"meshinpainting\", \"reserve\": true, \"backend\": \"cpu\"}") && before.HeadsetModel == "fastmesh", before.HeadsetModel);
         }));
+        Add("settings_objects_take_turns", _ => WithFolder(dir =>
+        {
+            var s = new SessionSettings { Where = "edge", Link = "wifi", EdgeBackend = "model", EdgeModel = "meshinpainting" };
+            Expect(!Cmd.Join(s.EdgeSessionCommand()).Contains("--no-turns"), "they do, unless asked not to");
+            s.Turns = false;
+            Expect(Cmd.Join(s.EdgeSessionCommand()).Contains("--batch 8 --no-turns"), Cmd.Join(s.EdgeSessionCommand()));
+            Expect(s.ServerArgs(false).Contains("--no-turns") && s.Clone().ServerArgs(true).Contains("--no-turns"), Cmd.Join(s.ServerArgs(false)));
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(again.Turns, "the old rule is for one measure: the next ones would have it without saying it");
+            s.BatchOn = false;
+            Expect(!s.CanTakeTurns && !s.ServerArgs(true).Contains("--no-turns"), "one at a time");
+            s.BatchOn = true;
+            s.EdgeModel = "meshanything";
+            Expect(s.Batching && !s.CanTakeTurns && !s.ServerArgs(true).Contains("--no-turns"), "only MeshInPainting's engine takes turns");
+        }));
+        Add("settings_other_headsets", _ => WithFolder(dir =>
+        {
+            var s = new SessionSettings { Where = "edge", Link = "wifi", EdgeBackend = "model", EdgeModel = "meshinpainting" };
+            Expect(!Cmd.Join(s.EdgeSessionCommand()).Contains("--simulated"), "alone unless asked");
+            s.Others = 4;
+            Expect(s.EdgeSessionCommand().Contains("--simulated=4"), Cmd.Join(s.EdgeSessionCommand()));
+            Expect(s.Clone().Others == 4, "lost by the session that starts");
+            Expect(!Cmd.Join(s.ServerCommand(null).Args).Contains("--simulated"), "they come with a session, not with the server");
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(again.Others == 0, "a crowd must be asked for: the next measures would be of a busy Edge without saying it");
+            s.Where = "headset";
+            s.SplitOn = true;
+            s.HeadsetModel = "meshinpainting";
+            Expect(s.Splitting && !Cmd.Join(s.EdgeSessionCommand()).Contains("--simulated"), "nothing to share when the headset makes its meshes");
+        }));
+        Add("a_session_ends_when_the_real_headset_has_its_meshes", _ =>
+        {
+            Expect(SessionPage.OthersState(0, false) == "" && SessionPage.OthersState(0, true) == "", "nobody else, nothing to say");
+            Expect(SessionPage.OthersState(2, false) == "al lavoro: 2 visori simulati", SessionPage.OthersState(2, false));
+            Expect(SessionPage.OthersState(2, true) == "puoi terminare, gli altri visori continuano", SessionPage.OthersState(2, true));
+            Expect(SessionPage.OthersState(1, true) == "puoi terminare, l'altro visore continua", SessionPage.OthersState(1, true));
+        });
+        Add("requests_of_simulated_headsets", _ =>
+        {
+            double last = 0;
+            var rows = Monitors.ParseRows("request_id,object_id,status,client,user_agent,t_epoch\n" +
+                "a,box_01,ok,127.0.0.1,sim-headset/03,10.0\nb,box_01,ok,192.168.1.9,UnityPlayer/6000.3,11.0\n", new HashSet<string>(), ref last);
+            Expect(rows.Count == 2 && last == 11, $"{rows.Count} rows, last {last}");
+            Expect(rows[0].Simulated && !rows[1].Simulated, "whose request is it?");
+            Expect(MainForm.From(rows[0]) == "visore simulato 03" && MainForm.From(rows[1]) == "192.168.1.9 (rete)", MainForm.From(rows[0]));
+        });
         Add("settings_encoding_on_the_edge", _ => WithFolder(dir =>
         {
             var s = new SessionSettings
@@ -539,6 +589,24 @@ static class SelfTest
             Expect(report.JobThreads == 1, $"{report.JobThreads} job threads");
             Expect(report.Objects[1].Mesh == null, "a mesh path for a file that is not there");
         }));
+        Add("results_say_the_edge_was_shared", _ => WithFolder(dir =>
+        {
+            File.WriteAllText(Path.Combine(dir, "session.json"), "{\"link\": \"wifi\", \"server_args\": \"--backend model --model meshinpainting\", " +
+                              "\"simulated\": {\"headsets\": 4, \"room_s\": 120.0}}");
+            var report = SessionReport.Load(dir);
+            Expect(report.Others == 4, $"{report.Others} other headsets");
+            Expect(ReportView.Describe(report) == "MeshInPainting sull'Edge con altri 4 visori simulati, Wi-Fi", ReportView.Describe(report));
+        }));
+        Add("results_say_the_objects_did_not_take_turns", _ => WithFolder(dir =>
+        {
+            foreach (var (args, said) in new[] { ("--batch 8 --no-turns", ", senza turni"), ("--batch 8", "") })
+            {
+                File.WriteAllText(Path.Combine(dir, "session.json"),
+                                  "{\"link\": \"wifi\", \"server_args\": \"--backend model --model meshinpainting " + args + "\"}");
+                var words = ReportView.Describe(SessionReport.Load(dir));
+                Expect(words == "MeshInPainting sull'Edge" + said + ", Wi-Fi", words);
+            }
+        }));
         Add("results_first_piece_and_total_of_several_together", _ => WithFolder(dir =>
         {
             // two meshes generated together by the Edge, streamed: 10 s and 4 s, 12 s in all; then one alone, whole
@@ -630,6 +698,19 @@ static class SelfTest
             Expect(string.CompareOrdinal(Path.GetFileName(dir), "20261204_152416_device") >= 0, $"from an older session: {dir}");
             Expect(Forecast.For(repo, "meshinpainting", "headset", "no_such_backend").Count == 0, "a forecast from nothing");
         });
+        Add("forecast_not_from_a_shared_edge", _ => WithFolder(dir =>
+        {
+            foreach (var (name, simulated, seconds) in new[] { ("20261220_100000_wifi", "", 4), ("20261228_100000_wifi", ", \"simulated\": {\"headsets\": 4}", 40) })
+            {
+                var folder = Path.Combine(dir, name);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "session.json"), "{\"link\": \"wifi\"" + simulated + "}");
+                File.WriteAllText(Path.Combine(folder, "summary.json"), "{\"model\": \"meshinpainting\", \"objects\": [{\"id\": \"box_01\", " +
+                                  "\"seconds\": " + seconds + "}]}");
+            }
+            var found = Forecast.Last(dir, "meshinpainting", "edge", "");
+            Expect(found.Seconds.Count == 1 && found.Seconds["box_01"] == 4, "the times of a busy Edge");
+        }));
     }
 
     static void WithFolder(Action<string> check)

@@ -47,9 +47,10 @@ def get(url: str, timeout: float = 10) -> bytes:
         return r.read()
 
 
-def start_server(server_args: list[str], port: int, scene: str, out: Path) -> subprocess.Popen:
+def start_server(server_args: list[str], port: int, scene: str, out: Path, meshes: bool = True) -> subprocess.Popen:
+    """meshes: also saves every mesh sent, in out/meshes."""
     cmd = [sys.executable, "-m", "edge.server", *server_args, "--port", str(port), "--scene", scene,
-           "--log-csv", str(out / "server.csv"), "--save-meshes", str(out / "meshes")]
+           "--log-csv", str(out / "server.csv"), *(["--save-meshes", str(out / "meshes")] if meshes else [])]
     log = open(out / "server.log", "w", encoding="utf-8")
     proc = subprocess.Popen(cmd, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
     t0 = time.time()
@@ -196,7 +197,7 @@ def _f(v, spec=".1f"):
 def write_summary(out: Path, result: dict) -> None:
     m, h = result["meta"], result["meta"]["health"]
     when = "tutti insieme" if not m["every_s"] else f"uno ogni {_f(m['every_s'], 'g')} s"
-    engine = f", motore {h['engine']} ({h.get('max_batch')} insieme)" if h.get("engine") else ""
+    engine = f", motore {h['engine']} ({h.get('rows') or h.get('max_batch')} insieme)" if h.get("engine") else ""
     lines = [f"# {h.get('model_display', h.get('model'))} sull'Edge: scena {m['scene']}, {when}", "",
              f"Server: `{m['server_args']}` su {h.get('device_name')}, {h.get('precision')}{engine}. Al più "
              f"{h.get('max_batch', 1)} richieste aperte, come l'app. Scena pronta dopo **{_f(m['scene_ready_s'])} s**, "

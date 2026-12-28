@@ -89,13 +89,13 @@ sealed class SessionPage : Page
     // the options, the forecast
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
-    NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff;
+    NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff, nOthers;
     KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keyEncoderOn, keySplitLink, keySplitPc;
     Label lblEncoder, lblPackage, lblServer;
-    CheckBox chkSpeculator, chkUnseen, chkBatch, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
+    CheckBox chkSpeculator, chkUnseen, chkBatch, chkTurns, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
     TextBox tbExtra, tbLabel, tbRemote, tbSplitRemote;
-    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowOthers, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
     ForecastView forecast;
@@ -371,7 +371,9 @@ sealed class SessionPage : Page
         nTokens = Make.Number(0, 100000, 0, 66);
         chkBatch = Make.Check("fino a");
         chkBatch.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
-        nBatch = Make.Number(1, 12, 3, 46);
+        nBatch = Make.Number(1, 64, 3, 46);
+        chkTurns = Make.Check("a turno", true);
+        chkTurns.Margin = new Padding(Theme.S(8), Theme.S(4), 0, 0);
         lblServer = Make.Label("", Theme.Ui, Theme.Go, 420);
         lblServer.Margin = new Padding(0, 0, 0, Theme.S(6));
         var rowEdgePc = EdgePcRow(out keyEdgePc, out tbRemote);
@@ -380,17 +382,23 @@ sealed class SessionPage : Page
         rowFaces = OptionRow("", chkFaces, nFaces, Unit("triangoli"));
         rowDelay = OptionRow("Attesa", nDelay, Unit("s"));
         rowLimits = OptionRow("Limiti", Unit("rinuncia dopo"), nBudget, Unit("s"), Unit("max"), nTokens, Unit("token"));
-        rowBatch = OptionRow("Insieme", chkBatch, nBatch, Unit("oggetti"));
+        rowBatch = OptionRow("Insieme", chkBatch, nBatch, Unit("oggetti"), chkTurns);
         chkReserve = Make.Check("sul visore", true);
         chkEdgeOff = Make.Check("spegni l'Edge dopo");
         foreach (var c in new[] { chkReserve, chkEdgeOff }) c.Margin = new Padding(0, Theme.S(4), Theme.S(8), 0);
         nEdgeOff = Make.Number(1, 600, 10, 46);
         rowReserve = OptionRow("Riserva", chkReserve, chkEdgeOff, nEdgeOff, Unit("s"));
+        nOthers = Make.Number(0, 64, 0, 46);
+        rowOthers = OptionRow("Altri visori", nOthers, Unit("simulati"));
+        tips.SetToolTip(nOthers, "--simulated N: altri visori chiedono gli stessi oggetti allo stesso Edge, con i tempi delle sessioni registrate. " +
+                                 "L'app si apre quando sono già al lavoro.");
         tips.SetToolTip(chkReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB, con MeshPad 0,7).");
         tips.SetToolTip(chkEdgeOff, "--edge-off-after: il server viene chiuso davvero, tanti secondi dopo la prima richiesta. Vale solo per la prossima sessione.");
         tips.SetToolTip(nTokens, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
         tips.SetToolTip(chkBatch, "--batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per tutti. " +
                                   "Spento: un oggetto alla volta.");
+        tips.SetToolTip(chkTurns, "Con più oggetti di così: chi arriva ha subito il primo pezzo, al posto di un altro che riprende dopo. " +
+                                  "Spento (--no-turns, solo per la prossima sessione): aspetta che un altro sia finito.");
         tips.SetToolTip(keyOther, "TreeMeshGPT (dai punti), un metodo classico con Open3D (decimi di secondo) o il finto " +
                                   "(l'involucro convesso dopo l'attesa scelta, per provare l'app).");
 
@@ -418,7 +426,7 @@ sealed class SessionPage : Page
             OptionRow("", chkQuality, chkSave),
             OptionRow("", tbExtra, copy, docs));
         advanced.Visible = false;
-        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, lnkAdvanced, advanced);
+        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowOthers, lnkAdvanced, advanced);
 
         keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
         keyMethod.Changed += v => Choose(() => choices.Method = v);
@@ -428,10 +436,12 @@ sealed class SessionPage : Page
         nBudget.ValueChanged += (s, e) => Choose(() => choices.EdgeBudget = nBudget.Value);
         nTokens.ValueChanged += (s, e) => Choose(() => choices.EdgeTokens = nTokens.Value);
         chkBatch.CheckedChanged += (s, e) => Choose(() => choices.BatchOn = chkBatch.Checked);
+        chkTurns.CheckedChanged += (s, e) => Choose(() => choices.Turns = chkTurns.Checked);
         chkReserve.CheckedChanged += (s, e) => Choose(() => choices.ReserveOn = chkReserve.Checked);
         chkEdgeOff.CheckedChanged += (s, e) => Choose(() => choices.EdgeOffOn = chkEdgeOff.Checked);
         nEdgeOff.ValueChanged += (s, e) => Choose(() => { choices.EdgeOffAfter = nEdgeOff.Value; if (!loading) chkEdgeOff.Checked = true; });
         nBatch.ValueChanged += (s, e) => Choose(() => { choices.Batch = nBatch.Value; if (!loading) chkBatch.Checked = true; });
+        nOthers.ValueChanged += (s, e) => Choose(() => choices.Others = nOthers.Value);
         nPort.ValueChanged += (s, e) => Choose(() => { choices.Port = nPort.Value; App.Runner.UsePort((int)nPort.Value); });
         cbDevice.SelectedIndexChanged += (s, e) => Choose(() => choices.Device = cbDevice.SelectedItem?.ToString() ?? "auto");
         cbEdgePrecision.SelectedIndexChanged += (s, e) => Choose(() => choices.EdgePrecision = cbEdgePrecision.SelectedItem?.ToString() ?? "auto");
@@ -806,7 +816,9 @@ sealed class SessionPage : Page
         rowDelay.Visible = choices.EdgeBackend == "mock";
         rowLimits.Visible = choices.EdgeBackend == "model";
         rowBatch.Visible = choices.CanBatch;
+        chkTurns.Visible = choices.CanTakeTurns;
         rowReserve.Visible = choices.CanReserve;
+        rowOthers.Visible = choices.CanHaveOthers;
         rowEncoding.Visible = choices.CanSplit;
         rowSplitPc.Visible = rowSplitLink.Visible = choices.Splitting;
         rowEncoder.Visible = !choices.Splitting;  // the Edge encodes the sketches, before the room opens
@@ -1039,13 +1051,22 @@ sealed class SessionPage : Page
     int ObjectsLeft => !replaying && sessionChoices?.UsesServer == true && App.Server.Up && App.Server.Health != null &&
                         Json.Num(App.Server.Health, "preparing") is double n ? (int)n : 0;
 
-    void ShowWaiting()
+    /// <summary>Beside «in attesa» and «tutte pronte»: the simulated headsets go from room to room until the session is ended, so
+    /// nobody has to wait for them.</summary>
+    internal static string OthersState(int others, bool ready) =>
+        others <= 0 ? ""
+        : !ready ? "al lavoro: " + Format.Count(others, "visore simulato", "visori simulati")
+        : "puoi terminare, " + (others == 1 ? "l'altro visore continua" : "gli altri visori continuano");
+
+    /// <summary>ready: every object chosen has its mesh, or failed.</summary>
+    void ShowWaiting(bool ready = false)
     {
         now.Waiting = true;
-        now.Title = "in attesa";
+        now.Title = ready ? "tutte pronte" : "in attesa";
         int left = ObjectsLeft;
         bool clouds = left > 0 && Json.Str(App.Server.Health, "input") == "points";
-        now.State = left <= 0 ? "" : clouds ? Format.Count(left, "nuvola da codificare", "nuvole da codificare")
+        now.State = left <= 0 ? OthersState((int)(sessionChoices?.Others ?? 0), ready)
+                                 : clouds ? Format.Count(left, "nuvola da codificare", "nuvole da codificare")
                                             : Format.Count(left, "schizzo da codificare", "schizzi da codificare");
         now.Readings = new (string, string, string)[0];
         now.Progress = -1;
@@ -1061,9 +1082,11 @@ sealed class SessionPage : Page
         UpdateLive();
     }
 
-    /// <summary>The server's own count of the object it is generating (/health "current"), on the Edge.</summary>
+    /// <summary>The server's own count of the object it is generating (/health "current"), on the Edge: with other headsets it
+    /// may be one of theirs.</summary>
     (string Id, double? Elapsed, int? Steps) ServerCurrent()
     {
+        if (sessionChoices?.Others > 0) return (null, null, null);
         if (replaying || sessionChoices == null || sessionChoices.OnHeadset || !App.Server.Up || App.Server.Health == null) return (null, null, null);
         if (!App.Server.Health.TryGetValue("current", out var c) || !(c is Dictionary<string, object> cur)) return (null, null, null);
         return (Json.Str(cur, "object"), Json.Num(cur, "elapsed_s"), Json.Num(cur, "steps") is double n ? (int)n : (int?)null);
@@ -1074,7 +1097,7 @@ sealed class SessionPage : Page
     {
         if (replaying || sessionChoices == null || sessionChoices.OnHeadset) return null;
         var since = (App.Runner.Started.ToUniversalTime() - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds - 2;
-        return App.Requests.LastOrDefault(r => r.Object == id && r.Status == "ok" && r.Epoch >= since);
+        return App.Requests.LastOrDefault(r => r.Object == id && r.Status == "ok" && r.Epoch >= since && !r.Simulated);
     }
 
     static double? Num(string text) =>
@@ -1127,15 +1150,7 @@ sealed class SessionPage : Page
         double elapsed = serverId != null && serverId == id && serverElapsed.HasValue ? serverElapsed.Value : o.ElapsedOf(current);
         int? tokens = current?.Tokens, steps = serverId != null && serverId == id ? serverSteps ?? current?.Steps : current?.Steps;
         if (id == null)
-        {
-            ShowWaiting();
-            bool all = ids.Count > 0 && ids.All(x => o.Objects.TryGetValue(x, out var lo) && (lo.State == "done" || lo.State == "failed"));
-            if (all)
-            {
-                now.Title = "tutte pronte";
-                now.Invalidate();
-            }
-        }
+            ShowWaiting(ids.Count > 0 && ids.All(x => o.Objects.TryGetValue(x, out var lo) && (lo.State == "done" || lo.State == "failed")));
         else
         {
             now.Waiting = false;
@@ -1309,6 +1324,8 @@ sealed class SessionPage : Page
         var s = choices.Clone();
         s.Where = cfg != null ? "headset" : "edge";
         s.SplitOn = false;
+        s.Others = json.TryGetValue("simulated", out var crowd) && crowd is Dictionary<string, object> others
+            ? (decimal)(Json.Num(others, "headsets") ?? 0) : 0;
         if (cfg == null && json.TryGetValue("reserve", out var r) && r is Dictionary<string, object> reserve &&
             string.Equals(Json.Str(reserve, "split"), "true", StringComparison.OrdinalIgnoreCase))
         {
@@ -1583,9 +1600,10 @@ sealed class SessionPage : Page
                                   Theme.Muted, Theme.Sheet, TextFormatFlags.NoPadding);
             y += head.Height + Theme.S(10);
             if (Rows.Count == 0) return;
-            int rowHeight = Theme.S(24), totalHeight = Theme.S(34);
-            int columns = y + Rows.Count * rowHeight + totalHeight <= Height ? 1 : 2;
+            int tall = Theme.S(24), totalHeight = Theme.S(34);
+            int columns = y + Rows.Count * tall + totalHeight <= Height ? 1 : 2;
             int perColumn = (Rows.Count + columns - 1) / columns;
+            int rowHeight = Math.Max(Theme.S(17), Math.Min(tall, (Height - y - totalHeight) / perColumn));  // closer with every option open
             int gap = Theme.S(24), columnWidth = (Width - gap * (columns - 1)) / columns;
             double max = Rows.Max(r => r.Seconds ?? 0);
             var nameWidth = Math.Min(Theme.S(120), columnWidth / 3);

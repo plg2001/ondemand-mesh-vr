@@ -357,7 +357,9 @@ sealed class ResultsPage : Page
         {
             s.Model = Option("--model") ?? "unknown";
             s.Detail = ModelText(s.Model) + (Option("--batch") is string n ? $", insieme fino a {n}" : "") +
-                       (Option("--device") == "cpu" ? ", server su CPU" : "");
+                       (Option("--device") == "cpu" ? ", server su CPU" : "") +
+                       (json.TryGetValue("simulated", out var crowd) && crowd is Dictionary<string, object> others
+                            ? $", con {Json.Num(others, "headsets")} simulati" : "");
         }
         else if (backend == "classical")
         {

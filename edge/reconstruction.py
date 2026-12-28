@@ -888,6 +888,9 @@ class BatchedSketchBackend(SketchConditions):
                                      "postprocess": (t3 - t2) * 1e3}, info)
 
 
+PAUSED_SHARE = 0.25  # of the memory free once the model is loaded: what the objects paused for others may take of it
+
+
 class PassesBackend(SketchConditions):
     """MeshInPainting (spec_long) generating the sketches of several requests in the same decoder passes (``--batch N``
     with ``--model meshinpainting``; mesh_wrappers.passes): fp32, a fixed-size cache, every pass replayed from a CUDA
@@ -895,7 +898,9 @@ class PassesBackend(SketchConditions):
     gets the tokens of MeshInPaintingReference (fp32), that is the headset's: the meshes are today's, sooner. The
     on-device package's weights (exported here the first time); the image encoder on the CPU, one sketch at a time, its
     output and the start of the generation kept per sketch (prefetch: the scene's sketches in the background at start, so
-    that their requests begin with a pass that already writes their mesh)."""
+    that their requests begin with a pass that already writes their mesh). When the objects are more than the places of a
+    pass they take turns (mesh_wrappers.turns): whoever arrives has its first piece at once, and a headset may ask for twice
+    as many objects as a pass carries."""
 
     input_kind = "sketch"
     batching = True
@@ -904,17 +909,20 @@ class PassesBackend(SketchConditions):
 
     def __init__(self, max_batch: int, device: str = "auto", time_budget_s: Optional[float] = None,
                  max_new_tokens: Optional[int] = None, folder=None, encode=None, warm_up: bool = True, log=print,
-                 progress=None):
+                 progress=None, turns: bool = True):
         """encode: strokes (224, 224) bool -> condition embeddings (cond_length, hidden); default = the package's RADIO
         encoder on the CPU with red strokes, as the headset (tests pass their own: the tiny package has none).
+        turns: False = who has a place keeps it until its mesh is finished, as before 28 December 2026.
         progress: told each step of the load (edge.startup.StartupStatus: begin / advance)."""
         from pathlib import Path
 
         import torch
 
         from mesh_wrappers import ondevice
+        from mesh_wrappers.loading import free_memory_bytes
         from mesh_wrappers.passes import PassEngine, PassWorker
         from mesh_wrappers.progress import quiet
+        from mesh_wrappers.turns import Turns
 
         self._torch = torch
         device = pick_device(torch, device)
@@ -944,12 +952,13 @@ class PassesBackend(SketchConditions):
             encode = lambda strokes: reference.encode(sketch_tensor(strokes, red=red)[0])  # noqa: E731
         self._encode = encode
         try:
-            self.engine = PassEngine(folder, device, rows=int(max_batch), progress=p)
+            self.engine = PassEngine(folder, device, rows=int(max_batch), progress=p, turns=Turns() if turns else None)
         except ValueError as e:
             raise RuntimeError(str(e)) from e
         if self.engine.rows < int(max_batch):
             log(f"[edge] the GPU memory holds {self.engine.rows} objects at a time, not {max_batch}")
-        self.max_batch = self.engine.rows
+        self.engine.paused_bytes = PAUSED_SHARE * free_memory_bytes("cpu")
+        self.max_batch = self.engine.rows * (2 if turns else 1)  # requests a headset may keep open
         self.worker = PassWorker(self.engine)
         if warm_up:  # encoder pages now, not in the first request
             p.begin("warmup", "warm-up · encoder paged in, cast to fp32 · RADIO encode (cpu) + 12 tokens")
@@ -967,12 +976,14 @@ class PassesBackend(SketchConditions):
                 "variant": self.manifest.get("variant"), "device": self.device, "device_name": name,
                 "precision": "fp32", "attn": "sdpa", "load_s": round(self.load_s, 2),
                 "time_budget_s": self.time_budget_s, "input": self.input_kind, "encoder_device": "cpu",
-                "max_batch": self.max_batch, "engine": "passes", "graphs": self.engine.describe()["graphs"]}
+                "max_batch": self.max_batch, "rows": self.engine.rows, "turns": self.engine.turns is not None,
+                "engine": "passes", "graphs": self.engine.describe()["graphs"]}
 
     def state(self) -> dict:
-        """For /health: sequences being generated now, requests waiting for a place, sketches already encoded, and
-        those of the scene still to be prepared in the background (prefetch)."""
-        return {"generating": self.worker.running, "waiting": self.worker.waiting(), **self._prepared()}
+        """For /health: sequences being generated now, of which paused for a turn of others, requests waiting for a place,
+        sketches already encoded, and those of the scene still to be prepared in the background (prefetch)."""
+        return {"generating": self.worker.running, "paused": self.engine.paused, "waiting": self.worker.waiting(),
+                **self._prepared()}
 
     def close(self) -> None:
         self.worker.close()
@@ -988,8 +999,8 @@ class PassesBackend(SketchConditions):
 
     def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None, on_start=None) -> Reconstruction:
         """As ModelBackend.reconstruct_sketch (one attempt: greedy, so on_start has no seed to tell), with the waits in
-        info["queue_ms"]. on_tokens(ids) gets the new tokens after every pass (passes.PassWorker.submit; returning False
-        drops the object, 499). info:
+        info["queue_ms"], the pauses among them ("paused_s", "pauses"). on_tokens(ids) gets the new tokens after every pass
+        (passes.PassWorker.submit; returning False drops the object, 499). info:
         "centre" and "scale" of canonical (the tokens' triangles -> the mesh's frame), "raw_triangles" (the tokens'
         triangles before the clean-up), "first_triangle_s" since the request."""
         from mesh_wrappers.mesh_io import canonical
@@ -1027,8 +1038,9 @@ class PassesBackend(SketchConditions):
         lo, hi = mesh.bounds  # canonical's transform, so that a client can apply it to the tokens' triangles
         mesh = canonical(mesh)
         t3 = time.perf_counter()
-        queue_s = (t_enc - t0 - encoder_s) + (fin.t_join - fin.t_submit)
+        queue_s = (t_enc - t0 - encoder_s) + (fin.t_join - fin.t_submit) + result.paused_s
         info = {"attempts": 1, "truncated": bool(result.truncated), "tokens": len(result.tokens),
+                "paused_s": result.paused_s, "pauses": result.pauses,
                 "detokenize_error": bool(error), "decode_steps": result.steps, "encoder_s": encoder_s,
                 "prefill_s": result.prefill_s, "decode_s": result.decode_s, "queue_ms": queue_s * 1e3,
                 "batch_mean": result.rows_mean, "batch_max": result.rows_max, "raw_triangles": len(triangles),

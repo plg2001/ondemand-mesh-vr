@@ -312,8 +312,8 @@ def test_server_generates_meshinpainting_requests_together(tmp_path, monkeypatch
     try:
         with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
             health = client.get("/health").json()
-            assert (health["engine"], health["max_batch"], health["input"], health["model"]) == (
-                "passes", 3, "sketch", "meshinpainting")
+            assert (health["engine"], health["rows"], health["max_batch"], health["input"], health["model"]) == (
+                "passes", 3, 6, "sketch", "meshinpainting")  # three in a pass, twice as many asked for: they take turns
             pngs = [_sketch_png(s) for s in (40, 60, 80)]
             replies = [None] * 3
 
@@ -765,6 +765,14 @@ def test_row_positions_follow_the_gpu():
     assert lay_out_rows(200 * 2**20, 2 * gb, 8, CAPACITY, per) == (1, CAPACITY)
 
 
+def test_only_a_big_gpu_has_memory_to_spare():
+    """For the sequences paused: none under 4 GB, where the rows themselves hardly fit."""
+    from mesh_wrappers.passes import spare_memory
+
+    assert spare_memory(free_bytes=500 * 2**20, total_bytes=2 * 2**30) == 0
+    assert spare_memory(16 * 2**30, 24 * 2**30) == 4 * 2**30
+
+
 # ----------------------------------------------------------------------------- the start of a sketch's sequence, kept
 def _record_passes(monkeypatch):
     """The number of tokens fed by every forward pass, and the order of joins, prepared starts and group passes."""
@@ -914,3 +922,11 @@ def test_backend_tells_each_step_of_its_load(tmp_path):
     finally:
         backend.close()
     assert passes.size_text(302162672) == "288 MB" and passes.size_text(1267392272) == "1.18 GB"
+
+
+@pytest.mark.parametrize("rows,graphs", [(3, (1, 2, 3)), (8, (1, 2, 4, 8)), (12, (1, 2, 4, 8, 12)), (64, (1, 2, 4, 8, 16, 32, 64))])
+def test_a_pass_costs_as_the_objects_it_carries(rows, graphs):
+    """The objects in a pass are rounded up to the next CUDA graph: with room for 64 (many headsets on a large GPU) nine
+    must not cost as sixty-four."""
+    from mesh_wrappers.passes import BATCH_BUCKETS, _buckets
+    assert _buckets(rows, BATCH_BUCKETS) == graphs

@@ -451,9 +451,13 @@ sealed class MainForm : Form
         return new[]
         {
             r.Time, r.Object, status, ms > 0 ? Format.Seconds(ms / 1000) : "", r.Triangles, r.FScore.Length > 0 ? fscore.ToString("0.00") : "",
-            r.Client == "127.0.0.1" ? "questo PC o cavo USB" : r.Client.Length > 0 ? r.Client + " (rete)" : "", r.Model, r.Detail,
+            From(r), r.Model, r.Detail,
         };
     }
+
+    internal static string From(RequestRow r) =>
+        r.Simulated ? "visore simulato " + r.UserAgent.Substring(r.UserAgent.IndexOf('/') + 1)
+        : r.Client == "127.0.0.1" ? "questo PC o cavo USB" : r.Client.Length > 0 ? r.Client + " (rete)" : "";
 
     string RequestsText(string separator)
     {

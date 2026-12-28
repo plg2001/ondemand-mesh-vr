@@ -192,6 +192,13 @@ def test_a_server_started_again_adds_its_rows_to_the_sessions(tmp_path, monkeypa
     assert log.read_text("utf-8") == answer[0]
 
 
+def test_the_meshes_of_simulated_headsets_stay_on_the_other_pc():
+    """quest.py session --simulated N: nobody looks at them, and those of twenty headsets would fill the tunnel."""
+    log = "object_id,user_agent,mesh_file\nbox_01,sim-headset/01,a.glb\nbox_01,UnityPlayer/6000.3,b.glb\nlamp_01,,c.glb\n"
+    assert remote.mesh_names(log) == ["b.glb", "c.glb"]
+    assert remote.mesh_names("object_id,mesh_file\nbox_01,a.glb\n") == ["a.glb"]  # an older server's log
+
+
 def test_the_server_code_that_github_lacks_is_named(tmp_path):
     """The other PC takes its code from GitHub: what is only here would be missing there without a word."""
     def git(*args):

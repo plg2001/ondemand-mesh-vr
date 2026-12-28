@@ -346,3 +346,35 @@ def test_log_has_the_sketch_models_encoding_and_decoding(tmp_path):
     row = list(_csv.DictReader((tmp_path / "log.csv").open(encoding="utf-8")))[-1]
     assert (row["encoder_ms"], row["prefill_ms"], row["decode_ms"], row["tokens"], row["decode_steps"]) == \
         ("2300.0", "400.0", "12500.0", "350", "129")
+
+
+def test_a_finished_mesh_does_not_wait_for_the_requests_in_the_queue():
+    """Many headsets on one Edge: more requests open than threads in asyncio's own pool (10 on a PC with 6 cores), all
+    held by objects waiting for a place. A finished mesh is sent at once, not after the next objects are generated too;
+    and the model knows of every request, so /health says how many wait."""
+    import threading
+    import time
+    import urllib.request
+
+    from live_edge import ScriptedModel, live, sketch_png
+
+    model, png, late = ScriptedModel(places=5, passes=2, pass_s=0.15), sketch_png(), []
+
+    def ask(base):
+        request = urllib.request.Request(f"{base}/reconstruct?format=sketch&stream=1&object_id=x", data=png, method="POST")
+        with urllib.request.urlopen(request, timeout=60) as answer:
+            for raw in answer:
+                line = json.loads(raw)
+                if "t" in line:
+                    last_token = time.perf_counter()
+                elif "done" in line:
+                    late.append(time.perf_counter() - last_token)
+
+    with live(model) as base:
+        threads = [threading.Thread(target=ask, args=(base,)) for _ in range(30)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    assert len(late) == 30 and max(late) < 0.25, sorted(late)[-5:]  # an object takes 0.3 s
+    assert model.most_open == 30

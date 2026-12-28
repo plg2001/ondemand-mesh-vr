@@ -213,8 +213,9 @@ def relay(listener: socket.socket, port: int) -> None:
 
 # ------------------------------------------------------------------ the log and the meshes
 def mesh_names(text: str) -> list[str]:
-    """The files of the meshes in the server's log."""
-    return [n for r in csv.DictReader(io.StringIO(text)) if (n := r.get("mesh_file")) and Path(n).name == n]
+    """The files of the meshes in the server's log, but those of simulated headsets (benchmarks.headsets): not kept."""
+    return [n for r in csv.DictReader(io.StringIO(text)) if (n := r.get("mesh_file")) and Path(n).name == n
+            and not (r.get("user_agent") or "").startswith("sim-headset")]
 
 
 def together(here: str, there: str) -> str:

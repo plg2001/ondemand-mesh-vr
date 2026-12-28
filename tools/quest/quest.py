@@ -93,6 +93,8 @@ DEFAULT_SERVER_ARGS = "--mock-delay-s 2"
 SERVER_START_S = 900  # at most: the first start on a PC also writes the model's package (1.6 GB, about a minute here)
 QUEST_RESULTS = ROOT / "benchmarks" / "results" / "quest"
 SERVER_LOG = ROOT / "benchmarks" / "results" / "tmp" / "edge_requests.csv"  # edge.server's default --log-csv
+SIMULATED_AGENT = "sim-headset"  # benchmarks.headsets' User-Agent
+SIMULATED_WARM_S = 20.0  # how long the simulated headsets have been at work when the app opens
 APK = ROOT / "unity" / "OnDemandMeshVR" / "Builds" / "OnDemandMeshVR.apk"  # written by Unity: Tools > Quest
 
 
@@ -1245,6 +1247,57 @@ def warm_up_quality(scene: str) -> None:
             print(f"[session] accuracy not available during the session ({e})", flush=True)
 
 
+class SimulatedHeadsets:
+    """The other headsets of a session (--simulated N): benchmarks.headsets in a process of its own, next to the real
+    one. It ends when its input is closed: with this script too, whatever way that ends."""
+
+    def __init__(self, base: str, count: int, room_s: float, dest: Path):
+        self.rows = dest / "simulated.csv"  # one row per object, as soon as its mesh is there
+        self.proc = subprocess.Popen([sys.executable, "-m", "benchmarks.headsets", "--url", base, "--headsets", str(count),
+                                      "--room-s", f"{room_s:g}", "--until-stopped", "--out", str(dest)],
+                                     cwd=ROOT, stdin=subprocess.PIPE)
+
+    def warm_up(self) -> bool:
+        """Until they have filled the edge as they will go on doing. False: they ended by themselves."""
+        while not self.rows.exists():
+            if self.proc.poll() is not None:
+                return False
+            time.sleep(0.1)
+        print(f"The simulated headsets are at work: the app opens in {SIMULATED_WARM_S:.0f} s.", flush=True)
+        time.sleep(SIMULATED_WARM_S)
+        return self.proc.poll() is None
+
+    def stop(self) -> None:
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+
+
+def set_simulated_aside(folder: Path) -> int:
+    """What the server did for the simulated headsets, out of the files every report reads: its rows go from
+    edge_requests.csv to simulated_requests.csv, its meshes (the same objects as the real headset's, over and over) are
+    not kept. How many rows."""
+    log = folder / "edge_requests.csv"
+    if not log.exists():
+        return 0
+    with log.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    simulated = [(r.get("user_agent") or "").startswith(SIMULATED_AGENT) for r in rows]
+    if not any(simulated):
+        return 0
+    for path, theirs in ((folder / "simulated_requests.csv", True), (log, False)):
+        with path.open("w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+            w.writeheader()
+            w.writerows(r for r, s in zip(rows, simulated) if s is theirs)
+    for r, s in zip(rows, simulated):
+        if s and r.get("mesh_file"):
+            (folder / "meshes" / r["mesh_file"]).unlink(missing_ok=True)
+    return sum(simulated)
+
+
 def wait_for_headset(adb: Adb, seconds: float = 120) -> bool:
     """True when the headset answers; one that is away (cable) is waited for, so its files can still be copied."""
     if adb.device()[0] == "device":
@@ -1455,6 +1508,11 @@ def cmd_session(adb: Adb, args) -> int:
                     return 1
                 print("No reserve on the headset this time (the reason is above): the session goes on with the edge server only.")
 
+    simulated = args.simulated
+    if simulated and (ondevice or (reserve or {}).get("split")):
+        print("--simulated is ignored: the headset makes its meshes by itself, there is no edge to share.")
+        simulated = 0
+
     dest = QUEST_RESULTS / f"{dt.datetime.now():%Y%m%d_%H%M%S}_{args.link}"
     dest.mkdir(parents=True, exist_ok=True)
     print(f"session folder: {dest}", flush=True)  # EdgeControl deletes it when the session is ended without saving
@@ -1472,8 +1530,9 @@ def cmd_session(adb: Adb, args) -> int:
 
     # 2. server, with a log of its own when this session starts it. The app is restarted now (it reads the server
     # address at start): its loading screen shows what the server is doing (loading the model, encoding the scene's
-    # sketches) and it asks for no object before the server is ready. On the headset alone it starts at step 3
-    started_early = not args.no_restart and not ondevice
+    # sketches) and it asks for no object before the server is ready. On the headset alone it starts at step 3, and so
+    # with simulated headsets: it asks as soon as the server is ready, and they must be at work before
+    started_early = not args.no_restart and not ondevice and not simulated
     app = None  # what the app got when it opened (its job threads), for session.json
     if not args.no_restart:
         adb.shell("am", "force-stop", package)
@@ -1504,6 +1563,15 @@ def cmd_session(adb: Adb, args) -> int:
             outage.last_look = lambda: last_look(local, server_log, dest / "meshes")
     if outage is None and args.edge_off_after is not None:
         print("Note: --edge-off-after is ignored, this session did not start the server.")
+    others = None
+    if simulated:
+        wait_for_scene(remote or local)
+        others = SimulatedHeadsets(remote or local, simulated, args.simulated_room_s, dest)
+        if not others.warm_up():
+            print("The simulated headsets stopped by themselves: see the messages above.")
+            if outage:
+                outage.stop()
+            return 1
 
     # 3. fps and the app's progress lines from here: the app started at step 2 asks for the objects in view as soon as
     # the server has prepared the scene's sketches, which may come a moment before this script sees it (the report
@@ -1575,6 +1643,8 @@ def cmd_session(adb: Adb, args) -> int:
     ended_by = wait_for_end()
     ended = time.time()
     print(f"[session] ended by {ended_by} after {ended - started:.1f} s", flush=True)
+    if others:
+        others.stop()
     stop.set()
     fps.stop()
     progress.stop()
@@ -1591,6 +1661,7 @@ def cmd_session(adb: Adb, args) -> int:
         try:
             n = fetch_server_rows(remote, started + shift - 5, server_log)
             print(f"fetched {n} rows of the server log from {remote}")
+            set_simulated_aside(dest)  # before the meshes, which are fetched by row
             print(f"fetched {fetch_meshes(remote, server_log, dest / 'meshes')} meshes")
         except OSError as e:
             print(f"Could not fetch the server log from {remote}: {e}")
@@ -1598,6 +1669,8 @@ def cmd_session(adb: Adb, args) -> int:
         outage.stop()
     elif not ondevice:
         print(f"copied {copy_server_rows(SERVER_LOG, server_log, started, ended)} rows of the server log")
+    if others:
+        set_simulated_aside(dest)
     pull_files(adb, package, dest, names=ONDEVICE_RESULTS if ondevice else RESULT_FILES,
                optional=RESULT_FILES if ondevice else (*ONDEVICE_RESULTS, *RESERVE_RESULTS))
     utc_offset = headset_utc_offset(adb)
@@ -1618,11 +1691,14 @@ def cmd_session(adb: Adb, args) -> int:
         session["ondevice"] = ondevice
     if reserve:
         session["reserve"] = reserve
+    if others:
+        session["simulated"] = {"headsets": simulated, "room_s": args.simulated_room_s}
     if outage and outage.off_at:
         session["edge_off"] = {"off_pc": outage.off_at, "back_pc": outage.back_at}
     if info:
         session["server"] = {k: info.get(k) for k in ("label", "backend", "model", "variant", "device", "device_name",
-                                                      "precision", "points", "budget_s", "objects") if k in info}
+                                                      "precision", "points", "budget_s", "objects", "max_batch", "rows",
+                                                      "turns") if k in info}
     if remote or tunnelled:
         session.update(server_remote=True, server_clock_offset_s={"start": server_offset_start,
                                                                    "end": server_offset_end})
@@ -1724,6 +1800,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="wifi: use the edge server already running on another PC, e.g. http://192.168.1.50:8000")
     p.add_argument("--ip", default=None, help="wifi: this PC's address to give the headset (default: detected)")
     p.add_argument("--no-restart", action="store_true", help="do not restart the app at the start of the session")
+    p.add_argument("--simulated", type=int, default=0, metavar="N",
+                   help="usb|wifi: N simulated headsets share the edge with the real one, asking for the scene's objects at the "
+                        "instants of the recorded sessions (benchmarks.headsets); the app opens when they are at work")
+    p.add_argument("--simulated-room-s", type=float, default=120, metavar="S",
+                   help="their mean time in a room, between half and one and a half times as much (default 120)")
     p.add_argument("--reserve", action="store_true",
                    help="MeshInPainting or MeshPad with --batch: the headset finishes the meshes by itself if the edge is "
                         "lost (copies the model's decoder there, 343 or 709 MB, the first time)")

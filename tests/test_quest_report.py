@@ -5,6 +5,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from benchmarks.quest_report import (FPS_FIELDS, estimate_offset, match_server_rows, parse_vrapi_line, session_data,
                                      split_startup, summarize, write_report)
 
@@ -258,6 +260,29 @@ def _streamed_session(tmp_path, firsts=("612.0", "2088", "988.0", "1500.0")):
     return folder
 
 
+def _turns_session(tmp_path, pauses, **session):
+    """An Edge session with --batch 8 whose server put objects aside for others: pauses = (times, ms) of each."""
+    folder = _edge_session(tmp_path)
+    with (folder / "edge_requests.csv").open(encoding="utf-8", newline="") as f:
+        server = list(csv.DictReader(f))
+    for row, (times, ms) in zip(server, pauses):
+        row.update(batch_max="8", batch_mean="7.5", queue_ms=str(ms + 100), paused_ms=str(ms), pauses=str(times))
+    _write(folder / "edge_requests.csv", server)
+    saved = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    (folder / "session.json").write_text(json.dumps({**saved, **session}), encoding="utf-8")
+    return folder
+
+
+def test_objects_that_took_turns(tmp_path):
+    text = summarize(_turns_session(tmp_path, [(0, 0.0), (1, 1200.0), (2, 3400.0), (0, 0.0)]))
+    assert "2 su 4 hanno lasciato il posto ad altri e ripreso dopo (`mesh_wrappers/turns.py`), 2.3 s in mediana e 3.4 al massimo" in text
+
+
+def test_a_session_whose_server_did_not_take_turns(tmp_path):
+    text = summarize(_turns_session(tmp_path, [(0, 0.0)] * 4, server_args="--backend model --model meshinpainting --batch 8 --no-turns"))
+    assert "- Oggetti a turno: no (`--no-turns`)" in text and "lasciato il posto" not in text
+
+
 def test_first_piece_of_streamed_meshes(tmp_path):
     folder = _streamed_session(tmp_path)
     d = session_data(folder)
@@ -275,6 +300,61 @@ def test_no_first_piece_without_streaming(tmp_path):
     assert "Primo pezzo" not in summarize(folder)
     folder = _streamed_session(tmp_path, ("2088",) * 4)  # a new app with a server that does not stream
     assert session_data(folder)["first_s"] is None and "Primo pezzo" not in summarize(folder)
+
+
+def _shared_session(tmp_path, missing=True, others=None):
+    """The real headset (it waits from 4.6 to 13.4 s, 2.488 s for each mesh, first pieces 1.012, whole, 1.388, 1.9; missing: and
+    for the laptop until the end, at 30 s) and three simulated ones, the third with its room already seen."""
+    folder = _streamed_session(tmp_path)
+    session = json.loads((folder / "session.json").read_text(encoding="utf-8"))
+    start = session["started_pc"]
+    (folder / "session.json").write_text(json.dumps({**session, "simulated": {"headsets": 3, "room_s": 120.0}}), encoding="utf-8")
+    row = lambda at, first, mesh, outcome="done", headset=3: {  # noqa: E731
+        "seen_epoch": start + at, "headset": headset, "object": "box_01", "first_s": first, "mesh_s": mesh, "outcome": outcome}
+    _write(folder / "simulated.csv", [
+        row(-9, 50.0, 90.0), row(4, 50.0, 90.0),  # seen before the real headset saw anything
+        *([row(*r) for r in others] if others is not None else
+          [*(row(4.8 + i, 0.1 * i, 2.0 * i, headset=1 + i % 2) for i in range(1, 9)), row(20, 0.4, "", "left", 1)])])
+    (folder / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in [
+        {"t": start, "object": "obj0", "event": "requested"}, {"t": start + 2, "object": "obj0", "event": "done"},
+        *([{"t": start + 9, "object": "laptop_01", "event": "requested"}] if missing else [])]), encoding="utf-8")
+    return folder
+
+
+def test_the_real_headset_among_the_simulated_ones(tmp_path):
+    """quest.py session --simulated 3: the same measures of both, over the seconds in which the real one waited, side by side."""
+    folder = _shared_session(tmp_path)
+    shared = session_data(folder)["simulated"]
+    assert (shared["headsets"], shared["room_s"], shared["asking"]) == (3, 120.0, 2)
+    assert shared["window_s"] == pytest.approx(30 - 4.575)  # the laptop never came
+    assert shared["real"]["objects"] == 4 and shared["others"]["objects"] == 9
+    assert shared["real"]["mesh_s"]["median"] == 2.488 and shared["real"]["first_s"] == {"median": 1.388, "p95": 2.488}
+    assert shared["others"]["mesh_s"] == {"median": 10.0, "p95": None}  # one left the room without its mesh
+    assert shared["others"]["in_time"]["10"] == 5 / 9 and shared["others"]["left"] == 1
+    text = summarize(folder)
+    assert "- Altri visori sullo stesso Edge: **3 simulati**" in text
+    assert "| vero | 4 | 1,4 | 2,5 | 2,5 | 2,5 | 0% | 100% | 100% | 100% |" in text  # no first piece within 1 s, every mesh within 10
+    assert "| simulati | 9 | 0,40 | 0,80 | 10,0 | mai | 100% | 56% | 89% | 89% |" in text
+    assert "che intanto chiedevano oggetti: **2 su 3**" in text
+    assert shared["missing"] == ["laptop_01"]  # not among the real one's waits: said, or a busy Edge would look better
+    assert "Chiesti dal visore vero e non ancora arrivati alla fine: laptop_01." in text
+
+
+def test_simulated_headsets_that_ask_when_the_real_one_has_finished(tmp_path):
+    """They go from room to room until the session ends, and one whose room is all seen asks for nothing: what they waited
+    before or after says nothing of the Edge the real headset had."""
+    shared = session_data(_shared_session(tmp_path, missing=False, others=[(13.0, 0.1, 5.0), (13.5, 0.2, 7.0), (25, 0.3, 9.0)]))["simulated"]
+    assert (shared["asking"], shared["others"]["objects"], shared["missing"]) == (1, 1, [])  # the last mesh came at 13.4 s
+    assert shared["window_s"] == pytest.approx(13.363 - 4.575)
+    folder = _shared_session(tmp_path, missing=False, others=[(25, 0.3, 9.0)])
+    text = summarize(folder)
+    assert "che intanto chiedevano oggetti: **0 su 3**" in text and "| simulati | 0 | – | – | – | – | – | – | – | – |" in text
+    assert "mai" not in text  # nobody waited for ever
+
+
+def test_a_session_alone_says_nothing_of_other_headsets(tmp_path):
+    folder = _streamed_session(tmp_path)
+    assert session_data(folder)["simulated"] is None and "simulati" not in summarize(folder)
 
 
 def test_write_report_writes_summary_json(tmp_path):
