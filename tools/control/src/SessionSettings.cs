@@ -53,6 +53,7 @@ sealed class SessionSettings
     public decimal Port = 8000, EdgeBudget = 300, EdgeTokens = 0, Faces = 1000, MockDelay = 2;
     public bool FacesOn, Quality = true, SaveMeshes, Advanced;
     decimal padBatch = 3, mipBatch = 8, mavBatch = 8;
+    decimal mipBatchRemote = 32;  // on the other PC: with 32 objects its GPU serves the most headsets (README 9.3h)
     bool padBatchOn, mipBatchOn = true, mavBatchOn = true;
     public List<string> EdgeObjects = new List<string>();
 
@@ -74,7 +75,7 @@ sealed class SessionSettings
                             (EdgeModel == "meshpad" || EdgeModel == "meshanything" || EdgeModel == "meshinpainting" && Variant != "ss_ctrl");
 
     /// <summary>«Insieme», each model with its own: for MeshInPainting and MeshAnything V2 it is the normal server (8 objects
-    /// together), for MeshPad a choice.</summary>
+    /// together), for MeshPad a choice. MeshInPainting's number is also each PC's own.</summary>
     public bool BatchOn
     {
         get => EdgeModel == "meshinpainting" ? mipBatchOn : EdgeModel == "meshanything" ? mavBatchOn : padBatchOn;
@@ -88,10 +89,11 @@ sealed class SessionSettings
 
     public decimal Batch
     {
-        get => EdgeModel == "meshinpainting" ? mipBatch : EdgeModel == "meshanything" ? mavBatch : padBatch;
+        get => EdgeModel == "meshinpainting" ? (RemoteOn ? mipBatchRemote : mipBatch) : EdgeModel == "meshanything" ? mavBatch : padBatch;
         set
         {
-            if (EdgeModel == "meshinpainting") mipBatch = value;
+            if (EdgeModel == "meshinpainting" && RemoteOn) mipBatchRemote = value;
+            else if (EdgeModel == "meshinpainting") mipBatch = value;
             else if (EdgeModel == "meshanything") mavBatch = value;
             else padBatch = value;
         }
@@ -187,6 +189,7 @@ sealed class SessionSettings
         padBatch = s.GetDecimal("batch", 3);
         mipBatchOn = s.GetBool("mip_batch_on", true);
         mipBatch = s.GetDecimal("mip_batch", 8);
+        mipBatchRemote = s.GetDecimal("mip_batch_remote", 32);
         mavBatchOn = s.GetBool("mav_batch_on", true);
         mavBatch = s.GetDecimal("mav_batch", 8);
         mipReserveOn = s.GetBool("mip_reserve", true);
@@ -234,6 +237,7 @@ sealed class SessionSettings
         s.Set("batch", padBatch);
         s.Set("mip_batch_on", mipBatchOn);
         s.Set("mip_batch", mipBatch);
+        s.Set("mip_batch_remote", mipBatchRemote);
         s.Set("mav_batch_on", mavBatchOn);
         s.Set("mav_batch", mavBatch);
         s.Set("mip_reserve", mipReserveOn);

@@ -5,6 +5,7 @@ objects outgrow them and go on in a long one, and taking turns in half the rows,
 
     python models/check_passes.py                         # the 12 objects of demo_room
     python models/check_passes.py --objects box_01 lamp_01 --rows 4
+    python models/check_passes.py --rows 3 --long         # a small GPU with the long rows of a big one, and its sizes of a pass
 
 Needs the on-device package with the scene's conditions (python models/export_ondevice.py --model meshinpainting
 --scene demo_room). Exit code 1 if any object differs.
@@ -15,6 +16,7 @@ import argparse
 import gc
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +29,7 @@ def main(argv=None) -> int:
     ap.add_argument("--scene", default="demo_room")
     ap.add_argument("--objects", nargs="*", default=None)
     ap.add_argument("--rows", type=int, default=8, help="rows of the engine (fewer if the GPU memory holds fewer)")
+    ap.add_argument("--long", action="store_true", help="rows for the longest sequence also on a small GPU, whose rows are short")
     ap.add_argument("--device", default="auto")
     args = ap.parse_args(argv)
 
@@ -34,7 +37,7 @@ def main(argv=None) -> int:
 
     from mesh_wrappers import ondevice as od
     from mesh_wrappers.ondevice_meshinpainting import MeshInPaintingReference
-    from mesh_wrappers.passes import PassEngine
+    from mesh_wrappers.passes import CAPACITY, PassEngine
     from mesh_wrappers.turns import Turns
 
     pkg = od.PACKAGES / "meshinpainting"
@@ -52,7 +55,8 @@ def main(argv=None) -> int:
         gc.collect()
         torch.cuda.empty_cache()
 
-    engine = PassEngine(pkg, device, rows=args.rows)
+    positions = CAPACITY if args.long else None  # of a row; None = as the GPU allows
+    engine = PassEngine(pkg, device, rows=args.rows, short=positions)
     limit = engine.max_new_tokens
     print(f"engine: {engine.describe()}, limit {limit} tokens", flush=True)
     ref = MeshInPaintingReference(pkg, parts=("decoder", "speculator"))
@@ -69,10 +73,14 @@ def main(argv=None) -> int:
         alone[o] = engine.generate([conds[o]], limit)[0]
         print(f"  alone {o}: {len(alone[o].tokens)} tokens, {alone[o].steps} passes "
               f"({time.perf_counter() - t0:.1f} s)", flush=True)
+    made, one_pass = Counter(), engine._pass
+    engine._pass = lambda b, c, *a: made.update([c]) or one_pass(b, c, *a)
     t0 = time.perf_counter()
     together = dict(zip(objects, engine.generate([conds[o] for o in objects], limit)))
     print(f"  together: {len(objects)} objects in {time.perf_counter() - t0:.1f} s, up to "
-          f"{max(r.rows_max for r in together.values())} per pass", flush=True)
+          f"{max(r.rows_max for r in together.values())} per pass; passes over " +
+          ", ".join(f"{c} positions: {n}" for c, n in sorted(made.items())), flush=True)
+    del engine._pass, one_pass
 
     t0 = time.perf_counter()
     for o in objects:
@@ -82,10 +90,10 @@ def main(argv=None) -> int:
     print(f"  starts prepared in {t1 - t0:.1f} s; together from them: {time.perf_counter() - t1:.1f} s, joins of "
           f"{max(r.prefill_s for r in known.values()) * 1e3:.0f} ms at most", flush=True)
 
-    rows = engine.rows
+    rows, needed = engine.rows, -(-engine.longest // SHORT)  # as many short rows as make a long one, at least
     del engine  # its memory, for the other one
     forget()
-    engine, outgrown = PassEngine(pkg, device, rows=rows, short=SHORT), []
+    engine, outgrown = PassEngine(pkg, device, rows=max(rows, needed), short=SHORT), []
     set_aside = engine._set_aside
     engine._set_aside = lambda k: outgrown.append(engine._rows[k].key) or set_aside(k)
     t0 = time.perf_counter()
@@ -95,7 +103,7 @@ def main(argv=None) -> int:
 
     del engine, set_aside
     forget()
-    engine = PassEngine(pkg, device, rows=max(2, rows // 2), turns=Turns(still_s=0.0))
+    engine = PassEngine(pkg, device, rows=max(2, rows // 2), short=positions, turns=Turns(still_s=0.0))
     for o in objects:
         engine.prepare(o, conds[o])
     t0 = time.perf_counter()

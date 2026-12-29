@@ -47,6 +47,66 @@ def test_a_pass_costs_as_the_next_size_measured():
     assert all((0.2, 0.4) == _waits(r) for r in rows.values())
 
 
+LONG = {"a": 1000, "b": 30}  # tokens: 400 passes of "a" are 2.5 positions each, after the 203 of its start
+
+
+def test_one_long_sequence_makes_the_passes_longer_for_everybody():
+    """A pass covers the cache up to the longest sequence in it, by sizes: 1024 positions for the first 328 passes of "a", then
+    1536. "b", which would take a second on its own, joins it there."""
+    rows = _serve([(0, 99, _tour(("a", 0.0), ("b", 40.0)))], pass_s={1: 0.1, 2: 0.1}, passes={"a": 400, "b": 10}, tokens=LONG,
+                  stretch={1536: {1: 2.0, 2: 2.0}})
+    assert (0.1, 328 * 0.1 + 72 * 0.2) == _waits(rows["a"])
+    assert (0.2, 2.0) == _waits(rows["b"])
+    before = _serve([(0, 99, _tour(("a", 0.0), ("b", 10.0)))], pass_s={1: 0.1, 2: 0.1}, passes={"a": 400, "b": 10}, tokens=LONG,
+                    stretch={1536: {1: 2.0, 2: 2.0}})
+    assert (0.1, 1.0) == _waits(before["b"])
+
+
+def test_short_sequences_make_shorter_passes():
+    """While all of them are within the first 512 positions; how much depends on the objects in the pass."""
+    rows = _serve([(0, 99, _tour(("a", 0.0)))], pass_s={1: 0.1, 2: 0.1}, passes={"a": 400}, tokens=LONG,
+                  stretch={512: {1: 0.5, 2: 0.25}, 1536: {1: 2.0, 2: 2.0}})
+    assert (0.05, 123 * 0.05 + 205 * 0.1 + 72 * 0.2) == _waits(rows["a"])
+
+
+def test_without_the_tokens_every_pass_is_as_timed():
+    """The older measures: how far in the cache a sequence goes is not known."""
+    rows = _serve([(0, 99, _tour(("a", 0.0)))], pass_s={1: 0.1}, passes={"a": 400}, stretch={1536: {1: 2.0}})
+    assert (0.1, 40.0) == _waits(rows["a"])
+
+
+def test_the_first_turn_is_as_long_as_the_last_full_pass_says():
+    """As in the server: passes twice as long, half as many of them in a quarter of a second."""
+    rows = _serve([(0, 99, _tour(("a", 0.0), ("b", 4.0)))], pass_s={1: 0.01}, passes={"a": 400, "b": 30}, tokens=LONG, rows=1, turns=True,
+                  swap_s=(0, 0), stretch={1536: {1: 2.5}})
+    assert rows["a"]["still_s"] == pytest.approx(10 * 0.01 + 0.025)  # "b" makes ten passes, not 25, before "a" goes on
+
+
+def test_the_model_does_not_know_of_the_requests_that_find_no_thread():
+    """The server has so many for the requests open at a time (edge.server.REQUEST_THREADS): with turns every object it knows of
+    begins at once, one that found no thread waits for a whole mesh to end."""
+    walks = [(0, 9, _tour(("a", 0.0), ("b", 0.0), ("c", 0.0)))]
+    options = dict(pass_s={1: 0.01}, passes={"a": 30, "b": 60, "c": 30}, rows=1, turns=True, swap_s=(0, 0))
+    assert max(r["first_s"] for r in _serve(walks, **options).values()) < 0.55  # two turns of a quarter of a second
+    rows = _serve(walks, threads=2, **options)
+    assert rows["a"]["first_s"] < 0.5 and rows["b"]["first_s"] < 0.5
+    ended = min(rows["a"]["mesh_s"], rows["b"]["mesh_s"])
+    assert rows["c"]["first_s"] == pytest.approx(ended + 0.01) and rows["c"]["outcome"] == "done"
+
+
+def test_a_request_without_a_thread_is_dropped_when_its_wearer_leaves():
+    rows = _serve([(0, 9, _tour(("a", 0.0)))], [(0, 0.5, _tour(("b", 0.1)))], [(0, 9, _tour(("c", 0.2)))], pass_s={1: 0.1},
+                  passes={"a": 10, "b": 99, "c": 5}, rows=1, threads=1)
+    assert rows["b"]["outcome"] == "left" and rows["b"]["first_s"] is None
+    assert rows["c"]["mesh_s"] == pytest.approx(1.5 - 0.2)
+
+
+def test_the_calculation_has_the_servers_threads():
+    from edge.server import REQUEST_THREADS
+
+    assert em.EdgeModel({1: 0.1}, {}, rows=1, places=1).threads == REQUEST_THREADS
+
+
 def test_when_the_edge_is_full_the_others_wait_in_order():
     rows = _serve([(0, 9, _tour(("a", 0.0), ("b", 0.2), ("c", 0.1)))], pass_s={1: 0.1}, passes={"a": 5, "b": 1, "c": 2}, rows=1)
     assert (0.1, 0.5) == _waits(rows["a"]) and (0.5, 0.6) == _waits(rows["c"]) and (0.6, 0.6) == _waits(rows["b"])
@@ -86,7 +146,7 @@ def test_a_pause_costs_the_time_to_move_what_the_object_has_so_far():
     out_a, out_b = 0.01 + 10 * 0.001, 0.01 + 5 * 0.001
     assert (0.1 + out_a, 3.0 + 2 * out_a + 2 * out_b) == _waits(rows["b"])
     assert rows["a"]["mesh_s"] == pytest.approx(3.5 + 2 * out_a + out_b)
-    assert rows["a"]["decode_s"] == pytest.approx(3.0) and rows["b"]["decode_s"] == pytest.approx(1.0)  # without the pauses
+    assert em.growing(rows["a"]) == pytest.approx(2.9) and em.growing(rows["b"]) == pytest.approx(0.9)  # without the pauses
 
 
 def test_with_turns_no_mesh_stands_still_for_long():
@@ -155,7 +215,7 @@ def _session_log(folder, edge, walks, slower):
         ended = r["mesh_s"] + 0.1 if done else walks[r["headset"]][0][1] - r["seen_s"]  # 0.1: its accuracy, before it is sent
         logs["simulated_requests.csv" if r["headset"] else "edge_requests.csv"].append({
             "object_id": r["object"], "status": "ok" if done else "error 499", "t_epoch": 1e9 + r["seen_s"], "server_ms": 1e3 * ended,
-            "quality_ms": 100 if done else "", "decode_ms": 1e3 * r["decode_s"] if done else "",
+            "quality_ms": 100 if done else "", "paused_ms": 1e3 * r["paused_s"] if done else "",
             "first_triangle_ms": "" if r["first_s"] is None else 1e3 * r["first_s"],
             "decode_steps": edge.passes[r["object"]] + 1 if done else ""})
     for name, rows in logs.items():
@@ -235,6 +295,13 @@ def test_how_much_slower_the_passes_were_during_a_measure():
     assert em.against(real, run["rows"])["error_s"] < 0.05 < em.against(real, em.compute(edge, 3, tours, **options)["rows"])["error_s"]
 
 
+def test_a_wait_for_the_server_is_not_taken_for_slow_passes():
+    """A request that waits for one of the server's threads: the model does not know of it, and no log says so."""
+    waited = {"outcome": "done", "first_s": 20.0, "mesh_s": 32.0, "paused_s": 1.0}
+    computed = {"outcome": "done", "first_s": 0.5, "paused_s": 0.0}
+    assert em.slowness(lambda times: [(waited, dict(computed, mesh_s=0.5 + 10 * times))]) == pytest.approx(1.1)
+
+
 def test_an_edge_so_full_that_no_mesh_ever_comes():
     """Nothing to compare the times of: the measure is still told, without a median that does not exist."""
     tours, edge = [_tour(("a", 0.0), ("b", 1.0))], em.EdgeModel({1: 0.1}, {"a": 500, "b": 500}, rows=1, places=8)
@@ -254,6 +321,21 @@ def test_the_time_of_a_pass_comes_from_the_measures_of_the_decoder(tmp_path):
         '"batch": 8, "wall_ms": 57.0}]', "utf-8")
     assert em.pass_times(tmp_path / "exp2b.json", rows=8) == {1: 0.03, 8: 0.057}  # no graph for 6: a pass with 6 takes 8's
     assert em.pass_times(tmp_path / "exp2b.json", rows=6) == {1: 0.03, 6: 0.048}  # unless 6 is all the Edge has room for
+    assert em.stretches(tmp_path / "exp2b.json", rows=8) == {}  # one size of the cache only
+
+
+def test_a_size_of_the_pass_that_nobody_timed_is_between_its_neighbours():
+    """On the GT 1030, with long rows, a pass over 1152 or 1280 positions is on the line between 1024 and 1536 within 1%."""
+    known = {1536: {1: 1.0, 32: 1.4}}
+    found = em.over([512, 1024, 1152, 1280, 1536, 2048], known)
+    assert found == {1152: {1: 1.0, 32: pytest.approx(1.1)}, 1280: {1: 1.0, 32: pytest.approx(1.2)}, 1536: known[1536]}
+    # nothing is known below 1024 or beyond 1536: as over 1024, and as over 1536
+    assert em.EdgeModel({1: 0.01, 32: 0.014}, {}, rows=32, places=64, stretch=found).sizes == [1024, 1152, 1280, 1536]
+    assert em.over([512, 1024, 1536], {512: {1: 0.9}, 1152: {1: 1.1}, 1536: {1: 1.5}}) == {512: {1: 0.9}, 1536: {1: 1.5}}  # those of the server only
+    assert em.over([1024, 1536], {}) == {}
+    measured = em.stretches(em.RESULTS / "passaggi_gt1030_lunghi_20261229" / "passes.json", rows=4)
+    for size, times in em.over([1152, 1280], {1536: measured[1536]}).items():
+        assert times == {objects: pytest.approx(measured[size][objects], rel=0.01) for objects in (1, 2, 4)}
 
 
 def test_more_and_more_headsets_until_every_limit_is_missed():
@@ -289,6 +371,21 @@ def _write_passes(folder, **ms):
     return folder / "exp2b.json"
 
 
+def test_a_measure_too_short_to_finish_some_object_says_which(tmp_path, monkeypatch, capsys):
+    """How many passes an object takes is known only from a mesh of it."""
+    tour = _tour(("box_01", 0.0), ("laptop_01", 0.2))
+    monkeypatch.setattr(em, "read_tour", lambda folder: tour)
+    monkeypatch.setattr(em, "PASS_TIMES", {"Test GPU": _write_passes(tmp_path / "times", B1=20.0)})
+    meta = {"server": {"device_name": "Test GPU", "rows": 1, "max_batch": 1}, "tours": [tour.session], "room_s": 30, "seed": 0,
+            "warm_s": 1, "window_s": 5, "together": False}
+    (tmp_path / "results.json").write_text(json.dumps({"meta": meta}), "utf-8")
+    (tmp_path / "requests.csv").write_text("run,measured,headset,room,object,outcome,first_s,mesh_s,still_s,paused_ms,steps,tokens\n"
+                                           "1,1,1,1,box_01,done,0.1,0.5,0.1,0,16,43\n1,1,1,1,laptop_01,left,0.1,,0.1,,,\n", "utf-8")
+    with pytest.raises(SystemExit):
+        em.main([str(tmp_path), "--visits", "10"])
+    assert "no mesh of laptop_01 was finished" in capsys.readouterr().err
+
+
 def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
     """A small measure with the real server, found again by the calculation; then as on another GPU."""
     tour = _tour(("box_01", 0.0), ("chair_01", 0.2), ("lamp_01", 0.5))
@@ -305,7 +402,10 @@ def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
     assert result["gpu"] == "Test GPU" and [c["headsets"] for c in result["check"]] == [2] and result["check"][0]["error_s"] < 0.2
     assert [p["room_s"] for p in result["paces"]] == [30, 60] and set(result["paces"][0]["holds"]) == {"first", "10", "20", "30"}
     said = (out / "model.md").read_text("utf-8")
-    assert "| 2, server vero |" in said and "| 2, calcolato |" in said
+    assert "| 2, server vero |" in said and "| 2, calcolato |" in said and "512 richieste alla volta" in said
+    assert result["tokens"] and result["stretch"] == {} and "posizioni" not in said  # only one size of the cache was timed
+    assert em.main([str(out), "--visits", "50", "--room-s", "30", "60", "--jobs", "2"]) == 0  # the same, in two processes
+    assert json.loads((out / "model.json").read_text("utf-8")) == result
 
     assert em.main([str(out), "--visits", "50", "--room-s", "30", "--on", "Another", "--rows", "3"]) == 0  # nothing measured there yet
     other = json.loads((out / "forecast_another_3.json").read_text("utf-8"))
@@ -313,6 +413,12 @@ def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
     assert "Previsione" in (out / "forecast_another_3.md").read_text("utf-8")
     with pytest.raises(SystemExit):  # passes with 4 were never timed: said at once, not in the middle
         em.main([str(out), "--on", "Another", "--rows", "4"])
+
+    # fewer places on the GPU of the measure: its own visits, not those recorded since
+    monkeypatch.setattr(em, "recorded_tours", lambda: [_tour(("box_01", 0.0))] * 9)
+    assert em.main([str(out), "--visits", "50", "--room-s", "30", "--on", "Test GPU", "--rows", "1"]) == 0
+    assert json.loads((out / "forecast_test_gpu_1.json").read_text("utf-8"))["paces"][0]["per_minute"] == 6.0  # three objects a room
+    assert "provato con 2 posti" in (out / "forecast_test_gpu_1.md").read_text("utf-8")
 
     # a server whose objects took turns: the same visits also with the other rule, to see what the turns are worth
     assert [p["turns"] for p in result["paces"]] == [False, False] and "| 30 | in ordine |" in said and "a turno" not in said
@@ -330,3 +436,18 @@ def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
     assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
     result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
     assert result["swap_s"] == [0.004, 0.00002] and "misurato" in said and "stimato" not in said
+    # and one that has been seen to take longer over the longest sequences
+    monkeypatch.setitem(em.STRETCH, "Test GPU", {1536: 1.4})
+    assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
+    result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
+    assert result["stretch"] == {"1536": {"1": 1.4, "2": 1.4}} and "1536 posizioni" in said and "1,4" in said and "interpolat" not in said
+    # what if its passes had other sizes: in a file of its own
+    assert em.main([str(out), "--visits", "50", "--room-s", "30", "--on", "Test GPU", "--sizes", "512", "1024", "1152", "1536"]) == 0
+    other, said = json.loads((out / "forecast_test_gpu_2_1152.json").read_text("utf-8")), (out / "forecast_test_gpu_2_1152.md").read_text("utf-8")
+    assert other["stretch"]["1152"] == {"1": pytest.approx(1.1), "2": pytest.approx(1.1)} and set(other["stretch"]) == {"1152", "1536"}
+    assert "1152 posizioni" in said and "interpolat" in said and other["sizes"] == [512, 1024, 1152, 1536]
+    # a server that says the sizes of its passes: those are computed, whatever else was timed
+    results["meta"]["server"]["sizes"] = [512, 1024, 1152, 2048]
+    (out / "results.json").write_text(json.dumps(results), "utf-8")
+    assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
+    assert set(json.loads((out / "model.json").read_text("utf-8"))["stretch"]) == {"1152"}

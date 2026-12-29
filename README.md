@@ -24,7 +24,9 @@ on the headset itself too (section 9.7).
 **Phase 4, many headsets on one Edge** (since 28 December 2026): how many headsets can a single Edge that generates meshes
 serve, and how can that number be raised? One headset is real, the others are simulated clients of the same server, with the
 instants of the recorded sessions (section 9.3f). The first step to raise it: when the objects are more than a decoder pass
-can carry they take turns, so each shows its first piece at once (section 9.3g). What others have done, in Italian:
+can carry they take turns, so each shows its first piece at once (section 9.3g). An RTX 3090 holds 40 headsets
+(first piece within 1 s, whole mesh within 10), and what limits it is known; the second step, passes that fit their objects,
+brings it to 78 by calculation, still to be measured (section 9.3h). What others have done, in Italian:
 [`docs/stato_arte_molti_visori.md`](docs/stato_arte_molti_visori.md).
 
 Documentation (the documents in `docs/` are in Italian):
@@ -877,7 +879,7 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
 **exactly the tokens of the headset** (`MeshInPaintingReference`), alone or together.
 
 - **Server**: `python -m edge.server --backend model --model meshinpainting --batch 8` (EdgeControl: Sessione, «Server
-  Edge», MeshInPainting: «Insieme fino a 8 oggetti» is on by default for this model). Without `--batch` the server is as
+  Edge», MeshInPainting: «Insieme fino a 8 oggetti» is on by default for this model, 32 with «PC remoto»: 9.3h). Without `--batch` the server is as
   before. The engine uses the `spec_long` package (written at start if missing; `--variant ss_ctrl` is refused with
   `--batch`), as many rows as the GPU memory holds (fewer than N if other programs fill it: the log says so) and the
   RADIO encoder on the CPU, each sketch encoded once. The app keeps up to `max_batch` requests open.
@@ -1123,17 +1125,17 @@ its mesh is finished (now `--no-turns`; what taking turns changes is in 9.3g):
 
 Two headsets look worse than three because five minutes hold few visits (with two headsets, five): when two of them enter a
 room together, 24 objects arrive in 11 s, and that one moment decides the numbers. The server is regular, though: a
-decoder pass takes a time that depends on how many objects it carries (9.3b), and an object always takes the same number of
-passes. `benchmarks/edge_model.py` computes its queue from these two, pass by pass, for the same simulated headsets. It
-first repeats the measure above: 570 of 572 objects end in the same way, their meshes 0.3-1.7 s from the
-measured instants (median per object, for each number of headsets), once the passes are as slow as other programs made them
-in those minutes (1.02-1.23 times). Then it computes 2000 visits for each number of headsets, with the GPU free. Headsets
-held:
+decoder pass takes a time that depends on how many objects it carries and on the longest sequence among them (9.3b;
+`benchmarks/pass_times.py` times both), and an object always takes the same number of passes. `benchmarks/edge_model.py` computes
+its queue from these, pass by pass, for the same simulated headsets. It first repeats the measure above: 570 of 572 objects end in
+the same way, their meshes 0.1-1.4 s from the measured instants (median per object, for each number of headsets), once the passes
+are as slow as other programs made them in those minutes (1.03-1.21 times). Then it computes 2000 visits for each number of headsets,
+with the GPU free. Headsets held:
 
 | Mean time in a room | First piece within 1 s | Mesh within 10 s | 20 s | 30 s |
 |---|---|---|---|---|
 | 60 s | 1 | 0 | 1 | 2 |
-| 120 s | 1 | 0 | 2 | 4 |
+| 120 s | 1 | 0 | 2 | 3 |
 | 240 s | 1 | 0 | 2 | 6 |
 
 With other random visits these numbers change by one at most (with rooms of 120 s, 30 s is held by 3 or 4). So this Edge
@@ -1142,10 +1144,8 @@ before the mesh**: two people who look around at the same moment ask for more ob
 of the others appears until one is finished (what was done about it: 9.3g). The average load says little: with one headset the GPU
 is idle three quarters of the time, and yet there is no room for a second one.
 
-On the RTX 3090 a pass takes 10 ms whether it carries 1 object or 12, so what runs out is the places. **Forecast, not
-measured yet** (`forecast_rtx_3090_*.md`, the same folder): with 8 places it holds about 7 headsets (first piece within 1 s)
-or 27 (mesh within 10 s), with 12 places about 17 or 40 (with turns: 9.3g). More places on the same card are already a way to raise
-the number. To measure it there, with 64 places: `bash docker/run.sh --only headsets` (about an hour).
+On the RTX 3090 a pass takes 10 ms whether it carries 1 object or 12, so what runs out is the places, and that card has memory for many
+more: measured with 64 of them in 9.3h.
 
 **The server**: with more requests open than asyncio's threads (CPUs + 4) the objects waiting for a place held all of them, and
 a finished mesh waited behind them to be sent; the model never saw more requests than threads. The requests now have
@@ -1196,19 +1196,19 @@ nothing appears until somebody else's mesh is finished, although one pass, 50 ms
 | 5 | 135 | 24% → **100%** | 28.0 → 0.4 | 24.9 → 21.3 | 46.0 → 37.4 | 36% → 47% | 64% → 75% | 4.2 |
 | 6 | 158 | 23% → **100%** | 38.1 → 0.3 | 27.9 → 33.1 | 55.1 → 57.0 | 35% → 33% | 58% → 44% | 7.4 |
 
-In those minutes other programs made the passes 1.06-1.12 times as long as on their own (1.02-1.23 in the morning), so the two halves
+In those minutes other programs made the passes 1.06-1.09 times as long as on their own (1.03-1.21 in the morning), so the two halves
 of the table are not quite alike. The calculation of 9.3f repeats this measure too, from one to six headsets: 570 of 572 objects end
-in the same way, their meshes 0.2-0.5 s from the measured instants (medians). So it can say what the rule alone changes, on the same
+in the same way, their meshes 0.1-0.3 s from the measured instants (medians). So it can say what the rule alone changes, on the same
 visits and with passes as slow as they were: in order of arrival (computed) → taking turns (measured):
 
 | Headsets | First piece within 1 s | Mesh within 20 s | Mesh within 30 s |
 |---|---|---|---|
 | 1 | 97% → 100% | 100% | 100% |
-| 2 | 66% → 100% | 75% → 71% | 93% |
-| 3 | 76% → 100% | 81% → 78% | 95% |
-| 4 | 32% → 100% | 54% → 50% | 87% → 82% |
-| 5 | 27% → 100% | 49% → 47% | 84% → 75% |
-| 6 | 20% → 100% | 31% → 33% | 56% → 44% |
+| 2 | 68% → 100% | 75% → 71% | 93% |
+| 3 | 77% → 100% | 81% → 78% | 95% |
+| 4 | 35% → 100% | 56% → 50% | 87% → 82% |
+| 5 | 29% → 100% | 53% → 47% | 86% → 75% |
+| 6 | 21% → 100% | 34% → 33% | 56% → 44% |
 
 **Control**, the same afternoon: the same server with `--no-turns` and three headsets
 (`benchmarks/results/visori_gt1030_controllo_20261228`). The first piece comes within 1 s for 73% of the objects, as in the morning
@@ -1220,24 +1220,16 @@ morning, 95% with turns). The calculation repeats this measure too: 83 objects o
 | Mean time in a room | First piece within 1 s | Mesh within 10 s | Mesh within 20 s | Mesh within 30 s | First piece within 1 s and mesh within 30 |
 |---|---|---|---|---|---|
 | 60 s | 1 → at least 3 | 0 | 1 | 2 | 1 → **2** |
-| 120 s | 1 → at least 4 | 0 | 2 → 1 | 4 → 3 | 1 → **3** |
+| 120 s | 1 → at least 4 | 0 | 2 → 1 | 3 | 1 → **3** |
 | 240 s | 1 → at least 6 | 0 | 2 | 6 → 5 | 1 → **5** |
 
 With rooms of 120 s, three headsets have 86% of their meshes within 20 s (88% in order) and 98% within 30 (99%), and a mesh that has
-begun stands still for 3.5 s at most (95% of the objects); with four, 76% (79%), 93% (95%) and 4.3 s.
+begun stands still for 3.5 s at most (95% of the objects); with four, 75% (78%), 93% (94%) and 4.3 s.
 
-**Forecast for the RTX 3090, not measured** (`forecast_rtx_3090_8.md` and `_12.md`, rooms of 120 s): only the time of its passes was
-measured there; that a cache is moved inside the card in 0.5 ms is assumed (1 ms on the GT 1030, whose memory is 20 times slower).
-
-| Places in a pass | First piece within 1 s | Mesh within 10 s | Mesh within 20 s | Mesh within 30 s | First piece within 1 s and mesh within 10 |
-|---|---|---|---|---|---|
-| 8 | 7 → at least 36 | 27 → 25 | 35 → 32 | 36 → 35 | 7 → **25** |
-| 12 | 17 → at least 50 | 40 → 37 | 50 → 46 | 50 → 48 | 17 → **37** |
-
-The calculation found what the GT 1030 could not show: the first version of the rule would have done harm there. It moved every paused
-object through the PC's memory, which at the GT 1030's pace takes about as long as a pass on that card, while all the places wait: with
-8 places and 30 headsets 57% of the meshes within 10 s, against 90% in order of arrival. Hence the caches kept in the card's memory
-and the round's short turns: 83%, against 89% (2000 visits).
+**On the RTX 3090** (9.3h) taking turns is worth more: with 8 places 7 → 21 headsets, asking for the first piece within 1 s and the mesh
+within 10. The calculation also found what the GT 1030 could not show: the first version of the rule would have done harm there. It moved
+every paused object through the PC's memory, which at the GT 1030's pace takes about as long as a pass on that card, while all the places
+wait. Hence the caches kept in the card's memory and the round's short turns.
 
 **The app in Unity's editor**, with the server on the GT 1030 and all the 12 objects in view at once (`StreamingSelfTest`, `-streamExpect
 growing`; `benchmarks/results/app_turni_20261228`): each object is asked for once, nine are paused once or twice and go on, and the
@@ -1252,7 +1244,7 @@ both, while it waited, one of the two simulated headsets asked for the same six 
 | `20261228_172249_wifi`, taking turns | **12 of 12** | 0.14 | 14.5 | 30.8 | 72 |
 
 The calculation finds the waits of a real headset as it finds those of the simulated ones: with the same requests at the same instants, its
-meshes come 0.5 and 0.8 s from the measured moments (medians; 1.5 s at most). It can also answer the same requests with the other rule: in
+meshes come 0.09 and 0.02 s from the measured moments (medians; 0.3 s at most). It can also answer the same requests with the other rule: in
 both sessions 6 objects of 12 have their first piece within 1 s in order and all 12 with turns, and the last mesh comes at the same moment
 (`sessions.md` in the folder of the measure, written by
 `python -m benchmarks.edge_model benchmarks/results/visori_gt1030_turni_20261228 --sessions SESSION...`).
@@ -1260,14 +1252,95 @@ both sessions 6 objects of 12 have their first piece within 1 s in order and all
 - **The first piece no longer depends on how many ask**: within 1 s for all the 572 objects, from one headset to six. It was the first
   thing to give way.
 - **The whole mesh pays for it**: the GPU makes as many passes as before, and moving the caches takes some of its time. On the same
-  visits, up to 5 meshes in a hundred fewer are in time with up to four headsets, 9 fewer within 30 s with five and 12 with six.
+  visits, up to 7 meshes in a hundred fewer are in time with up to four headsets, 11 fewer within 30 s with five and 12 with six.
 - Asking for both, the first piece within 1 s and the whole mesh within 30, this PC goes from one headset to three (two with rooms of
   60 s, five with 240); with three the real server gave 83 objects out of 83, and 79.
 - **A mesh that has begun may stand still** for 3-5 s (7 with six headsets), with only 5 triangles on show after its first turn. The
-  app takes the sketch away at the first piece, so for those seconds there is little to look at: its lines could stay until the mesh
-  is whole (not made).
-- **Still to do**: the measure on the RTX 3090 (`bash docker/run.sh --only headsets`), where the paused caches have never been kept in the
-  card's memory yet.
+  app takes the sketch away at the first piece, so for those seconds there is little to look at. Keeping its lines until the mesh is
+  whole was tried in the app the same day and left out: it is clearer when the sketch goes as the mesh begins.
+
+### 9.3h How many headsets an RTX 3090 holds
+
+The measure of 9.3f on the lab's PC (28 December, `bash docker/run.sh --only headsets`, an hour): the real server with 64 places in a
+pass and the objects taking turns, 1 to 120 simulated headsets, rooms of 120 s, five minutes for each number
+(`benchmarks/results/visori_rtx3090_20261228`; on that PC it is `ubuntu3090_20261228_180211`).
+
+| Headsets | Objects | First piece, median / 95% [s] | Whole mesh, median / 95% [s] | First piece within 1 s | Mesh within 10 s | 20 s | 30 s | Meshes per minute |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 24 | 0.08 / 0.11 | 1.9 / 3.4 | 100% | 100% | 100% | 100% | 5 |
+| 10 | 283 | 0.07 / 0.10 | 2.0 / 4.7 | 100% | 100% | 100% | 100% | 57 |
+| 20 | 571 | 0.07 / 0.12 | 3.0 / 8.4 | 100% | 98% | 100% | 100% | 114 |
+| 40 | 1114 | 0.07 / 0.11 | 3.3 / 9.1 | 100% | **96%** | 100% | 100% | 223 |
+| 60 | 1706 | 0.09 / 0.14 | 4.7 / 12.7 | 100% | 78% | **100%** | 100% | 341 |
+| 80 | 2313 | 0.10 / 0.15 | 11.9 / 23.9 | **100%** | 35% | 85% | **100%** | 463 |
+| 100 | 2889 | 0.13 / 10.9 | 41.7 / 76.2 | 75% | 5% | 13% | 23% | 567 |
+| 120 | 3455 | 19.6 / 55.2 | 80.4 / never | 34% | 1% | 6% | 10% | 586 |
+
+- **It holds 40 headsets** with the first piece within 1 s and the whole mesh within 10, 60 with the mesh within 20 s and 80 within 30. The
+  GT 1030 holds none within 10 s and three within 30.
+- **The meshes are the same**: on this GPU too the 12 objects get the reference's tokens, alone, together and after 96 pauses with the caches
+  kept in the card's memory (`headset_check.log`); in the measure each object always came with the same number of tokens and triangles (12,926
+  meshes).
+- **It is not the processor**: the server used 1.1 cores at most, the 120 simulated headsets together 0.2.
+
+**What takes its time away.** With the time of the passes measured on their own the calculation of 9.3f expected more: 78 headsets with the
+mesh within 10 s (`headsets/model_28dic.md`). Looking for the difference in the server's log, two things came out that it did not count:
+
+1. **One long sequence makes the pass longer for everybody.** A pass covers the key/value cache as far as the longest sequence in it, for
+   all its objects, and the CUDA graphs came in four sizes: 512, 1024, 1536 and 2048 positions. Five objects out of twelve end at 1045-1088
+   positions, a little beyond 1024: for the last 3-8% of their passes they make everybody pay for 1536, 1.4 times the time (found from the log,
+   not timed there on its own). It happens to 22% of the passes with 40 headsets, 37% with 60, 75% with 80. `benchmarks/pass_times.py` times
+   every size: on the GT 1030, whose rows end at 1280, 1.05-1.11 times.
+2. **The server reads 512 requests at a time** (`REQUEST_THREADS`). With 100 headsets up to 734 are open: whoever asks when they are all taken
+   sees nothing until somebody else's mesh is finished, and taking turns does not help, because the model does not know of the request.
+   Up to 80 headsets it never happens (222 open at most).
+
+`benchmarks/edge_model.py` now counts both, and finds the whole measure again, from 1 to 120 headsets: 12,319 objects of 12,355 end in the same
+way, the meshes 0.06-0.27 s from the measured instants up to 80 headsets (medians; 2.5 s with 100 and 120), with passes 0.92-1.02 times as long
+as timed.
+
+**Fewer places, computed** (`forecast_rtx_3090_8.md`, `_16.md`, `_32.md` and `model.md`; 2000 visits for each number of headsets, rooms of 120 s): headsets held, in order of
+arrival → taking turns.
+
+| Places in a pass | First piece within 1 s | Mesh within 10 s | Mesh within 20 s | Mesh within 30 s | First piece within 1 s and mesh within 10 |
+|---|---|---|---|---|---|
+| 8 | 7 → at least 33 | 23 → 21 | 31 → 29 | 33 → 32 | 7 → **21** |
+| 16 | 23 → at least 58 | 44 → 42 | 56 → 54 | 56 | 23 → **42** |
+| 32 | 46 → at least 81 | 66 | 81 → 78 | 81 → 78 | 46 → **66** |
+| 64 | 58 → at least 81 | 44 | 75 | 81 → 78 | **44** |
+
+- **32 places are better than 64**: beyond 32 a pass takes as much longer as it carries more (13.9 ms with 32 objects, 26.5 with 64), so the card makes no
+  more meshes per minute, and every mesh grows half as fast.
+- **The fewer the places, the more taking turns is worth**: 7 → 21 headsets with 8, 46 → 66 with 32, asking for the first piece within 1 s and the
+  mesh within 10. With 64 there is nearly always one free: the turns keep the first piece in time beyond 58 headsets, where fewer meshes come within 10 s anyway.
+
+**Passes that fit, and 32 places** (29 December: made, computed, still to be measured on that card). Two things raise the number on the same card:
+
+1. **Two more sizes of a pass**, 1152 and 1280 positions (`FINER` in `models/mesh_wrappers/passes.py`), where the rows are long, that is on GPUs
+   of 4 GB or more: an object that ends at 1088 positions makes the others pay for 1152, about 1.1 times the time, and no longer for 1536, 1.4 times.
+   A smaller GPU keeps its three sizes: there the whole row is 1280 positions. `/health` says the `sizes` of a server, every measure
+   keeps them, and `edge_model.py` computes with them (`--sizes`: what if they were others).
+2. **32 places instead of 64**, in the lab's measure (`--batch 32`) and in EdgeControl, where «Insieme» is now each PC's own: 32 with
+   «PC remoto», 8 with «Questo PC».
+
+Headsets held with the first piece within 1 s and the whole mesh within 10, objects taking turns, rooms of 120 s, 2000 visits for each number
+(`forecast_rtx_3090_*_1152_1280.md`):
+
+| Places in a pass | Sizes of 28 December | With 1152 and 1280 |
+|---|---|---|
+| 8 | 21 | 23 |
+| 16 | 42 | 48 |
+| 32 | 66 | **78** |
+| 64 | 44 | 66 |
+
+- **What is not measured yet** is the time over 1152 positions on that card: it is taken on the line between 1024 (1 time) and 1536 (1.4 times). On
+  the GT 1030 the time does grow along a line, within 0.5%: 45.0, 46.9, 48.9 and 52.6 ms with 4 objects over 1024, 1152, 1280 and 1536 positions
+  (`benchmarks/results/passaggi_gt1030_lunghi_20261229`).
+- **The meshes do not change**: with the long rows of a bigger card on the GT 1030 (`models/check_passes.py --rows 3 --long`) the 12 objects get
+  the reference's tokens, alone, together and after 219 pauses; 76 of the 987 passes made together were over 1152 positions.
+- **To measure it** there: `bash docker/run.sh --only headsets`, about 50 minutes. It now has 32 places and 40, 60, 70, 80, 90 and 100
+  headsets; 40, 60, 80 and 100 walk as on 28 December, so the two measures can be compared; and it times a pass over every size.
+- Beyond this, on the same card: one mesh for everybody who looks at the same object, and more threads for the requests.
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

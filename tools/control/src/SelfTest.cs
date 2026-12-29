@@ -307,8 +307,8 @@ static class SelfTest
         });
         Add("settings_edge_on_another_pc", _ => WithFolder(dir =>
         {
-            var s = new SessionSettings { Where = "edge", Link = "usb", EdgeBackend = "model", EdgeModel = "meshinpainting", Batch = 12,
-                                          RemoteOn = true, RemoteHost = " me@10.0.0.5:/data/ondemand-mesh-vr " };
+            var s = new SessionSettings { Where = "edge", Link = "usb", EdgeBackend = "model", EdgeModel = "meshinpainting",
+                                          RemoteOn = true, RemoteHost = " me@10.0.0.5:/data/ondemand-mesh-vr ", Batch = 12 };
             var line = Cmd.Join(s.SessionCommand());
             Expect(line == "tools\\quest\\quest.py --port 8000 --edge-ssh me@10.0.0.5:/data/ondemand-mesh-vr session usb " +
                            "\"--server-args=--backend model --model meshinpainting --time-budget-s 300 --batch 12\" --reserve", line);
@@ -514,6 +514,26 @@ static class SelfTest
             Expect(third.EdgeModel == "meshanything" && third.BatchOn && third.Batch == 5, $"MeshAnything V2 {third.BatchOn} {third.Batch}");
             third.EdgeModel = "meshinpainting";
             Expect(!third.BatchOn && third.Batch == 8, "MeshInPainting's choice changed with it");
+        }));
+        Add("settings_the_other_pc_carries_more_objects_in_a_pass", _ => WithFolder(dir =>
+        {
+            // its GPU makes a pass with 32 objects almost as fast as one with 8; this PC's has memory for 8
+            var s = new SessionSettings { Where = "edge", EdgeBackend = "model", EdgeModel = "meshinpainting" };
+            Expect(s.Batch == 8 && Cmd.Join(s.ServerArgs(true)).Contains("--batch 8"), Cmd.Join(s.ServerArgs(true)));
+            s.RemoteOn = true;
+            Expect(s.Batch == 32 && Cmd.Join(s.ServerArgs(true)).Contains("--batch 32"), Cmd.Join(s.ServerArgs(true)));
+            s.Batch = 48;
+            s.RemoteOn = false;
+            Expect(s.Batch == 8, $"here {s.Batch}");
+            s.Batch = 6;
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(again.Batch == 6, $"here, kept {again.Batch}");
+            again.RemoteOn = true;
+            Expect(again.Batch == 48, $"there, kept {again.Batch}");
+            again.EdgeModel = "meshanything";
+            Expect(again.Batch == 8, $"MeshAnything V2 {again.Batch}");
         }));
         Add("settings_align_to_headset", _ =>
         {

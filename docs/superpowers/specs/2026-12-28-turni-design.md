@@ -60,6 +60,10 @@ GT 1030), e intanto aspettano tutti i posti. Previsione con 8 posti e 30 visori,
 | **memoria della scheda (scelta)** | **25 / 5** | 85% | 3,3 s |
 | memoria della scheda | 5 / 5 | 87% | 3,3 s |
 
+**Ricalcolato il 29 dicembre**, dopo la misura sulla RTX 3090, con il calcolo che conta anche la sequenza più lunga di ogni passaggio (README 9.3h; 2000
+visite): mesh entro 10 s 75% in ordine, 26% con la prima versione, 67% con quella scelta, 71% con 5 / 5 nella memoria della scheda; con 20 visori 98%, 93%, 97% e
+98%. I numeri scendono tutti, la scelta resta la stessa.
+
 Tra le ultime due la differenza è piccola: 25 passaggi al primo turno lasciano in vista 12-25 triangoli invece di 5. Quanto costa una
 copia dentro la RTX 3090 è stimato, 0,5 ms (sulla GT 1030, che ha una memoria venti volte più lenta, 1 ms misurato).
 

@@ -1,0 +1,12 @@
+/opt/venv/bin/python -m benchmarks.headsets --headsets 1 10 20 40 60 80 100 120 --server-args --backend model --model meshinpainting --time-budget-s 300 --batch 64 --no-quality --out /work/benchmarks/results/ubuntu3090_20261228_180211/headsets
+
+  1 headsets: 24 objects; first piece 0.08 / 0.11 s, mesh 1.89 / 3.37 s, still 0.01 / 0.02 s (median / 95%); in time 100% (first piece within 1 s), 100% (mesh within 10 s), 100% (mesh within 20 s), 100% (mesh within 30 s)
+ 10 headsets: 283 objects; first piece 0.07 / 0.10 s, mesh 2.04 / 4.67 s, still 0.01 / 0.02 s (median / 95%); in time 100% (first piece within 1 s), 100% (mesh within 10 s), 100% (mesh within 20 s), 100% (mesh within 30 s)
+ 20 headsets: 571 objects; first piece 0.07 / 0.12 s, mesh 3.02 / 8.43 s, still 0.02 / 0.17 s (median / 95%); in time 100% (first piece within 1 s), 98% (mesh within 10 s), 100% (mesh within 20 s), 100% (mesh within 30 s)
+ 40 headsets: 1114 objects; first piece 0.07 / 0.11 s, mesh 3.32 / 9.08 s, still 0.02 / 0.14 s (median / 95%); in time 100% (first piece within 1 s), 96% (mesh within 10 s), 100% (mesh within 20 s), 100% (mesh within 30 s)
+ 60 headsets: 1706 objects; first piece 0.09 / 0.14 s, mesh 4.66 / 12.73 s, still 0.04 / 2.34 s (median / 95%); in time 100% (first piece within 1 s), 78% (mesh within 10 s), 100% (mesh within 20 s), 100% (mesh within 30 s)
+ 80 headsets: 2313 objects; first piece 0.10 / 0.15 s, mesh 11.93 / 23.86 s, still 4.20 / 13.86 s (median / 95%); in time 100% (first piece within 1 s), 35% (mesh within 10 s), 85% (mesh within 20 s), 100% (mesh within 30 s)
+100 headsets: 2889 objects; first piece 0.13 / 10.86 s, mesh 41.68 / 76.19 s, still 32.73 / 55.13 s (median / 95%); in time 75% (first piece within 1 s), 5% (mesh within 10 s), 13% (mesh within 20 s), 23% (mesh within 30 s)
+120 headsets: 3455 objects; first piece 19.59 / 55.22 s, mesh 80.43 / never s, still 47.39 / 54.98 s (median / 95%); in time 34% (first piece within 1 s), 1% (mesh within 10 s), 6% (mesh within 20 s), 10% (mesh within 30 s)
+headsets the Edge holds: 80 (first piece within 1 s), 40 (mesh within 10 s), 60 (mesh within 20 s), 80 (mesh within 30 s)
+-> /work/benchmarks/results/ubuntu3090_20261228_180211/headsets

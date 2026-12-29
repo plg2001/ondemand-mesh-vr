@@ -1,0 +1,114 @@
+{
+ "gpu": "NVIDIA GeForce GT 1030",
+ "engine": {
+  "rows": 4,
+  "capacity": 2048,
+  "longest": 2048,
+  "device": "cuda",
+  "precision": "fp32",
+  "graphs": 18,
+  "sizes": [
+   512,
+   1024,
+   1152,
+   1280,
+   1536,
+   2048
+  ],
+  "starts": 0,
+  "turns": false
+ },
+ "n": 40,
+ "passes": [
+  {
+   "objects": 1,
+   "positions": 512,
+   "ms": 27.35
+  },
+  {
+   "objects": 1,
+   "positions": 1024,
+   "ms": 30.28
+  },
+  {
+   "objects": 1,
+   "positions": 1152,
+   "ms": 31.2
+  },
+  {
+   "objects": 1,
+   "positions": 1280,
+   "ms": 31.96
+  },
+  {
+   "objects": 1,
+   "positions": 1536,
+   "ms": 33.5
+  },
+  {
+   "objects": 1,
+   "positions": 2048,
+   "ms": 36.89
+  },
+  {
+   "objects": 2,
+   "positions": 512,
+   "ms": 32.02
+  },
+  {
+   "objects": 2,
+   "positions": 1024,
+   "ms": 35.49
+  },
+  {
+   "objects": 2,
+   "positions": 1152,
+   "ms": 36.6
+  },
+  {
+   "objects": 2,
+   "positions": 1280,
+   "ms": 37.54
+  },
+  {
+   "objects": 2,
+   "positions": 1536,
+   "ms": 39.28
+  },
+  {
+   "objects": 2,
+   "positions": 2048,
+   "ms": 42.76
+  },
+  {
+   "objects": 4,
+   "positions": 512,
+   "ms": 37.47
+  },
+  {
+   "objects": 4,
+   "positions": 1024,
+   "ms": 44.97
+  },
+  {
+   "objects": 4,
+   "positions": 1152,
+   "ms": 46.86
+  },
+  {
+   "objects": 4,
+   "positions": 1280,
+   "ms": 48.87
+  },
+  {
+   "objects": 4,
+   "positions": 1536,
+   "ms": 52.57
+  },
+  {
+   "objects": 4,
+   "positions": 2048,
+   "ms": 60.3
+  }
+ ]
+}

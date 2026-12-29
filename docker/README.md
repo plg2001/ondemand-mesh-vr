@@ -18,7 +18,9 @@ tmux new -s modelli 'bash docker/run.sh; bash'
 `run.sh` pulls the repository, builds the image, runs every step and writes the tables. It asks for the `sudo` password
 once at the start when the user is not in the `docker` group. In tmux it survives a lost SSH connection
 (`Ctrl+b d` leaves it running, `tmux attach -t modelli` comes back). Options go to `run_all_models.py`:
-`bash docker/run.sh --only tests`, `--skip tmg`, `--time-budget-s 300`.
+`bash docker/run.sh --only tests`, `--skip tmg`, `--time-budget-s 300`. If the pull fails it stops there: a run of old code is an hour
+lost (`OMVR_SKIP_PULL=1` runs the files as they are). Results made on that PC go on GitHub under **another name** than the one they have there:
+git refuses to write over files it does not know, even the same ones, and every later pull would fail.
 
 ## Steps
 
@@ -29,10 +31,11 @@ its speculator) · `mip_pc` (MeshInPainting from point clouds) · `tables`. Ever
 `points` (the three point-cloud models again with `benchmarks.run_benchmarks`, true and estimated normals) is optional:
 only with `--only points`.
 
-How many headsets this GPU serves (about an hour): `bash docker/run.sh --only headsets`. It exports the on-device package,
+How many headsets this GPU serves (about 50 minutes): `bash docker/run.sh --only headsets`. It exports the on-device package,
 checks that objects taking turns get the same meshes on this GPU, whose memory keeps the paused ones (`headset_check`), times a
-decoder pass with 1 to 64 objects (`headset_passes`), measures 1 to 120 simulated headsets against the real server
-(`headsets`: `benchmarks/headsets.py`) and computes thousands of visits from the two, with the objects taking turns, as the
+decoder pass with 1 to 64 objects, over 512 to 2048 positions of the cache (`headset_passes`: `benchmarks/pass_times.py`), measures 40 to
+100 simulated headsets against the real server with 32 objects in a pass
+(`headsets`: `benchmarks/headsets.py`; on 28 December it was 1 to 120, with 64) and computes thousands of visits from the two, with the objects taking turns, as the
 server does, and in order of arrival, as it did before (`headset_hours`: `benchmarks/edge_model.py`). Read
 `headsets/summary.md` and `headsets/model.md` in the run's folder.
 

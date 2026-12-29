@@ -98,13 +98,13 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
                                 "--out", PAPER_MESHPAD],
         # optional: HEADSETS
         "headset_check": [PY, "models/check_passes.py", "--rows", "8"],
-        "headset_passes": [PY, "paper/scripts/step_timing.py", "--out", str(out / "headset_passes"),
-                           "--batches", "1", "2", "4", "8", "16", "32", "64"],
-        "headsets": [PY, "-m", "benchmarks.headsets", "--headsets", "1", "10", "20", "40", "60", "80", "100", "120",
-                     "--server-args", "--backend model --model meshinpainting --time-budget-s 300 --batch 64 --no-quality",
+        "headset_passes": [PY, "-m", "benchmarks.pass_times", "--rows", "64", "--out", str(out / "headset_passes")],
+        # 32 objects in a pass serve more headsets than 64 (README 9.3h): below and above the 80 or so they should be
+        "headsets": [PY, "-m", "benchmarks.headsets", "--headsets", "40", "60", "70", "80", "90", "100",
+                     "--server-args", "--backend model --model meshinpainting --time-budget-s 300 --batch 32 --no-quality",
                      "--out", str(out / "headsets")],
-        "headset_hours": [PY, "-m", "benchmarks.edge_model", str(out / "headsets"), "--room-s", "60", "120", "240",
-                          "--passes", str(out / "headset_passes" / "exp2b.json")],
+        "headset_hours": [PY, "-m", "benchmarks.edge_model", str(out / "headsets"), "--room-s", "60", "120", "240", "--jobs", "4",
+                          "--passes", str(out / "headset_passes" / "passes.json")],
         # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
         "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }

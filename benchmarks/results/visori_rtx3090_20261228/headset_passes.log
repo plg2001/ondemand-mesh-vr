@@ -1,0 +1,16 @@
+/opt/venv/bin/python paper/scripts/step_timing.py --out /work/benchmarks/results/ubuntu3090_20261228_180211/headset_passes --batches 1 2 4 8 16 32 64
+
+{"label": "eager fp32 fused C1024 B1", "batch": 1, "wall_ms": 11.21, "events_ms": 11.2, "no_sync_ms": 11.02, "per_object_ms": 11.21}
+{"label": "graph fp32 fused C1024 B1", "batch": 1, "wall_ms": 9.6, "events_ms": 9.6, "no_sync_ms": 9.58, "per_object_ms": 9.6}
+{"label": "eager fp32 fused C1024 B2", "batch": 2, "wall_ms": 11.46, "events_ms": 11.45, "no_sync_ms": 11.28, "per_object_ms": 5.73}
+{"label": "graph fp32 fused C1024 B2", "batch": 2, "wall_ms": 9.85, "events_ms": 9.84, "no_sync_ms": 9.83, "per_object_ms": 4.92}
+{"label": "eager fp32 fused C1024 B4", "batch": 4, "wall_ms": 11.66, "events_ms": 11.65, "no_sync_ms": 11.47, "per_object_ms": 2.92}
+{"label": "graph fp32 fused C1024 B4", "batch": 4, "wall_ms": 9.98, "events_ms": 9.97, "no_sync_ms": 9.96, "per_object_ms": 2.49}
+{"label": "eager fp32 fused C1024 B8", "batch": 8, "wall_ms": 11.59, "events_ms": 11.57, "no_sync_ms": 11.41, "per_object_ms": 1.45}
+{"label": "graph fp32 fused C1024 B8", "batch": 8, "wall_ms": 10.0, "events_ms": 9.99, "no_sync_ms": 9.97, "per_object_ms": 1.25}
+{"label": "eager fp32 fused C1024 B16", "batch": 16, "wall_ms": 12.59, "events_ms": 12.57, "no_sync_ms": 12.41, "per_object_ms": 0.79}
+{"label": "graph fp32 fused C1024 B16", "batch": 16, "wall_ms": 10.89, "events_ms": 10.88, "no_sync_ms": 10.87, "per_object_ms": 0.68}
+{"label": "eager fp32 fused C1024 B32", "batch": 32, "wall_ms": 15.47, "events_ms": 15.46, "no_sync_ms": 15.31, "per_object_ms": 0.48}
+{"label": "graph fp32 fused C1024 B32", "batch": 32, "wall_ms": 13.88, "events_ms": 13.87, "no_sync_ms": 13.9, "per_object_ms": 0.43}
+{"label": "eager fp32 fused C1024 B64", "batch": 64, "wall_ms": 28.01, "events_ms": 27.99, "no_sync_ms": 27.85, "per_object_ms": 0.44}
+{"label": "graph fp32 fused C1024 B64", "batch": 64, "wall_ms": 26.5, "events_ms": 26.49, "no_sync_ms": 26.5, "per_object_ms": 0.41}

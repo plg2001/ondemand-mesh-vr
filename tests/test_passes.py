@@ -216,7 +216,7 @@ def test_graphs_share_their_work_memory(tmp_path):
     with_graphs = PassEngine(tmp_path, graphs=True, **options)
     grown = torch.cuda.memory_allocated() - before
     cache = sum(t.numel() * t.element_size() for t in (with_graphs.K, with_graphs.V))
-    assert with_graphs.describe()["graphs"] == 9
+    assert with_graphs.describe()["graphs"] == 15  # 1, 2 and 4 rows over 512, 1024, 1152, 1280 and 1536 positions
     assert grown - cache < 8 * 2**20
 
 
@@ -314,6 +314,7 @@ def test_server_generates_meshinpainting_requests_together(tmp_path, monkeypatch
             health = client.get("/health").json()
             assert (health["engine"], health["rows"], health["max_batch"], health["input"], health["model"]) == (
                 "passes", 3, 6, "sketch", "meshinpainting")  # three in a pass, twice as many asked for: they take turns
+            assert health["sizes"] == [512, 1024, 1152, 1280, 1536, 2048]  # benchmarks/edge_model.py computes the passes with them
             pngs = [_sketch_png(s) for s in (40, 60, 80)]
             replies = [None] * 3
 
@@ -763,6 +764,22 @@ def test_row_positions_follow_the_gpu():
     assert lay_out_rows(6 * gb, 8 * gb, 8, CAPACITY, per) == (8, CAPACITY)
     assert lay_out_rows(940 * 2**20, 2 * gb, 1, CAPACITY, per) == (1, CAPACITY)
     assert lay_out_rows(200 * 2**20, 2 * gb, 8, CAPACITY, per) == (1, CAPACITY)
+
+
+def test_a_long_sequence_does_not_make_the_pass_half_again_as_long(tmp_path):
+    """A pass covers the cache as far as the longest sequence in it, for every object it carries, by sizes. Many objects end a
+    little beyond 1024 positions: the next size is 1152 then, not 1536. Short rows, on a small GPU, have the sizes they had: the
+    whole row is hardly longer."""
+    from mesh_wrappers.passes import SHORT_ROW, PassEngine
+
+    _tiny_package(tmp_path)
+    engine = PassEngine(tmp_path, device="cpu", rows=2, graphs=False)
+    assert engine.describe()["sizes"] == [512, 1024, 1152, 1280, 1536, 2048]
+    assert [engine._columns(top) for top in (511, 512, 1023, 1024, 1090, 1151, 1152, 1280)] == [512, 1024, 1024, 1152, 1152, 1152, 1280, 1536]
+    engine = PassEngine(tmp_path, device="cpu", rows=2, graphs=False, short=SHORT_ROW)
+    assert engine.describe()["sizes"] == [512, 1024, 1280]
+    engine._lay_out(True)  # for those that fill their row
+    assert engine.capacity_buckets == (1536, 2048)
 
 
 def test_only_a_big_gpu_has_memory_to_spare():

@@ -25,7 +25,8 @@ tokens it gets alone (tests/test_passes.py; models/check_passes.py on the real w
 * with ``turns`` (turns.Turns) there can be more sequences than rows: one that has just arrived takes the row of another, which
   is paused and goes on later from the cache it had, with the same tokens. A GPU with memory to spare keeps that cache; else it
   goes to the CPU: on the GT 1030 4 ms (210 positions) to 21 ms (1200) to leave, and as much to come back, less than a pass.
-On CUDA every pass is replayed from a CUDA graph captured for its (rows, cache columns) bucket.
+On CUDA every pass is replayed from a CUDA graph captured for its (rows, cache columns) bucket: it covers the cache as far as
+the longest sequence it carries, for all of them, so one long object makes the others pay for the next bucket.
 """
 from __future__ import annotations
 
@@ -47,7 +48,8 @@ from .turns import Turns
 
 CAPACITY = 2048  # positions per row: ShapeLlama's max_position_embeddings
 BATCH_BUCKETS = (1, 2, 4, 8, 16, 32, 64)  # objects a CUDA graph is captured for: a pass takes the next of these
-CAPACITY_BUCKETS = (512, 1024, 1536, 2048)
+CAPACITY_BUCKETS = (512, 1024, 1536, 2048)  # positions of the cache a pass covers: the first that holds its longest sequence
+FINER = (1152, 1280)  # these too with long rows: many objects end a little beyond 1024 positions (README 9.3h)
 SHORT_ROW = 1280  # positions per row on a small GPU: about 1070 tokens (demo_room's 12 objects take 43 to 885)
 SMALL_GPU = 4 * 2**30  # bytes
 SLOTS = 3  # tokens fed per row per pass
@@ -247,7 +249,8 @@ class PassEngine:
         size = self.layers * places * self.kv * self.capacity * self.hd
         self.K, self.V = self._keys[:size].view(shape), self._values[:size].view(shape)
         self.batch_buckets = _buckets(places, BATCH_BUCKETS)
-        self.capacity_buckets = tuple(c for c in _buckets(self.capacity, CAPACITY_BUCKETS) if not long or c > self.short)
+        sizes = CAPACITY_BUCKETS + (FINER if self.short == self.longest else ())  # a short row is hardly longer than those
+        self.capacity_buckets = tuple(c for c in _buckets(self.capacity, sizes) if not long or c > self.short)
 
     @property
     def paused(self) -> int:
@@ -278,7 +281,7 @@ class PassEngine:
 
     def describe(self) -> dict:
         return {"rows": self.rows, "capacity": self.short, "longest": self.longest, "device": self.device,
-                "precision": "fp32", "graphs": len(self._graphs), "starts": len(self._starts),
+                "precision": "fp32", "graphs": len(self._graphs), "sizes": list(self.capacity_buckets), "starts": len(self._starts),
                 "turns": self.turns is not None}
 
     def keys(self) -> list:

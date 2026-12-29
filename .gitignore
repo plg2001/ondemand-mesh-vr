@@ -13,6 +13,7 @@ data/inputs/_sources/
 data/scenes/*/
 benchmarks/results/tmp/
 benchmarks/results/*/server.log
+benchmarks/results/*/headsets/server.log
 
 *.obj
 *.glb

@@ -1,0 +1,76 @@
+{
+ "gpu": "NVIDIA GeForce GT 1030",
+ "engine": {
+  "rows": 8,
+  "capacity": 1280,
+  "longest": 2048,
+  "device": "cuda",
+  "precision": "fp32",
+  "graphs": 20,
+  "starts": 0,
+  "turns": false
+ },
+ "n": 40,
+ "passes": [
+  {
+   "objects": 1,
+   "positions": 512,
+   "ms": 27.23
+  },
+  {
+   "objects": 1,
+   "positions": 1024,
+   "ms": 30.06
+  },
+  {
+   "objects": 1,
+   "positions": 1280,
+   "ms": 31.58
+  },
+  {
+   "objects": 2,
+   "positions": 512,
+   "ms": 31.72
+  },
+  {
+   "objects": 2,
+   "positions": 1024,
+   "ms": 35.14
+  },
+  {
+   "objects": 2,
+   "positions": 1280,
+   "ms": 36.82
+  },
+  {
+   "objects": 4,
+   "positions": 512,
+   "ms": 36.76
+  },
+  {
+   "objects": 4,
+   "positions": 1024,
+   "ms": 44.47
+  },
+  {
+   "objects": 4,
+   "positions": 1280,
+   "ms": 48.32
+  },
+  {
+   "objects": 8,
+   "positions": 512,
+   "ms": 44.8
+  },
+  {
+   "objects": 8,
+   "positions": 1024,
+   "ms": 56.79
+  },
+  {
+   "objects": 8,
+   "positions": 1280,
+   "ms": 63.2
+  }
+ ]
+}

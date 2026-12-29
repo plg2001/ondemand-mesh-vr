@@ -133,6 +133,6 @@ Nell'app non cambia niente: nessuna nuova APK.
 4. `quest.py session --simulated N`, resoconto, EdgeControl.
 5. Documenti.
 
-La sessione con il Quest indossato è stata fatta lo stesso giorno (README 9.3g); la stessa misura sulla RTX 3090 la fa
-l'utente: serve la password di quel PC. Per quel PC il motore registra anche passaggi da 16, 32 e 64 righe, altrimenti con `--batch 32` un gruppo di 9
+La sessione con il Quest indossato è stata fatta lo stesso giorno (README 9.3g); la stessa misura sulla RTX 3090 l'ha
+fatta l'utente (README 9.3h): 40 visori con ogni mesh entro 10 s. Per quel PC il motore registra anche passaggi da 16, 32 e 64 righe, altrimenti con `--batch 32` un gruppo di 9
 oggetti costerebbe come uno di 32.

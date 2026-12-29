@@ -27,7 +27,13 @@ if [ -z "${TMUX:-}" ] && [ -z "${STY:-}" ]; then
     echo "Note: not inside tmux/screen: if the SSH connection drops, the run stops." >&2
 fi
 
-git pull --ff-only || echo "git pull skipped (local changes or no network): using the files as they are"
+# What is measured must be the code on GitHub. git says why it refuses: no network, or files here that the new ones would write over
+# (results made here and put on GitHub under the same name).
+if [ -z "${OMVR_SKIP_PULL:-}" ] && ! git pull --ff-only; then
+    echo "git pull failed (above): stopped, because this would have been a run of the old code." >&2
+    echo "OMVR_SKIP_PULL=1 bash docker/run.sh ... runs the files as they are." >&2
+    exit 1
+fi
 
 $DOCKER build -f docker/Dockerfile -t omvr .
 

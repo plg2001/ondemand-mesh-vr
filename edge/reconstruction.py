@@ -977,7 +977,7 @@ class PassesBackend(SketchConditions):
                 "precision": "fp32", "attn": "sdpa", "load_s": round(self.load_s, 2),
                 "time_budget_s": self.time_budget_s, "input": self.input_kind, "encoder_device": "cpu",
                 "max_batch": self.max_batch, "rows": self.engine.rows, "turns": self.engine.turns is not None,
-                "engine": "passes", "graphs": self.engine.describe()["graphs"]}
+                "engine": "passes", **{k: self.engine.describe()[k] for k in ("graphs", "sizes")}}
 
     def state(self) -> dict:
         """For /health: sequences being generated now, of which paused for a turn of others, requests waiting for a place,
