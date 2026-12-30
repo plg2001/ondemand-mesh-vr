@@ -1,0 +1,224 @@
+{
+ "session": "20261230_114850_wifi",
+ "label": "",
+ "headset": "Quest 2",
+ "link": "wifi",
+ "where": "edge",
+ "model": "meshinpainting",
+ "backend": null,
+ "precision": null,
+ "started": "2026-12-30T11:49:35",
+ "duration_s": 160.02634024620056,
+ "ready_s": null,
+ "first_s": 0.069,
+ "app_rss_mb": null,
+ "job_threads": 2,
+ "fps": {
+  "generating_median": null,
+  "idle_median": 72.0
+ },
+ "reserve": null,
+ "simulated": {
+  "headsets": 59,
+  "room_s": 120,
+  "window_s": 10.532299995422363,
+  "asking": 9,
+  "real": {
+   "objects": 12,
+   "done": 12,
+   "left": 0,
+   "failed": 0,
+   "first_s": {
+    "median": 0.0693,
+    "p95": 0.1262
+   },
+   "mesh_s": {
+    "median": 2.2983000000000002,
+    "p95": 4.3343
+   },
+   "still_s": {
+    "median": null,
+    "p95": null
+   },
+   "in_time": {
+    "first": 1.0,
+    "10": 1.0,
+    "20": 1.0,
+    "30": 1.0
+   },
+   "per_minute": 68.36113672350128
+  },
+  "others": {
+   "objects": 47,
+   "done": 47,
+   "left": 0,
+   "failed": 0,
+   "first_s": {
+    "median": 0.057,
+    "p95": 0.097
+   },
+   "mesh_s": {
+    "median": 2.715,
+    "p95": 4.355
+   },
+   "still_s": {
+    "median": null,
+    "p95": null
+   },
+   "in_time": {
+    "first": 1.0,
+    "10": 1.0,
+    "20": 1.0,
+    "30": 1.0
+   },
+   "per_minute": 267.74778550037996
+  },
+  "missing": []
+ },
+ "objects": [
+  {
+   "id": "cylinder_01",
+   "by": "edge",
+   "seconds": 1.4779,
+   "first_s": 0.0782,
+   "tokens": 360,
+   "steps": 127,
+   "step_ms": null,
+   "triangles": 92,
+   "fscore": null,
+   "mesh": "meshes/5ca289f7_cylinder_01.glb"
+  },
+  {
+   "id": "box_01",
+   "by": "edge",
+   "seconds": 0.5415,
+   "first_s": 0.1258,
+   "tokens": 43,
+   "steps": 14,
+   "step_ms": null,
+   "triangles": 12,
+   "fscore": null,
+   "mesh": "meshes/1a95d4ae_box_01.glb"
+  },
+  {
+   "id": "roundtable_01",
+   "by": "edge",
+   "seconds": 1.4615,
+   "first_s": 0.0691,
+   "tokens": 333,
+   "steps": 120,
+   "step_ms": null,
+   "triangles": 76,
+   "fscore": null,
+   "mesh": "meshes/073c4ebb_roundtable_01.glb"
+  },
+  {
+   "id": "chair_01",
+   "by": "edge",
+   "seconds": 3.7454,
+   "first_s": 0.0912,
+   "tokens": 873,
+   "steps": 320,
+   "step_ms": null,
+   "triangles": 184,
+   "fscore": null,
+   "mesh": "meshes/8ba1345a_chair_01.glb"
+  },
+  {
+   "id": "bench_01",
+   "by": "edge",
+   "seconds": 2.6029,
+   "first_s": 0.0683,
+   "tokens": 591,
+   "steps": 220,
+   "step_ms": null,
+   "triangles": 113,
+   "fscore": null,
+   "mesh": "meshes/ff49f4f1_bench_01.glb"
+  },
+  {
+   "id": "laptop_01",
+   "by": "edge",
+   "seconds": 4.0343,
+   "first_s": 0.0631,
+   "tokens": 885,
+   "steps": 342,
+   "step_ms": null,
+   "triangles": 20,
+   "fscore": null,
+   "mesh": "meshes/7a56c178_laptop_01.glb"
+  },
+  {
+   "id": "table_01",
+   "by": "edge",
+   "seconds": 1.6709,
+   "first_s": 0.0557,
+   "tokens": 350,
+   "steps": 129,
+   "step_ms": null,
+   "triangles": 70,
+   "fscore": null,
+   "mesh": "meshes/91bc1b4f_table_01.glb"
+  },
+  {
+   "id": "microwave_01",
+   "by": "edge",
+   "seconds": 2.2973000000000003,
+   "first_s": 0.0551,
+   "tokens": 480,
+   "steps": 173,
+   "step_ms": null,
+   "triangles": 110,
+   "fscore": null,
+   "mesh": "meshes/e4ae51a2_microwave_01.glb"
+  },
+  {
+   "id": "lamp_01",
+   "by": "edge",
+   "seconds": 1.282,
+   "first_s": 0.0689,
+   "tokens": 223,
+   "steps": 82,
+   "step_ms": null,
+   "triangles": 44,
+   "fscore": null,
+   "mesh": "meshes/599e7074_lamp_01.glb"
+  },
+  {
+   "id": "trashcan_01",
+   "by": "edge",
+   "seconds": 4.2056000000000004,
+   "first_s": 0.055299999999999995,
+   "tokens": 842,
+   "steps": 315,
+   "step_ms": null,
+   "triangles": 63,
+   "fscore": null,
+   "mesh": "meshes/f0a097db_trashcan_01.glb"
+  },
+  {
+   "id": "bookcase_01",
+   "by": "edge",
+   "seconds": 4.2751,
+   "first_s": 0.0692,
+   "tokens": 856,
+   "steps": 321,
+   "step_ms": null,
+   "triangles": 38,
+   "fscore": null,
+   "mesh": "meshes/e76bdcd3_bookcase_01.glb"
+  },
+  {
+   "id": "monitor_01",
+   "by": "edge",
+   "seconds": 4.3333,
+   "first_s": 0.0695,
+   "tokens": 863,
+   "steps": 328,
+   "step_ms": null,
+   "triangles": 78,
+   "fscore": null,
+   "mesh": "meshes/df9a76fe_monitor_01.glb"
+  }
+ ]
+}

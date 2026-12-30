@@ -1,0 +1,10 @@
+/opt/venv/bin/python -m benchmarks.pass_times --rows 64 --out /work/benchmarks/results/ubuntu3090_20261229_130323/headset_passes
+
+NVIDIA GeForce RTX 3090,  1 objects: 6.8 ms over 512 positions, 9.7 ms over 1024 positions, 10.4 ms over 1152 positions, 11.1 ms over 1280 positions, 12.4 ms over 1536 positions, 15.3 ms over 2048 positions
+NVIDIA GeForce RTX 3090,  2 objects: 7.0 ms over 512 positions, 9.9 ms over 1024 positions, 10.6 ms over 1152 positions, 11.3 ms over 1280 positions, 12.7 ms over 1536 positions, 15.6 ms over 2048 positions
+NVIDIA GeForce RTX 3090,  4 objects: 7.1 ms over 512 positions, 10.0 ms over 1024 positions, 10.7 ms over 1152 positions, 11.4 ms over 1280 positions, 12.8 ms over 1536 positions, 15.7 ms over 2048 positions
+NVIDIA GeForce RTX 3090,  8 objects: 7.1 ms over 512 positions, 9.9 ms over 1024 positions, 10.7 ms over 1152 positions, 11.4 ms over 1280 positions, 12.8 ms over 1536 positions, 15.7 ms over 2048 positions
+NVIDIA GeForce RTX 3090, 16 objects: 8.0 ms over 512 positions, 10.9 ms over 1024 positions, 11.6 ms over 1152 positions, 12.4 ms over 1280 positions, 13.8 ms over 1536 positions, 16.8 ms over 2048 positions
+NVIDIA GeForce RTX 3090, 32 objects: 9.8 ms over 512 positions, 13.9 ms over 1024 positions, 14.9 ms over 1152 positions, 15.9 ms over 1280 positions, 17.9 ms over 1536 positions, 22.0 ms over 2048 positions
+NVIDIA GeForce RTX 3090, 64 objects: 17.3 ms over 512 positions, 26.6 ms over 1024 positions, 28.8 ms over 1152 positions, 31.1 ms over 1280 positions, 35.8 ms over 1536 positions, 45.1 ms over 2048 positions
+-> /work/benchmarks/results/ubuntu3090_20261229_130323/headset_passes/passes.json

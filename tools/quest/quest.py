@@ -1512,6 +1512,10 @@ def cmd_session(adb: Adb, args) -> int:
     if simulated and (ondevice or (reserve or {}).get("split")):
         print("--simulated is ignored: the headset makes its meshes by itself, there is no edge to share.")
         simulated = 0
+    if simulated and "--no-quality" not in shlex.split(args.server_args):
+        # the Edge of the measures (benchmarks/headsets.py): the accuracy takes 0.1 s of the server's processor for each mesh, and
+        # those of sixty headsets would take it from the decoder's passes
+        args.server_args += " --no-quality"
 
     dest = QUEST_RESULTS / f"{dt.datetime.now():%Y%m%d_%H%M%S}_{args.link}"
     dest.mkdir(parents=True, exist_ok=True)

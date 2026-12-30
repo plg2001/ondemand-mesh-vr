@@ -90,9 +90,10 @@ Ipotesi: ogni visore scopre un oggetto nuovo ogni 10 s, stanze diverse, GPU semp
 regge **1** con il primo pezzo entro 1 s, 2 con la mesh intera entro 20 s, 3 o 4 entro 30 s. Meno dei 5 stimati, perché gli oggetti
 non arrivano uno ogni 10 s ma a ondate: 12 nei primi 9-27 s di una stanza, poi niente. **La RTX 3090**, con 64 posti e gli oggetti a turno, ne regge **40**
 con il primo pezzo entro 1 s e la mesh intera entro 10 s, 60 entro 20 s, 80 entro 30 s (README 9.3h, §0.36). Più dei 30 stimati, che erano con 12 posti.
-Con i passaggi su misura e 32 posti il calcolo dà 78, da misurare (§0.37).
+Con i passaggi su misura e 32 posti sono **60 misurati** negli stessi istanti, 78 calcolati su 2000 visite (§0.38). Il Quest vero in mezzo a 59 simulati ha
+aspettato come loro, la mesh più lenta dopo 4,3 s (§0.39).
 
-Per 100 visori, con ogni mesh entro 10 s, servono quindi 3 RTX 3090. **Attenzione**: se i visori sono nella stessa stanza e ogni mesh si genera una
+Per 100 visori, con ogni mesh entro 10 s, servono quindi 2 RTX 3090. **Attenzione**: se i visori sono nella stessa stanza e ogni mesh si genera una
 volta sola, il limite può sparire. Il problema va posto con stanze o contenuti diversi per ciascuno, Edge piccoli, o modelli più
 grandi. Il paper pone già la domanda nelle conclusioni ("one Edge could serve
 several headsets at once, and the question is how many").

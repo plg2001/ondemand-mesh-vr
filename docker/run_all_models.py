@@ -104,7 +104,7 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
                      "--server-args", "--backend model --model meshinpainting --time-budget-s 300 --batch 32 --no-quality",
                      "--out", str(out / "headsets")],
         "headset_hours": [PY, "-m", "benchmarks.edge_model", str(out / "headsets"), "--room-s", "60", "120", "240", "--jobs", "4",
-                          "--passes", str(out / "headset_passes" / "passes.json")],
+                          "--others", "100", "--passes", str(out / "headset_passes" / "passes.json")],
         # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
         "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }

@@ -1312,6 +1312,29 @@ def test_a_session_beside_simulated_headsets(monkeypatch, tmp_path, capsys):
     assert json.loads((folder / "session.json").read_text(encoding="utf-8"))["simulated"] == {"headsets": 8, "room_s": 2.0}
 
 
+def test_a_session_beside_simulated_headsets_does_not_measure_the_accuracy(monkeypatch, tmp_path):
+    """As the measures of benchmarks/headsets.py: the accuracy of every mesh takes 0.1 s of the server's processor, and with sixty
+    headsets that is time taken from the decoder's passes. The session must be about the same Edge that was measured."""
+    import pytest
+
+    class Reached(Exception):
+        pass
+
+    def server_starts(cmd, **kw):
+        commands.append(cmd)
+        raise Reached
+
+    commands = []
+    for name, fake in (("QUEST_RESULTS", tmp_path), ("clock_offset", lambda adb: None), ("server_answers", lambda url: False)):
+        monkeypatch.setattr(quest, name, fake)
+    monkeypatch.setattr(quest.subprocess, "Popen", server_starts)
+    server = "--backend model --model meshinpainting --batch 32"
+    for options, times in (([server], 0), ([server, "--simulated", "3"], 1), ([f"{server} --no-quality", "--simulated", "3"], 1)):
+        with pytest.raises(Reached):
+            quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb", "--server-args", *options]))
+        assert commands[-1].count("--no-quality") == times, options
+
+
 def test_simulated_headsets_need_an_edge_that_makes_the_meshes(monkeypatch, tmp_path, capsys):
     """On the headset alone, or with the encoder only on the Edge, there is nothing to share: said, not simulated."""
     import pytest

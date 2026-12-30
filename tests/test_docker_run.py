@@ -28,6 +28,7 @@ def test_how_many_headsets_this_gpu_serves_is_one_command():
     assert "--batch 32" in plan["headsets"]  # what serves the most headsets there (README 9.3h); 64 are still timed
     measured = plan["headset_passes"].split("--out ")[1].split()[0]
     assert measured in plan["headset_hours"] and plan["headsets"].split("--out ")[1] in plan["headset_hours"]
+    assert "--others 100" in plan["headset_hours"]  # five minutes are a matter of chance: of how much
 
 
 def test_the_long_measures_run_only_when_asked_for():

@@ -11,11 +11,14 @@ always takes the same number of passes (greedy decoding). With both measured, it
 code (mesh_wrappers.turns), when the server measured had its objects take turns.
 
 It is worth what it finds again: first it repeats the measure in the folder given, same headsets, same instants, object by
-object. Then it says how many headsets the Edge holds, from --visits visits for each number of them, one line per --room-s;
-if the objects took turns, also how many it would hold without. With --on the same for another GPU whose passes were timed,
+object; with --others N it also repeats it at N other moments, because in how many of them the Edge holds as many headsets says how
+much of the measure was chance. Then it says how many headsets the Edge holds, from --visits visits for each number of them, one line
+per --room-s, with passes as long as they were in the measure (--slower: another pace, 1 = the GPU on its own); if the objects took
+turns, also how many it would hold without. With --on the same for another GPU whose passes were timed,
 before any measure there: a forecast; also for the GPU of the measure, with other places in a pass (--rows) or other sizes of it
 (--sizes). With --sessions, instead, it repeats sessions of a real headset among simulated ones
-(tools/quest/quest.py session --simulated N): what the real one waited, measured and computed.
+(tools/quest/quest.py session --simulated N): what the real one waited, measured and computed, and, with --others N, what it
+would have waited had it come at N other moments of the session.
 
 Output, in the measure's folder: model.md and model.json (with --on forecast_<gpu>_<rows>, then the sizes the server measured did
 not have; sessions with --sessions).
@@ -47,16 +50,13 @@ from benchmarks.headsets import (LIMITS, QUEST, SHARE, Look, Tour, _f, at_least,
 from benchmarks.passes_scene import RESULTS  # noqa: E402
 from mesh_wrappers.turns import Turns  # noqa: E402
 
-# The time of a pass on each GPU, measured on its own: benchmarks/pass_times.py, or paper/scripts/step_timing.py (1024 positions only)
+# The time of a pass on each GPU, measured on its own (benchmarks/pass_times.py)
 PASS_TIMES = {"NVIDIA GeForce GT 1030": RESULTS / "passaggi_gt1030_20261229" / "passes.json",
-              "NVIDIA GeForce RTX 3090": RESULTS / "visori_rtx3090_20261228" / "headset_passes" / "exp2b.json"}
+              "NVIDIA GeForce RTX 3090": RESULTS / "visori_rtx3090_20261229" / "headset_passes" / "passes.json"}
 GRAPHS = (1, 2, 4, 8, 16, 32, 64)  # objects the server has a CUDA graph for (mesh_wrappers.passes.BATCH_BUCKETS)
 TIMED = 1024  # positions of the cache in those passes
 START = 203   # positions a kept start fills: the sketch's 199, two ids and the bos, which is fed twice
 SLOTS = 3     # positions of every object in a pass (mesh_wrappers.passes)
-# {positions: how many times as long as over TIMED}, where nobody has timed them yet. RTX 3090: found from the server's log of the
-# measure of 28 December, whose passes then last 0.96-1.02 times what is computed with 10 to 120 headsets, instead of up to 1.39
-STRETCH = {"NVIDIA GeForce RTX 3090": {1536: 1.4}}
 # Positions a pass could cover (mesh_wrappers.passes) in the servers measured before 29 December, whose /health does not say it
 SIZES = {"NVIDIA GeForce GT 1030": (512, 1024, 1280), "NVIDIA GeForce RTX 3090": (512, 1024, 1536, 2048)}
 JOIN_S = 0.005  # a sketch whose start is ready joins the others (README 9.3b)
@@ -104,7 +104,7 @@ class EdgeModel:
 
 def timed(path: Path) -> dict[tuple[int, int], float]:
     """Seconds of a pass by (objects, positions), from the measures of the decoder alone: pass_times.py's, or the CUDA graphs of
-    step_timing.py."""
+    paper/scripts/step_timing.py (over 1024 positions only)."""
     found = json.loads(Path(path).read_text(encoding="utf-8"))
     if isinstance(found, dict):
         return {(t["objects"], t["positions"]): t["ms"] / 1e3 for t in found["passes"]}
@@ -383,9 +383,24 @@ def again(edge: EdgeModel, requests: Sequence[dict]) -> list[dict]:
     return [dict(c, measured=r["measured"]) for r, c in zip(requests, sorted(serve(edge, walks), key=lambda c: c["headset"]))]
 
 
-def beside(edge: EdgeModel, folder: Path) -> dict:
+def elsewhere(edge: EdgeModel, requests: Sequence[dict], window: float, moments: int) -> dict:
+    """The real headset's visit, ``window`` seconds long, at so many other moments of its session, from the first request of the
+    others to their end: its same requests among their same ones, computed. How busy the Edge was when it came is chance."""
+    mine, others = [r for r in requests if r["measured"]], [r for r in requests if not r["measured"]]
+    began, last = others[0]["t"], max(r["t"] + r["ended_s"] for r in others) - window
+    rows: list[dict] = []
+    for n in range(moments):
+        later = began + (last - began) * n / max(1, moments - 1) - mine[0]["t"]
+        moved = sorted([dict(r, t=r["t"] + later) for r in mine] + others, key=lambda r: r["t"])
+        rows += [r for r in again(edge, moved) if r["measured"]]
+    return {"moments": moments, "slowest_s": max((r["mesh_s"] for r in rows if r["mesh_s"] is not None), default=None),
+            **figures(rows, window * moments)}
+
+
+def beside(edge: EdgeModel, folder: Path, others: int = 0) -> dict:
     """What the real headset of a session waited for its server: measured, computed, and computed had the server followed the
-    other rule (``other``: in order instead of in turns, or the reverse)."""
+    other rule (``other``: in order instead of in turns, or the reverse) or, with ``others``, had it come at so many other
+    moments (``elsewhere``)."""
     session, requests = read_session(folder)
     edge = replace(edge, turns=bool(session["server"].get("turns")))
     slow = slowness(lambda times: zip(requests, again(edge.slower(times), requests)))
@@ -397,7 +412,8 @@ def beside(edge: EdgeModel, folder: Path) -> dict:
             "turns": edge.turns, "requests": len(requests), "slower": slow,
             "error_s": statistics.median(abs(r["mesh_s"] - c["mesh_s"]) for r, c in both),
             "worst_s": max(abs(r["mesh_s"] - c["mesh_s"]) for r, c in both),
-            **{name: figures(rows, window) for name, rows in (("real", requests), ("model", mine), ("other", other))}}
+            **{name: figures(rows, window) for name, rows in (("real", requests), ("model", mine), ("other", other))},
+            **({"elsewhere": elsewhere(edge, requests, window, others)} if others else {})}
 
 
 def capacity(edge: EdgeModel, tours: Sequence[Tour], room_s: float, visits: int, seed: int) -> list[dict]:
@@ -411,6 +427,13 @@ def capacity(edge: EdgeModel, tours: Sequence[Tour], room_s: float, visits: int,
             break
         count += max(1, count // 20)
     return found
+
+
+def other_measures(edge: EdgeModel, count: int, tours: Sequence[Tour], plan: dict, seeds: Iterable[int]) -> dict:
+    """The same measure at other moments: in how many of them the Edge holds as many headsets, for every limit. How many happen to
+    enter a room together is chance, and a few minutes hold a few of those waves."""
+    shares = [figures(compute(edge, count, tours, **{**plan, "seed": seed})["rows"], plan["window_s"])["in_time"] for seed in seeds]
+    return {"headsets": count, "measures": len(shares), "held": {name: sum(s[name] >= SHARE for s in shares) for name in LIMITS}}
 
 
 def each_of(jobs: int, what: Callable, calls: Sequence[tuple[tuple, dict]]) -> Iterator:
@@ -446,6 +469,8 @@ def write_sessions(folder: Path, gpu: str, found: Sequence[dict]) -> None:
         lines += [_figures_row(f"{s['session']}, {rule(s['turns'])}: server vero", s["real"]) + " | | |",
                   _figures_row("calcolato", s["model"]) + f" {text(s['error_s'], '.2f')} | {text(s['worst_s'], '.2f')} | {text(s['slower'], '.2f')}x |",
                   _figures_row(f"calcolato, {rule(not s['turns'])}", s["other"]) + " | | |"]
+        if moved := s.get("elsewhere"):
+            lines.append(_figures_row(f"calcolato, in altri {moved['moments']} momenti della sessione", moved) + " | | |")
     (folder / "sessions.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -465,8 +490,15 @@ def _longer(result: dict) -> str:
     return (f" Un passaggio copre la cache fino alla sequenza più lunga che porta, per tutti i suoi oggetti: questi tempi sono con {TIMED} "
             "posizioni; " + ", ".join(f"con {positions} posizioni dura " + ("tra " if len(set(times.values())) > 1 else "") + f"{ends(times)} volte tanto"
                                       + (" (interpolato)" if int(positions) in result["interpolated"] else "")
-                                      for positions, times in sorted(result["stretch"].items(), key=lambda s: int(s[0])))
-            + (" (misurato)." if result["stretch_timed"] else " (ricavato dai tempi del server vero)."))
+                                      for positions, times in sorted(result["stretch"].items(), key=lambda s: int(s[0]))) + ".")
+
+
+def _paced(result: dict) -> str:
+    """How long the passes of the visits computed are."""
+    if text(result.get("slower", 1.0), ".2f") == text(1.0, ".2f"):
+        return "Con la durata dei passaggi misurata a GPU libera: "
+    return (f"Con passaggi lunghi {text(result['slower'], '.2f')} volte quelli misurati a GPU libera"
+            + (", quanto lo sono stati con il server vero" if result["check"] else "") + ". A GPU libera: ")
 
 
 def write(folder: Path, name: str, result: dict) -> None:
@@ -483,7 +515,8 @@ def write(folder: Path, name: str, result: dict) -> None:
     if result["check"]:
         lines += ["## Contro il server vero", "",
                   "Gli stessi visori negli stessi istanti: misurati con il server vero (`summary.md`), poi calcolati con i passaggi "
-                  "lenti quanto lo sono stati durante la misura (altri programmi usano la stessa GPU).", "",
+                  "lunghi quanto lo sono stati durante la misura (fra un passaggio e l'altro il server lavora, e altri programmi possono "
+                  "usare la stessa GPU).", "",
                   f"| Visori | {header} Scarto mediano per oggetto [s] | Stesso esito | Durata dei passaggi |",
                   "|" + "---|" * (10 + len(LIMITS))]
     elif result["gpu"] == result["compared_on"]:
@@ -496,8 +529,13 @@ def write(folder: Path, name: str, result: dict) -> None:
         lines.append(_figures_row(f"{c['headsets']}, server vero", c["real"]) + " | | |")
         lines.append(_figures_row(f"{c['headsets']}, calcolato", c["model"]) +
                      f" {text(c['error_s'], '.2f')} | {c['same_outcome']} su {c['objects']} | x{text(c['slower'], '.2f')} |")
+    if result.get("others"):
+        lines += ["", f"Una misura di {text(result['window_s'], 'g')} s contiene poche ondate di visori che entrano in una stanza insieme: quante, è un caso. "
+                  "La stessa misura in altri momenti, calcolata: in quante l'Edge regge tanti visori.", "",
+                  f"| Visori | {limit_cells(lambda name, said: said)} |", "|" + "---|" * (1 + len(LIMITS))]
+        lines += [f"| {o['headsets']} | " + limit_cells(lambda name, said: f"{o['held'][name]} su {o['measures']}") + " |" for o in result["others"]]
     lines += ["", f"## In {result['visits']} visite", "",
-              "Con la durata dei passaggi misurata a GPU libera: " +
+              _paced(result) +
               ", ".join(f"{text(1e3 * s)} ms con {n}" for n, s in sorted(result["pass_s"].items())) + " oggetti." + _longer(result), "",
               f"Quanti visori regge l'Edge: finché almeno il {100 * SHARE:.0f}% degli oggetti arriva entro il limite, contato per ogni "
               "limite da solo. Il calcolo si ferma quando le mesh intere sono in ritardo per tutti i limiti; «almeno»: fin lì il primo "
@@ -526,6 +564,12 @@ def main(argv=None) -> int:
     ap.add_argument("--rows", type=int, default=None, help="with --on: objects in a pass there, at most (default: as measured)")
     ap.add_argument("--sizes", type=int, nargs="+", default=None, metavar="POSITIONS",
                     help="with --on: how far in the cache a pass can cover, if not as in the servers measured")
+    ap.add_argument("--slower", type=float, default=None, metavar="TIMES",
+                    help="passes of the visits so many times as long as on their own (default: as in the measure, the median of its "
+                         "runs; 1 with --on)")
+    ap.add_argument("--others", type=int, default=0, metavar="N",
+                    help="also N other measures like this one, computed: in how many the Edge holds as many headsets; with --sessions, "
+                         "the real headset's visit at N other moments of its session (default 0)")
     ap.add_argument("--sessions", type=Path, nargs="+", default=None, metavar="DIR",
                     help="sessions of a real headset among simulated ones (benchmarks/results/quest/...): only these, on this GPU")
     ap.add_argument("--jobs", type=int, default=1, help="processes that share the calculation (default 1)")
@@ -541,11 +585,9 @@ def main(argv=None) -> int:
     if args.passes is None and gpu not in PASS_TIMES:
         ap.error(f"no measured times of a pass on {gpu}: give them with --passes")
     timings = args.passes or PASS_TIMES[gpu]
-    pass_s, stretch = pass_times(timings, rows), stretches(timings, rows)
+    pass_s, known = pass_times(timings, rows), stretches(timings, rows)
     if max(pass_s, default=0) < rows:
         ap.error(f"a pass with {rows} objects was never timed on {gpu}: up to {max(pass_s, default=0)}")
-    stretch_timed = bool(stretch)
-    known = stretch or {positions: dict.fromkeys(pass_s, times) for positions, times in STRETCH.get(gpu, {}).items()}
     usual = (server.get("sizes") if gpu == here else None) or SIZES.get(gpu) or [TIMED, *known]
     sizes = sorted(args.sizes or usual)
     stretch = over(sizes, known)
@@ -554,12 +596,15 @@ def main(argv=None) -> int:
     tokens = {r["object"]: int(r["tokens"]) for run in measured.values() for r in run if r.get("tokens")}
     edge = EdgeModel(pass_s, passes, rows, each * rows, turns=turns, swap_s=SWAP_S.get(gpu, SPARE_S), tokens=tokens, stretch=stretch)
     if args.sessions:
-        found = [beside(edge, folder) for folder in args.sessions]
+        found = [beside(edge, folder, args.others) for folder in args.sessions]
         for s in found:
             if s["gpu"] != gpu:
                 ap.error(f"{s['session']} was made with {s['gpu']}: its passes are not those of {gpu}")
             print(f"{s['session']}: the real headset's {s['real']['objects']} objects among {s['requests']} requests, the mesh {s['error_s']:.2f} s "
                   f"apart (median; at most {s['worst_s']:.2f}); passes {s['slower']:.2f} times as long as on their own")
+            if moved := s.get("elsewhere"):
+                slowest = "never" if moved["slowest_s"] is None else f"after {moved['slowest_s']:.1f} s"
+                print(f"  the same visit at {moved['moments']} other moments of the session: the slowest mesh came {slowest}")
         write_sessions(args.measure, gpu, found)
         print(f"-> {args.measure / 'sessions'}.md")
         return 0
@@ -572,7 +617,10 @@ def main(argv=None) -> int:
     for c in each_of(args.jobs, compared, [((edge, count, real, tours), plan) for count, real in ({} if args.on else measured).items()]):
         checked.append(c)
         print(told(c), flush=True)
-    paces = []
+    paces, slower = [], args.slower or statistics.median([c["slower"] for c in checked] or [1.0])
+    edge = edge.slower(slower)
+    seeds = range(args.seed + 1, args.seed + 1 + args.others)  # neither the measure's nor the visits'
+    others = [o for o in each_of(args.jobs, other_measures, [((edge, c["headsets"], tours, plan, seeds), {}) for c in checked if args.others])]
     rules = [(room_s, rule) for room_s in args.room_s or [meta["room_s"]] for rule in (edge, replace(edge, turns=False, places=rows))[:1 + turns]]
     for (room_s, rule), runs in zip(rules, each_of(args.jobs, capacity, [((rule, tours, room_s, args.visits, args.seed), {}) for room_s, rule in rules])):
         paces.append({"room_s": room_s, "turns": rule.turns, "holds": held(runs), "runs": runs,
@@ -582,7 +630,8 @@ def main(argv=None) -> int:
     name = "_".join(["forecast", gpu.removeprefix("NVIDIA GeForce ").lower().replace(" ", "_"), str(rows),
                      *(str(s) for s in stretch if s not in usual)]) if args.on else "model"
     write(args.measure, name, {"gpu": gpu, "compared_on": here, "compared_rows": measured_rows, "pass_s": pass_s, "sizes": sizes,
-                               "stretch": stretch, "stretch_timed": stretch_timed, "interpolated": [s for s in stretch if s not in known],
+                               "stretch": stretch, "interpolated": [s for s in stretch if s not in known], "slower": slower,
+                               "others": others, "window_s": meta["window_s"],
                                "passes": passes, "tokens": tokens, "rows": rows, "turns": turns, "threads": edge.threads,
                                "join_s": edge.join_s, "swap_s": edge.swap_s, "tours": [t.session for t in tours],
                                "visits": args.visits, "seed": args.seed, "check": checked, "paces": paces})

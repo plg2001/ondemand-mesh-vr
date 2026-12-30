@@ -1,0 +1,234 @@
+{
+ "gpu": "NVIDIA GeForce RTX 3090",
+ "engine": {
+  "rows": 64,
+  "capacity": 2048,
+  "longest": 2048,
+  "device": "cuda",
+  "precision": "fp32",
+  "graphs": 42,
+  "sizes": [
+   512,
+   1024,
+   1152,
+   1280,
+   1536,
+   2048
+  ],
+  "starts": 0,
+  "turns": false
+ },
+ "n": 40,
+ "passes": [
+  {
+   "objects": 1,
+   "positions": 512,
+   "ms": 6.8
+  },
+  {
+   "objects": 1,
+   "positions": 1024,
+   "ms": 9.65
+  },
+  {
+   "objects": 1,
+   "positions": 1152,
+   "ms": 10.36
+  },
+  {
+   "objects": 1,
+   "positions": 1280,
+   "ms": 11.07
+  },
+  {
+   "objects": 1,
+   "positions": 1536,
+   "ms": 12.44
+  },
+  {
+   "objects": 1,
+   "positions": 2048,
+   "ms": 15.28
+  },
+  {
+   "objects": 2,
+   "positions": 512,
+   "ms": 7.01
+  },
+  {
+   "objects": 2,
+   "positions": 1024,
+   "ms": 9.86
+  },
+  {
+   "objects": 2,
+   "positions": 1152,
+   "ms": 10.56
+  },
+  {
+   "objects": 2,
+   "positions": 1280,
+   "ms": 11.27
+  },
+  {
+   "objects": 2,
+   "positions": 1536,
+   "ms": 12.7
+  },
+  {
+   "objects": 2,
+   "positions": 2048,
+   "ms": 15.55
+  },
+  {
+   "objects": 4,
+   "positions": 512,
+   "ms": 7.14
+  },
+  {
+   "objects": 4,
+   "positions": 1024,
+   "ms": 9.99
+  },
+  {
+   "objects": 4,
+   "positions": 1152,
+   "ms": 10.7
+  },
+  {
+   "objects": 4,
+   "positions": 1280,
+   "ms": 11.41
+  },
+  {
+   "objects": 4,
+   "positions": 1536,
+   "ms": 12.83
+  },
+  {
+   "objects": 4,
+   "positions": 2048,
+   "ms": 15.69
+  },
+  {
+   "objects": 8,
+   "positions": 512,
+   "ms": 7.08
+  },
+  {
+   "objects": 8,
+   "positions": 1024,
+   "ms": 9.94
+  },
+  {
+   "objects": 8,
+   "positions": 1152,
+   "ms": 10.67
+  },
+  {
+   "objects": 8,
+   "positions": 1280,
+   "ms": 11.39
+  },
+  {
+   "objects": 8,
+   "positions": 1536,
+   "ms": 12.82
+  },
+  {
+   "objects": 8,
+   "positions": 2048,
+   "ms": 15.69
+  },
+  {
+   "objects": 16,
+   "positions": 512,
+   "ms": 7.96
+  },
+  {
+   "objects": 16,
+   "positions": 1024,
+   "ms": 10.89
+  },
+  {
+   "objects": 16,
+   "positions": 1152,
+   "ms": 11.63
+  },
+  {
+   "objects": 16,
+   "positions": 1280,
+   "ms": 12.37
+  },
+  {
+   "objects": 16,
+   "positions": 1536,
+   "ms": 13.85
+  },
+  {
+   "objects": 16,
+   "positions": 2048,
+   "ms": 16.78
+  },
+  {
+   "objects": 32,
+   "positions": 512,
+   "ms": 9.82
+  },
+  {
+   "objects": 32,
+   "positions": 1024,
+   "ms": 13.9
+  },
+  {
+   "objects": 32,
+   "positions": 1152,
+   "ms": 14.93
+  },
+  {
+   "objects": 32,
+   "positions": 1280,
+   "ms": 15.92
+  },
+  {
+   "objects": 32,
+   "positions": 1536,
+   "ms": 17.94
+  },
+  {
+   "objects": 32,
+   "positions": 2048,
+   "ms": 22.02
+  },
+  {
+   "objects": 64,
+   "positions": 512,
+   "ms": 17.27
+  },
+  {
+   "objects": 64,
+   "positions": 1024,
+   "ms": 26.56
+  },
+  {
+   "objects": 64,
+   "positions": 1152,
+   "ms": 28.8
+  },
+  {
+   "objects": 64,
+   "positions": 1280,
+   "ms": 31.13
+  },
+  {
+   "objects": 64,
+   "positions": 1536,
+   "ms": 35.75
+  },
+  {
+   "objects": 64,
+   "positions": 2048,
+   "ms": 45.07
+  }
+ ]
+}

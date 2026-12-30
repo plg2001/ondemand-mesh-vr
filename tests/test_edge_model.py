@@ -246,6 +246,20 @@ def test_the_waits_of_a_real_headset_among_simulated_ones_found_again(tmp_path):
     assert in_order["first_s"]["p95"] > 5 * found["model"]["first_s"]["p95"]
 
 
+def test_the_visit_of_a_real_headset_at_other_moments_of_its_session(tmp_path):
+    """It came when the Edge had nobody else: among the same requests of the others, ten seconds earlier, it would have waited more."""
+    edge = em.EdgeModel({1: 0.05, 2: 0.08}, SIX, rows=2, places=4, turns=True, swap_s=(0.001, 0.0))
+    walks = [[(20.0, 60, _tour(("a", 0.0), ("b", 0.3)))], [(0.0, 60, _tour(("d", 0.0), ("e", 0.1)))], [(0.5, 60, _tour(("f", 0.0)))],
+             [(40.0, 60, _tour(("c", 0.0)))]]
+    folder = _session_log(tmp_path / "20261230_100000_wifi", edge, walks, slower=1.0)
+    found = em.beside(edge, folder, others=20)
+    alone, moved = found["model"]["mesh_s"]["p95"], found["elsewhere"]
+    assert moved["moments"] == 20 and moved["objects"] == 20 * 2 and moved["done"] == 40
+    assert moved["mesh_s"]["median"] < alone + 0.1  # most moments are as quiet
+    assert moved["slowest_s"] > 1.5 * alone  # not the first ones, with d, e and f on the way
+    assert "elsewhere" not in em.beside(edge, folder)
+
+
 def test_sessions_with_a_real_headset_from_the_command_line(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(em, "PASS_TIMES", {"Test GPU": _write_passes(tmp_path / "gpu", B1=50.0, B2=80.0)})
     out = tmp_path / "measure"
@@ -257,11 +271,12 @@ def test_sessions_with_a_real_headset_from_the_command_line(tmp_path, monkeypatc
     edge = em.EdgeModel({1: 0.05, 2: 0.08}, SIX, rows=2, places=4)
     one = _session_log(tmp_path / "20261228_100000_wifi", edge, WALKS, slower=1.0)
     two = _session_log(tmp_path / "20261228_110000_wifi", em.replace(edge, turns=True), WALKS, slower=1.0)
-    assert em.main([str(out), "--sessions", str(one), str(two)]) == 0
+    assert em.main([str(out), "--sessions", str(one), str(two), "--others", "5"]) == 0
     result, said = json.loads((out / "sessions.json").read_text("utf-8")), (out / "sessions.md").read_text("utf-8")
     assert [(s["session"], s["turns"]) for s in result["sessions"]] == [(one.name, False), (two.name, True)]
     assert f"| {one.name}, in ordine: server vero |" in said and "| calcolato |" in said and "| calcolato, a turno |" in said
     assert f"| {two.name}, a turno: server vero |" in said and "| calcolato, in ordine |" in said
+    assert said.count("| calcolato, in altri 5 momenti della sessione | 15 |") == 2  # 3 objects each time
     assert not (out / "model.json").exists()  # the hours of visits are not computed again for it
     assert "3 objects" in capsys.readouterr().out
 
@@ -371,6 +386,62 @@ def _write_passes(folder, **ms):
     return folder / "exp2b.json"
 
 
+def test_the_hours_have_passes_as_long_as_those_of_the_measure(tmp_path, monkeypatch):
+    """The server works between a pass and the next too: 1.03 times on the RTX 3090 (README 9.3h). The hours computed are at the pace of
+    the real server, unless another one is asked for."""
+    tour = _tour(("box_01", 0.0), ("lamp_01", 0.0))
+    monkeypatch.setattr(em, "read_tour", lambda folder: tour)
+    monkeypatch.setattr(em, "PASS_TIMES", {"Test GPU": _write_passes(tmp_path / "times", B1=20.0, B2=20.0)})
+    plan = {"room_s": 20, "seed": 0, "warm_s": 1, "window_s": 100, "together": False}
+    passes = {"box_01": 100, "lamp_01": 200}
+    server = em.EdgeModel({1: 0.02, 2: 0.02}, passes, rows=2, places=2).slower(1.5)
+    meta = {"server": {"device_name": "Test GPU", "rows": 2, "max_batch": 2}, "tours": [tour.session], **plan}
+    (tmp_path / "results.json").write_text(json.dumps({"meta": meta}), "utf-8")
+    with (tmp_path / "requests.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, ["run", "measured", "headset", "room", "object", "outcome", "first_s", "mesh_s", "still_s", "paused_ms", "steps",
+                               "tokens"], extrasaction="ignore")
+        w.writeheader()
+        for r in em.compute(server, 1, [tour], **plan)["rows"]:
+            w.writerow({**r, "run": 1, "measured": int(r["measured"]), "steps": passes[r["object"]] + 1, "tokens": ""})
+
+    def longest(*options):
+        assert em.main([str(tmp_path), "--visits", "20", *options]) == 0
+        result = json.loads((tmp_path / "model.json").read_text("utf-8"))
+        return result, result["paces"][0]["runs"][0]["figures"]["mesh_s"]["p95"], (tmp_path / "model.md").read_text("utf-8")
+
+    result, mesh_s, said = longest()
+    assert result["slower"] == result["check"][0]["slower"] == pytest.approx(1.5, abs=0.01)
+    assert mesh_s == pytest.approx(200 * 0.03, abs=0.05) and "1,50 volte" in said
+    assert result["others"] == [] and "altre misure" not in said
+    result, mesh_s, said = longest("--others", "4")
+    assert result["others"] == [{"headsets": 1, "measures": 4, "held": {"first": 4, "10": 4, "20": 4, "30": 4}}]
+    assert "| 1 | 4 su 4 | 4 su 4 | 4 su 4 | 4 su 4 |" in said
+    result, mesh_s, said = longest("--slower", "1")
+    assert result["slower"] == 1.0 and mesh_s == pytest.approx(200 * 0.02, abs=0.05) and "1,50 volte" not in said
+    assert em.main([str(tmp_path), "--visits", "20", "--on", "Test GPU", "--rows", "1", "--slower", "1.5"]) == 0  # no measure to take it from
+    assert json.loads((tmp_path / "forecast_test_gpu_1.json").read_text("utf-8"))["slower"] == 1.5
+
+
+def test_in_how_many_other_measures_the_edge_would_hold_as_many():
+    """In a few minutes it is chance how many headsets enter a room together: the same measure at other moments, computed."""
+    plan = dict(room_s=20.0, warm_s=5.0, window_s=60.0, together=False)
+    edge, tours = em.EdgeModel({1: 0.1}, {"a": 40}, rows=1, places=2), [_tour(("a", 0.0))]  # a mesh takes 4 s, one at a time
+    alone, some, many = (em.other_measures(edge, count, tours, plan, range(10, 30)) for count in (1, 3, 12))
+    assert alone == {"headsets": 1, "measures": 20, "held": {"first": 20, "10": 20, "20": 20, "30": 20}}
+    assert 0 < some["held"]["10"] < 20 and many["held"]["10"] == 0
+    shares = [hs.figures(em.compute(edge, 3, tours, seed=seed, **plan)["rows"], 60.0)["in_time"]["10"] for seed in range(10, 30)]
+    assert some["held"]["10"] == sum(share >= hs.SHARE for share in shares)
+
+
+def test_every_size_of_a_pass_was_timed_on_the_gpus_the_servers_ran_on():
+    """What the calculation starts from is measured, for as many objects as the server has a graph for."""
+    sizes = {**em.SIZES, "NVIDIA GeForce RTX 3090": (512, 1024, 1152, 1280, 1536, 2048)}  # as its server says since 29 December
+    for gpu, path in em.PASS_TIMES.items():
+        most = max(objects for objects, _ in em.timed(path))
+        assert most == (64 if "3090" in gpu else 8)
+        assert set(em.timed(path)) >= {(objects, size) for objects in em.GRAPHS if objects <= most for size in sizes[gpu]}
+
+
 def test_a_measure_too_short_to_finish_some_object_says_which(tmp_path, monkeypatch, capsys):
     """How many passes an object takes is known only from a mesh of it."""
     tour = _tour(("box_01", 0.0), ("laptop_01", 0.2))
@@ -436,8 +507,9 @@ def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
     assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
     result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
     assert result["swap_s"] == [0.004, 0.00002] and "misurato" in said and "stimato" not in said
-    # and one that has been seen to take longer over the longest sequences
-    monkeypatch.setitem(em.STRETCH, "Test GPU", {1536: 1.4})
+    # and one whose passes were timed over the longest sequences too
+    slow.write_text(json.dumps({"passes": [{"objects": n, "positions": p, "ms": ms} for n in (1, 2) for p, ms in ((1024, 20.0), (1536, 28.0))]}),
+                    "utf-8")
     assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
     result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
     assert result["stretch"] == {"1536": {"1": 1.4, "2": 1.4}} and "1536 posizioni" in said and "1,4" in said and "interpolat" not in said

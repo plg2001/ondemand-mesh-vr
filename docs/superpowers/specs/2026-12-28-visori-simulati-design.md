@@ -101,6 +101,8 @@ leggere solo il visore vero. I simulati si riconoscono dallo `User-Agent` (`sim-
 modo diverso. Il riepilogo mette vicine le attese del Quest e quelle dei simulati nella stessa sessione, contando solo i
 secondi in cui il Quest aspetta, e dice quanti simulati intanto chiedevano oggetti: chi ha già tutta la sua stanza tace, come
 farebbe una persona. I simulati non finiscono mai: la sessione finisce quando il Quest ha le sue mesh, e il pannello lo dice.
+In queste sessioni il server non misura l'accuratezza (`--no-quality`, lo aggiunge `quest.py`), come nelle misure: 0,1 s di
+processore per mesh, con decine di visori, toglierebbe tempo ai passaggi.
 
 Nell'app non cambia niente: nessuna nuova APK.
 
@@ -134,5 +136,7 @@ Nell'app non cambia niente: nessuna nuova APK.
 5. Documenti.
 
 La sessione con il Quest indossato è stata fatta lo stesso giorno (README 9.3g); la stessa misura sulla RTX 3090 l'ha
-fatta l'utente (README 9.3h): 40 visori con ogni mesh entro 10 s. Per quel PC il motore registra anche passaggi da 16, 32 e 64 righe, altrimenti con `--batch 32` un gruppo di 9
-oggetti costerebbe come uno di 32.
+fatta l'utente (README 9.3h): 40 visori con ogni mesh entro 10 s, e 60 il giorno dopo, con 32 posti e i passaggi su
+misura. Il 30 dicembre il Quest indossato in mezzo a 59 simulati su quel PC: la mesh più lenta dopo 4,3 s, le stesse
+attese dei simulati negli stessi secondi. Per quel PC il motore registra anche passaggi da 16, 32 e 64 righe, altrimenti
+con `--batch 32` un gruppo di 9 oggetti costerebbe come uno di 32.
