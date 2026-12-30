@@ -51,6 +51,32 @@ static class SelfTest
             keys.ClickKey("gpu");
             Expect(keys.Value == "gpu", "an unlocked switch ignored a click");
         });
+        Add("numberfield_keys_writing_and_words", _ =>
+        {
+            Theme.Init(96);
+            var n = new NumberField(0, 64, 0, 150, 5, "dopo {0} s", "mai");
+            int changes = 0;
+            n.ValueChanged += (s, e) => changes++;
+            void Mouse(string what, int x) => typeof(NumberField).GetMethod(what, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(n, new object[] { new System.Windows.Forms.MouseEventArgs(System.Windows.Forms.MouseButtons.Left, 1, x, 10, 0) });
+            void Click(int x) { Mouse("OnMouseDown", x); Mouse("OnMouseUp", x); }
+            Expect(n.Shown == "mai" && n.Box.Text == "mai", n.Box.Text);
+            Click(3);
+            Expect(n.Value == 0 && changes == 0, "below the least");
+            Click(147);
+            Expect(n.Value == 5 && n.Box.Text == "dopo 5 s" && changes == 1, $"{n.Value} «{n.Box.Text}» {changes}");
+            n.Value = 7;
+            Click(147);
+            Expect(n.Value == 10, $"the next multiple of the step, not {n.Value}");
+            n.Value = 7;
+            Click(3);
+            Expect(n.Value == 5, $"the multiple before, not {n.Value}");
+            n.Value = 1000;
+            Expect(n.Value == 64, $"{n.Value}: over the most");
+            Expect(n.Write("12") && n.Value == 12 && !n.Write("") && !n.Write("65") && !n.Write("-1") && !n.Write("a") && n.Value == 12, $"{n.Value}");
+            var half = new NumberField(0, 600, 2, 116, 0.5m, "s", decimals: 1);
+            Expect(half.Write("2,5") && half.Value == 2.5m && half.Write("3.5") && half.Value == 3.5m, $"{half.Value}: comma and point");
+        });
         Add("stripchart_keeps_the_window", _ =>
         {
             var chart = new StripChart(180, 1);

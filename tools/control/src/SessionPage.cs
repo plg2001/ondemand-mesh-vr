@@ -89,13 +89,14 @@ sealed class SessionPage : Page
     // the options, the forecast
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
-    NumericUpDown nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff, nOthers;
-    KeySwitch keyEdgePc, keyEncoder, keyOther, keyMethod, keyEncoding, keyEncoderOn, keySplitLink, keySplitPc;
+    NumberField nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff, nOthers;
+    KeySwitch keyEdgePc, keyBatch, keyTurns, keyReserve, keyEncoder, keyOther, keyMethod, keyEncoding, keyEncoderOn, keySplitLink, keySplitPc;
     Label lblEncoder, lblPackage, lblServer;
-    CheckBox chkSpeculator, chkUnseen, chkBatch, chkTurns, chkReserve, chkEdgeOff, chkFaces, chkQuality, chkSave;
+    CheckBox chkSpeculator, chkUnseen, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
-    TextBox tbExtra, tbLabel, tbRemote, tbSplitRemote;
-    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowOthers, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
+    TextField tbExtra, tbLabel, tbRemote, tbSplitRemote;
+    Label lblUpTo;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowTurns, rowEdgeOff, rowReserve, rowOthers, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
     ForecastView forecast;
@@ -235,10 +236,10 @@ sealed class SessionPage : Page
         // options and forecast on the right
         side = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet, Padding = Theme.P(22, 12, 22, 6) };
         before = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Sheet };
-        tbLabel = Make.Text(240);
+        tbLabel = new TextField(270);
         tbLabel.TextChanged += (s, e) => { if (loading) return; choices.Label = tbLabel.Text; Save(); };
-        tips.SetToolTip(tbLabel, "Il nome di questa misura: finisce nella sessione, nel suo riassunto e in misure.csv.");
-        var options = Make.Stack(Make.Label("Opzioni", Theme.Name, Theme.Ink), Make.Row(Make.Inline("Etichetta"), tbLabel),
+        tips.SetToolTip(tbLabel.Box, "Il nome di questa misura: finisce nella sessione, nel suo riassunto e in misure.csv.");
+        var options = Make.Stack(Make.Label("Opzioni", Theme.Name, Theme.Ink), OptionRow("Etichetta", tbLabel),
                                  BuildHeadsetOptions(), BuildEdgeOptions());
         options.Dock = DockStyle.Top;
         options.Controls[0].Margin = new Padding(0, 0, 0, Theme.S(8));
@@ -275,14 +276,30 @@ sealed class SessionPage : Page
         if (roomColumn.Width != width) roomColumn.Width = width;
     }
 
+    /// <summary>A caption and its controls, all centred on the height of the keys and the fields.</summary>
     Control OptionRow(string caption, params Control[] controls)
     {
+        bool tall = controls.Any(c => c is KeySwitch || c is Field);
         var label = Make.Label(caption, Theme.Ui, Theme.Muted);
         label.AutoSize = false;
-        label.Size = new Size(Theme.S(84), Theme.S(22));
-        label.Margin = new Padding(0, controls.Any(c => c is KeySwitch) ? Theme.S(5) : Theme.S(4), 0, 0);
+        label.Size = new Size(Theme.S(104), tall ? Field.Tall : Theme.S(22));
+        label.TextAlign = tall ? ContentAlignment.MiddleLeft : ContentAlignment.TopLeft;
+        label.Margin = new Padding(0, tall ? 0 : Theme.S(4), 0, 0);
+        foreach (var c in controls)
+        {
+            if (c is Field field) field.Box.AccessibleName = caption;
+            else if (tall && c is not KeySwitch)
+                c.Margin = new Padding(c.Margin.Left, Math.Max(0, (Field.Tall - (c.AutoSize ? c.PreferredSize.Height : c.Height)) / 2), c.Margin.Right, 0);
+        }
         var row = Make.Row(new Control[] { label }.Concat(controls).ToArray());
         row.Margin = new Padding(0, 0, 0, Theme.S(5));
+        return row;
+    }
+
+    /// <summary>The first row of another group: some space above it.</summary>
+    static Control Apart(Control row)
+    {
+        row.Margin = new Padding(0, Theme.S(9), 0, row.Margin.Bottom);
         return row;
     }
 
@@ -303,8 +320,8 @@ sealed class SessionPage : Page
 
     Control BuildHeadsetOptions()
     {
-        nOdBudget = Make.Number(10, 7200, 300, 60);
-        nOdTokens = Make.Number(100, 10083, 4000, 66);
+        nOdBudget = new NumberField(10, 7200, 300, 116, 30, "s");
+        nOdTokens = new NumberField(100, 10083, 4000, 140, 100, "token");
         keyEncoder = new KeySwitch(Encoders) { Compact = true };
         chkSpeculator = Make.Check("speculatore", true);
         chkUnseen = Make.Check("anche senza guardarli", true);
@@ -323,12 +340,12 @@ sealed class SessionPage : Page
         tips.SetToolTip(keyEncoderOn, "Dove gira l'encoder sul visore. Scegliendo il modello si mette dove è più veloce.");
         optHeadset = Make.Stack(
             rowEncoding, rowSplitPc, rowSplitLink,
-            OptionRow("Limiti", nOdBudget, Unit("s"), nOdTokens, Unit("token")),
+            OptionRow("Limite per mesh", nOdBudget, nOdTokens),
             rowEncoder,
             OptionRow("", chkSpeculator, chkUnseen),
             OptionRow("Pacchetto", lblPackage));
-        tips.SetToolTip(nOdBudget, "Rinuncia a una mesh dopo questi secondi.");
-        tips.SetToolTip(nOdTokens, "Token al massimo per una mesh (la cache cresce di 0,19 MB a token).");
+        tips.SetToolTip(nOdBudget.Box, "Rinuncia a una mesh dopo questi secondi.");
+        tips.SetToolTip(nOdTokens.Box, "Token al massimo per una mesh (la cache cresce di 0,19 MB a token).");
         tips.SetToolTip(chkSpeculator, "Lo speculatore di MeshPad indovina y e z di ogni vertice insieme alla x: circa 2,7 token per passo invece di 1.");
         tips.SetToolTip(chkUnseen, "--all-objects: l'app li genera tutti uno dopo l'altro, ovunque guardi il visore; " +
                                    "spento: solo quelli inquadrati, come nella tesi.");
@@ -345,13 +362,12 @@ sealed class SessionPage : Page
 
     /// <summary>«Server»: where the Edge runs and how to reach the other PC. The same choice with «Server Edge» and with
     /// «Visore da solo» when the Edge encodes: ShowChoices keeps the two rows alike.</summary>
-    Control EdgePcRow(out KeySwitch key, out TextBox address)
+    Control EdgePcRow(out KeySwitch key, out TextField address)
     {
         var pc = new KeySwitch(EdgePcs) { Compact = true };
-        var host = Make.Text(230, "", "utente@indirizzo:/cartella");
-        host.Margin = new Padding(Theme.S(8), Theme.S(3), 0, 0);
+        var host = new TextField(224, "utente@indirizzo:/cartella");
         tips.SetToolTip(pc, "Dove gira il server Edge: qui, oppure in Docker su un altro PC raggiunto con SSH (python -m edge.remote).");
-        tips.SetToolTip(host, "L'altro PC e la cartella del progetto là, per esempio utente@10.0.0.5:/home/utente/ondemand-mesh-vr.");
+        tips.SetToolTip(host.Box, "L'altro PC e la cartella del progetto là, per esempio utente@10.0.0.5:/home/utente/ondemand-mesh-vr.");
         pc.Changed += v => Choose(() => choices.RemoteOn = v == "remote");
         host.TextChanged += (s, e) => Choose(() => choices.RemoteHost = host.Text);
         key = pc;
@@ -365,53 +381,53 @@ sealed class SessionPage : Page
         keyMethod = new KeySwitch(Methods) { Compact = true };
         chkFaces = Make.Check("riduci a");
         chkFaces.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
-        nFaces = Make.Number(50, 200000, 1000, 70);
-        nDelay = Make.Number(0, 600, 2, 56, 1);
-        nBudget = Make.Number(10, 7200, 300, 60);
-        nTokens = Make.Number(0, 100000, 0, 66);
-        chkBatch = Make.Check("fino a");
-        chkBatch.Margin = new Padding(0, Theme.S(4), Theme.S(4), 0);
-        nBatch = Make.Number(1, 64, 3, 46);
-        chkTurns = Make.Check("a turno", true);
-        chkTurns.Margin = new Padding(Theme.S(8), Theme.S(4), 0, 0);
+        nFaces = new NumberField(50, 200000, 1000, 150, 100, "triangoli");
+        nDelay = new NumberField(0, 600, 2, 116, 0.5m, "s", decimals: 1);
+        nBudget = new NumberField(10, 7200, 300, 116, 30, "s");
+        nTokens = new NumberField(0, 100000, 0, 150, 100, "token", "token illimitati");
+        keyBatch = new KeySwitch(new Choice("on", "Insieme"), new Choice("off", "Uno alla volta")) { Compact = true };
+        lblUpTo = Unit("fino a");
+        lblUpTo.Margin = new Padding(Theme.S(4), 0, Theme.S(8), 0);
+        nBatch = new NumberField(1, 64, 3, 96);
+        keyTurns = new KeySwitch(new Choice("on", "Iniziano subito"), new Choice("off", "Aspettano un posto")) { Compact = true };
         lblServer = Make.Label("", Theme.Ui, Theme.Go, 420);
         lblServer.Margin = new Padding(0, 0, 0, Theme.S(6));
         var rowEdgePc = EdgePcRow(out keyEdgePc, out tbRemote);
         rowOther = OptionRow("Altro", keyOther);
         rowMethod = OptionRow("Metodo", keyMethod);
-        rowFaces = OptionRow("", chkFaces, nFaces, Unit("triangoli"));
-        rowDelay = OptionRow("Attesa", nDelay, Unit("s"));
-        rowLimits = OptionRow("Limiti", Unit("rinuncia dopo"), nBudget, Unit("s"), Unit("max"), nTokens, Unit("token"));
-        rowBatch = OptionRow("Insieme", chkBatch, nBatch, Unit("oggetti"), chkTurns);
-        chkReserve = Make.Check("sul visore", true);
-        chkEdgeOff = Make.Check("spegni l'Edge dopo");
-        foreach (var c in new[] { chkReserve, chkEdgeOff }) c.Margin = new Padding(0, Theme.S(4), Theme.S(8), 0);
-        nEdgeOff = Make.Number(1, 600, 10, 46);
-        rowReserve = OptionRow("Riserva", chkReserve, chkEdgeOff, nEdgeOff, Unit("s"));
-        nOthers = Make.Number(0, 64, 0, 46);
-        rowOthers = OptionRow("Altri visori", nOthers, Unit("simulati"));
-        tips.SetToolTip(nOthers, "--simulated N: altri visori chiedono gli stessi oggetti allo stesso Edge, con i tempi delle sessioni registrate. " +
+        rowFaces = OptionRow("", chkFaces, nFaces);
+        rowDelay = OptionRow("Attesa", nDelay);
+        rowLimits = OptionRow("Limite per mesh", nBudget, nTokens);
+        rowBatch = OptionRow("Oggetti", keyBatch, lblUpTo, nBatch);
+        rowTurns = OptionRow("Quelli in più", keyTurns);
+        keyReserve = new KeySwitch(new Choice("on", "Continua il visore"), new Choice("off", "Si aspetta")) { Compact = true };
+        rowReserve = OptionRow("Se cade l'Edge", keyReserve);
+        nOthers = new NumberField(0, 64, 0, 150, 1, "simulati", "nessuno");
+        rowOthers = Apart(OptionRow("Altri visori", nOthers));
+        nEdgeOff = new NumberField(0, 600, 0, 150, 5, "dopo {0} s", "mai");
+        rowEdgeOff = OptionRow("Spegni l'Edge", nEdgeOff);
+        tips.SetToolTip(nOthers.Box, "--simulated N: altri visori chiedono gli stessi oggetti allo stesso Edge, con i tempi delle sessioni registrate. " +
                                  "L'app si apre quando sono già al lavoro.");
-        tips.SetToolTip(chkReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB, con MeshPad 0,7).");
-        tips.SetToolTip(chkEdgeOff, "--edge-off-after: il server viene chiuso davvero, tanti secondi dopo la prima richiesta. Vale solo per la prossima sessione.");
-        tips.SetToolTip(nTokens, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
-        tips.SetToolTip(chkBatch, "--batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per tutti. " +
-                                  "Spento: un oggetto alla volta.");
-        tips.SetToolTip(chkTurns, "Con più oggetti di così: chi arriva ha subito il primo pezzo, al posto di un altro che riprende dopo. " +
-                                  "Spento (--no-turns, solo per la prossima sessione): aspetta che un altro sia finito.");
+        tips.SetToolTip(keyReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB, con MeshPad 0,7).");
+        tips.SetToolTip(nEdgeOff.Box, "--edge-off-after: il server viene chiuso davvero, tanti secondi dopo la prima richiesta. Vale solo per la prossima sessione.");
+        tips.SetToolTip(nBudget.Box, "Rinuncia a una mesh dopo questi secondi.");
+        tips.SetToolTip(nTokens.Box, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
+        tips.SetToolTip(keyBatch, "--batch N: gli oggetti in vista sono generati insieme, un solo passaggio del decoder per tutti.");
+        tips.SetToolTip(keyTurns, "Quando gli oggetti chiesti sono più dei posti. Iniziano subito: il primo pezzo arriva subito, al posto di un altro " +
+                                  "oggetto che si ferma e riprende dopo. Aspettano un posto (--no-turns): cominciano quando un altro è finito.");
         tips.SetToolTip(keyOther, "TreeMeshGPT (dai punti), un metodo classico con Open3D (decimi di secondo) o il finto " +
                                   "(l'involucro convesso dopo l'attesa scelta, per provare l'app).");
 
         lnkAdvanced = new Disclosure("Avanzate");
         lnkAdvanced.Margin = new Padding(0, Theme.S(2), 0, Theme.S(2));
         lnkAdvanced.Click += (s, e) => ToggleAdvanced(!advanced.Visible);
-        nPort = Make.Number(1024, 65535, 8000, 66);
+        nPort = new NumberField(1024, 65535, 8000, 116);
         cbDevice = Make.Combo(66, "auto", "cuda", "cpu");
         cbEdgePrecision = Make.Combo(88, "auto", "fp32", "fp16", "bf16", "fp16-full", "bf16-full");
         cbVariant = Make.Combo(104);
         chkQuality = Make.Check("misura l'accuratezza", true);
         chkSave = Make.Check("salva le mesh");
-        tbExtra = Make.Text(196, "", "altre opzioni di edge.server");
+        tbExtra = new TextField(196, "altre opzioni di edge.server");
         var copy = new FlatButton("Copia il comando", Look.Link);
         var docs = new FlatButton("API", Look.Link);
         copy.Click += (s, e) => Clipboard.SetText(Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(ServerLine())));
@@ -419,14 +435,14 @@ sealed class SessionPage : Page
         copy.MouseEnter += (s, e) => tips.SetToolTip(copy, Cmd.Join(new[] { @".venv\Scripts\python.exe" }.Concat(ServerLine())));
         tips.SetToolTip(docs, "Documentazione interattiva delle API del server (/docs), nel browser.");
         tips.SetToolTip(chkSave, @"--save-meshes benchmarks\results\edge_meshes (solo il server avviato da solo: una sessione salva le sue)");
-        tips.SetToolTip(tbExtra, "Opzioni in più per python -m edge.server, per esempio --scene altra_scena.");
+        tips.SetToolTip(tbExtra.Box, "Opzioni in più per python -m edge.server, per esempio --scene altra_scena.");
         advanced = Make.Stack(
             OptionRow("Porta", nPort, Unit("dispositivo"), cbDevice),
             OptionRow("Precisione", cbEdgePrecision, Unit("variante"), cbVariant),
             OptionRow("", chkQuality, chkSave),
             OptionRow("", tbExtra, copy, docs));
         advanced.Visible = false;
-        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowReserve, rowOthers, lnkAdvanced, advanced);
+        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowTurns, rowReserve, rowOthers, rowEdgeOff, lnkAdvanced, advanced);
 
         keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
         keyMethod.Changed += v => Choose(() => choices.Method = v);
@@ -435,12 +451,11 @@ sealed class SessionPage : Page
         nDelay.ValueChanged += (s, e) => Choose(() => choices.MockDelay = nDelay.Value);
         nBudget.ValueChanged += (s, e) => Choose(() => choices.EdgeBudget = nBudget.Value);
         nTokens.ValueChanged += (s, e) => Choose(() => choices.EdgeTokens = nTokens.Value);
-        chkBatch.CheckedChanged += (s, e) => Choose(() => choices.BatchOn = chkBatch.Checked);
-        chkTurns.CheckedChanged += (s, e) => Choose(() => choices.Turns = chkTurns.Checked);
-        chkReserve.CheckedChanged += (s, e) => Choose(() => choices.ReserveOn = chkReserve.Checked);
-        chkEdgeOff.CheckedChanged += (s, e) => Choose(() => choices.EdgeOffOn = chkEdgeOff.Checked);
-        nEdgeOff.ValueChanged += (s, e) => Choose(() => { choices.EdgeOffAfter = nEdgeOff.Value; if (!loading) chkEdgeOff.Checked = true; });
-        nBatch.ValueChanged += (s, e) => Choose(() => { choices.Batch = nBatch.Value; if (!loading) chkBatch.Checked = true; });
+        keyBatch.Changed += v => Choose(() => choices.BatchOn = v == "on");
+        keyTurns.Changed += v => Choose(() => choices.Turns = v == "on");
+        keyReserve.Changed += v => Choose(() => choices.ReserveOn = v == "on");
+        nEdgeOff.ValueChanged += (s, e) => Choose(() => { choices.EdgeOffOn = nEdgeOff.Value > 0; if (choices.EdgeOffOn) choices.EdgeOffAfter = nEdgeOff.Value; });
+        nBatch.ValueChanged += (s, e) => Choose(() => choices.Batch = nBatch.Value);
         nOthers.ValueChanged += (s, e) => Choose(() => choices.Others = nOthers.Value);
         nPort.ValueChanged += (s, e) => Choose(() => { choices.Port = nPort.Value; App.Runner.UsePort((int)nPort.Value); });
         cbDevice.SelectedIndexChanged += (s, e) => Choose(() => choices.Device = cbDevice.SelectedItem?.ToString() ?? "auto");
@@ -526,7 +541,7 @@ sealed class SessionPage : Page
         return new HashSet<string>(known.Count > 0 ? known : allIds);
     }
 
-    static decimal Clamp(NumericUpDown n, decimal v) => Math.Max(n.Minimum, Math.Min(n.Maximum, v));
+    static decimal Clamp(NumberField n, decimal v) => Math.Max(n.Minimum, Math.Min(n.Maximum, v));
 
     static void SelectText(ComboBox combo, string value)
     {
@@ -563,11 +578,11 @@ sealed class SessionPage : Page
             nDelay.Value = Clamp(nDelay, choices.MockDelay);
             nBudget.Value = Clamp(nBudget, choices.EdgeBudget);
             nTokens.Value = Clamp(nTokens, choices.EdgeTokens);
-            chkBatch.Checked = choices.BatchOn;
+            keyBatch.Value = choices.BatchOn ? "on" : "off";
             nBatch.Value = Clamp(nBatch, choices.Batch);
             keyEncoding.Value = choices.SplitOn ? "edge" : "headset";
             keySplitLink.Value = choices.SessionLink;
-            chkReserve.Checked = choices.ReserveOn;
+            keyReserve.Value = choices.ReserveOn ? "on" : "off";
             nPort.Value = Clamp(nPort, choices.Port);
             SelectText(cbDevice, choices.Device);
             SelectText(cbEdgePrecision, choices.EdgePrecision);
@@ -627,7 +642,7 @@ sealed class SessionPage : Page
         if (App.IsRunning(ConsoleKind.Session) || !ObjectsChosen()) return;
         Save();
         var started = choices.Clone();
-        chkEdgeOff.Checked = choices.EdgeOffOn = false;  // a planned outage is for this session only
+        nEdgeOff.Value = 0;  // a planned outage is for this session only
         await App.Runner.StartSession(started);
     }
 
@@ -790,9 +805,10 @@ sealed class SessionPage : Page
         bool was = loading;
         loading = true;
         keyModel.Value = headset ? choices.HeadsetModel : other != null ? "other" : choices.EdgeModel;
-        chkBatch.Checked = choices.BatchOn;  // the model's own
+        keyBatch.Value = choices.BatchOn ? "on" : "off";  // the model's own
         nBatch.Value = Clamp(nBatch, choices.Batch);
-        chkReserve.Checked = choices.ReserveOn;
+        keyTurns.Value = choices.Turns ? "on" : "off";
+        keyReserve.Value = choices.ReserveOn ? "on" : "off";
         loading = was;
         fieldCompute.Shown = headset;
         fieldLink.Shown = !headset;
@@ -816,8 +832,9 @@ sealed class SessionPage : Page
         rowDelay.Visible = choices.EdgeBackend == "mock";
         rowLimits.Visible = choices.EdgeBackend == "model";
         rowBatch.Visible = choices.CanBatch;
-        chkTurns.Visible = choices.CanTakeTurns;
-        rowReserve.Visible = choices.CanReserve;
+        lblUpTo.Visible = nBatch.Visible = choices.BatchOn;
+        rowTurns.Visible = choices.CanTakeTurns;
+        rowReserve.Visible = rowEdgeOff.Visible = choices.CanReserve;
         rowOthers.Visible = choices.CanHaveOthers;
         rowEncoding.Visible = choices.CanSplit;
         rowSplitPc.Visible = rowSplitLink.Visible = choices.Splitting;
@@ -832,9 +849,7 @@ sealed class SessionPage : Page
             host.Visible = choices.RemoteOn;
         }
         loading = was;
-        nEdgeOff.Enabled = chkEdgeOff.Checked;
         nFaces.Enabled = chkFaces.Checked;
-        nBatch.Enabled = chkBatch.Checked;
         FillVariants();
         cbDevice.Enabled = cbEdgePrecision.Enabled = cbVariant.Enabled = choices.EdgeBackend == "model";
 
@@ -1604,17 +1619,17 @@ sealed class SessionPage : Page
             int columns = y + Rows.Count * tall + totalHeight <= Height ? 1 : 2;
             int perColumn = (Rows.Count + columns - 1) / columns;
             int rowHeight = Math.Max(Theme.S(17), Math.Min(tall, (Height - y - totalHeight) / perColumn));  // closer with every option open
+            bool fit = y + perColumn * rowHeight + totalHeight <= Height;  // else the total alone, never some of the objects
             int gap = Theme.S(24), columnWidth = (Width - gap * (columns - 1)) / columns;
             double max = Rows.Max(r => r.Seconds ?? 0);
             var nameWidth = Math.Min(Theme.S(120), columnWidth / 3);
             string Value(double? s) => s is double v ? Seconds(v) : "–";
             var valueWidth = Rows.Select(r => Value(r.Seconds)).Append("000,0 s")  // "2:08 min" is wider: it was cut to "2:08 ..."
                 .Max(t => TextRenderer.MeasureText(t, Theme.Strong, Size.Empty, TextFormatFlags.NoPadding).Width);
-            for (int i = 0; i < Rows.Count; i++)
+            for (int i = 0; fit && i < Rows.Count; i++)
             {
                 int column = i / perColumn, row = i % perColumn;
                 int x = column * (columnWidth + gap), top = y + row * rowHeight;
-                if (top + rowHeight > Height - totalHeight) break;
                 var (name, seconds) = Rows[i];
                 var middle = TextFormatFlags.NoPadding | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
                 TextRenderer.DrawText(g, name, Theme.Ui, new Rectangle(x, top, nameWidth, rowHeight), Theme.Ink, Theme.Sheet, middle);
@@ -1630,7 +1645,7 @@ sealed class SessionPage : Page
             }
             var known = Rows.Where(r => r.Seconds.HasValue).ToList();
             if (known.Count == 0) return;
-            int totalTop = y + perColumn * rowHeight + Theme.S(6);
+            int totalTop = fit ? y + perColumn * rowHeight + Theme.S(6) : y;
             using (var rule = new Pen(Theme.RuleSoft)) g.DrawLine(rule, 0, totalTop, Width, totalTop);
             var total = Total ?? known.Sum(r => r.Seconds.Value);
             var label = known.Count == Rows.Count ? "in tutto" : $"in tutto, {known.Count} di {Rows.Count}";

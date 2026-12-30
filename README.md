@@ -592,11 +592,11 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   MeshAnything V2; on the Edge also «Altro…»: TreeMeshGPT, a classical method, the mock) and «Calcolo» (headset: CPU
   or GPU, fp32 or fp16) or «Collegamento» (Edge: Wi-Fi, USB cable, the Unity simulator on this PC). On the left **the
   room seen from above**, with each object drawn from its own points: a click chooses an object or leaves it out
-  («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: limits in seconds and
+  («tutti», «nessuno»), the chosen ones in ink. On the right the options of the place (headset: «Limite per mesh» in seconds and
   tokens, for MeshPad and MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
-  `--all-objects`, the package on the PC and on the headset; Edge: give up after N s, maximum tokens, «insieme fino a N»
-  for MeshPad, MeshInPainting and MeshAnything V2 = `--batch N` (on with 8 for the last two), «a turno» for MeshInPainting (on;
-  off = `--no-turns`, 9.3g; back on when the window is closed), «Altri visori» = `--simulated N`:
+  `--all-objects`, the package on the PC and on the headset; Edge: «Limite per mesh» in seconds and tokens, «Oggetti» «Insieme» fino a N or «Uno alla volta»
+  for MeshPad, MeshInPainting and MeshAnything V2 = `--batch N` (on with 8 for the last two), «Quelli in più» for MeshInPainting: «Iniziano subito» or
+  «Aspettano un posto» (= `--no-turns`, 9.3g; back to the first when the window is closed), «Se cade l'Edge»: «Continua il visore» (= `--reserve`, 9.3c) or «Si aspetta», «Spegni l'Edge» = `--edge-off-after`, «Altri visori» = `--simulated N`:
   simulated headsets that share the Edge with the real one (9.3f; back to 0 when the window is closed), the method of the classical
   reconstruction, the mock's wait, «Server» = this PC or another one through SSH (section 7, way 3), and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
   server options, «Copia il comando», «API») and the **forecast**: for each chosen object the time of the last saved
@@ -880,7 +880,7 @@ and replays each pass from a CUDA graph, with MeshInPainting `spec_long`'s on-de
 **exactly the tokens of the headset** (`MeshInPaintingReference`), alone or together.
 
 - **Server**: `python -m edge.server --backend model --model meshinpainting --batch 8` (EdgeControl: Sessione, «Server
-  Edge», MeshInPainting: «Insieme fino a 8 oggetti» is on by default for this model, 32 with «PC remoto»: 9.3h). Without `--batch` the server is as
+  Edge», MeshInPainting: «Oggetti»: «Insieme» fino a 8 is on by default for this model, 32 with «PC remoto»: 9.3h). Without `--batch` the server is as
   before. The engine uses the `spec_long` package (written at start if missing; `--variant ss_ctrl` is refused with
   `--batch`), as many rows as the GPU memory holds (fewer than N if other programs fill it: the log says so) and the
   RADIO encoder on the CPU, each sketch encoded once. The app keeps up to `max_batch` requests open.
@@ -966,8 +966,8 @@ middle, the headset goes on from the tokens it has received, and it makes the ob
   343 MB, MeshPad 709 MB, once) and writes the settings (a PC without the package, its checkpoints on another disk, uses the
   copy the headset already has: here and with the model on the headset; when the headset has none either, the session goes on
   without the reserve); `--edge-off-after S` kills the server S seconds
-  after the first request, `--edge-back-after S` starts it again later. EdgeControl: Sessione, «Riserva» (with MeshInPainting
-  or MeshPad and «Insieme»; on by default), «spegni l'Edge dopo» (for that session only). The app writes
+  after the first request, `--edge-back-after S` starts it again later. EdgeControl: Sessione, «Se cade l'Edge»: «Continua il visore» (with MeshInPainting
+  or MeshPad and «Insieme»; on by default), «Spegni l'Edge» (for that session only). The app writes
   `reserve_events.csv`: for each object the tokens made by each side, the silence, the wait for its turn, the time to go on.
   The summary has a section on it, and Risultati says which meshes the headset made.
 - **Checks**: from any pass of another's generation the same tokens follow (`tests/test_passes.py` on a tiny model; the
@@ -1184,7 +1184,7 @@ nothing appears until somebody else's mesh is finished, although one pass, 50 ms
 - **The headset** may keep open twice as many requests as there are places (`max_batch`, 16), so the whole room is known to the
   server, which decides the order. The app reads that number already: no new APK. While an object is paused its stream
   says `{"wait": n}` every second, as when it waits in the queue.
-- **`--no-turns`** (EdgeControl: «a turno») is the server as before, to compare: a session with the Quest among simulated headsets
+- **`--no-turns`** (EdgeControl: «Quelli in più», «Aspettano un posto») is the server as before, to compare: a session with the Quest among simulated headsets
   can be made once with each. `/health`: `turns`, `rows`, `paused`; the log: `pauses`, `paused_ms` (part of `queue_ms`).
 
 **Measured on the GT 1030**: the headsets of 9.3f again, at the same instants (`benchmarks/results/visori_gt1030_turni_20261228`).

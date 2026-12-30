@@ -648,13 +648,6 @@ static class Make
         return combo;
     }
 
-    public static NumericUpDown Number(decimal min, decimal max, decimal value, int width = 64, int decimals = 0) => new NumericUpDown
-    {
-        Minimum = min, Maximum = max, Value = Math.Max(min, Math.Min(max, value)), DecimalPlaces = decimals,
-        Width = Theme.S(width), Font = Theme.Ui, Margin = new Padding(0, Theme.S(1), Theme.S(6), Theme.S(3)),
-        TextAlign = HorizontalAlignment.Right,
-    };
-
     public static TextBox Text(int width, string value = "", string cue = null)
     {
         var box = new TextBox { Width = Theme.S(width), Text = value, Font = Theme.Ui, Margin = new Padding(0, Theme.S(1), Theme.S(8), Theme.S(3)) };
