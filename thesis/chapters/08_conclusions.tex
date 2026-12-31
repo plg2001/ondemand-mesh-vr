@@ -1,5 +1,34 @@
 % !TEX root = ../main.tex
-\chapter{Conclusions and future work}
+\chapter{Discussion and Conclusions}
 \label{chap:conclusions}
 
-\todo{Summary of the results, limitations, future work.}
+\section{What Limits the Number}
+\begin{notes}
+  \item The passes of the GPU: neither the network, 0.5~Mbit/s for 100 headsets, nor the server's processor, 1.1 cores at most with 120.
+  \item Beyond 93 headsets the RTX~3090 makes fewer meshes than are asked for, and the queue grows for as long as they go on (computed).
+  \item What can be said of another GPU: with the times of its passes, which take minutes to measure, the calculation gives the number.
+  \source{\file{README.md}, section 9.3h; \file{benchmarks/pass_times.py}, \file{benchmarks/edge_model.py}.}
+\end{notes}
+
+\section{When These Numbers Hold}
+\begin{notes}
+  \item One room of 12 objects, one model, two GPUs, visits recorded nearly all by one person (\cref{sec:assumed}). No user study, no
+    energy measured.
+  \item What an Edge holds is a number of rooms: 60 measured, 78 computed. With one person in each they are as many headsets; people who share a
+    room share its meshes (\cref{sec:one-mesh}), if they look at the same objects.
+  \item A room that never changes needs no generation: it can store its meshes.
+\end{notes}
+
+\section{Conclusions}
+\begin{notes}
+  \item The question of \cref{sec:question} and its answer, in the order of the chapters. To be written last.
+\end{notes}
+
+\section{Future Work}
+\label{sec:future}
+\begin{notes}
+  \item Precedence to what is being looked at: the app does not record yet where the head points.
+  \item The headset that helps when the Edge is full: \cref{sec:reserve} has the mechanism, used so far only when the Edge is lost.
+  \item More than one Edge: passing the load to the least busy one, on which the advisor has worked (IEEE TCC, 2022). \todo{Read and cite.}
+  \source{\file{docs/stato_arte_molti_visori.md}.}
+\end{notes}

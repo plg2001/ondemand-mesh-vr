@@ -1,0 +1,36 @@
+% !TEX root = ../main.tex
+\chapter{The First Phase: from Point Clouds to Meshes}
+\label{app:point-clouds}
+
+\section{Three Models and Their Benchmark}
+\begin{notes}
+  \item \mav{} \cite{meshanything2}, \fastmesh{} \cite{fastmesh}, and \tmg{} \cite{treemeshgpt}: the authors' code is never modified, but adapted while
+    it runs (attention, memory while the weights are loaded, frames of the coordinates).
+  \item What was measured: shapes, numbers of points, normals from the file or estimated, times, memory, fidelity.
+  \item The input matters: \mav{} is made for at least 8,192 points with their normals, and the headset sends 2,048 without. On the RTX~3090,
+    with the faces found in the cloud and eight samples per object, the mean F-score of the room goes from 0.46 to 0.69, and its time from
+    551 to 92~s.
+  \source{\file{docs/metodologia_benchmark.md}, \file{docs/risultati_benchmark.md}; \file{README.md}, section 8;
+    \file{benchmarks/results/ubuntu3090_20261217_160112/mav2}, \file{benchmarks/results/quest/20261220_191334_wifi}.}
+\end{notes}
+
+\section{Classical Methods}
+\begin{notes}
+  \item Convex hull, alpha shapes, ball pivoting, and Poisson on the same clouds, with the same measure.
+  \source{\file{benchmarks/classical_baselines.py}; \file{benchmarks/results/classical_20261113_110702/summary.md}.}
+\end{notes}
+
+\section{What a Headset Would Need}
+\begin{notes}
+  \item Memory, time, and energy of the three models on a Quest~2 and a Quest~3S, estimated \cite{roofline} before anything ran on the headset.
+  \item How the estimate compares with what was measured later, for \mav{} and \fastmesh.
+  \source{\file{docs/requisiti_calcolo.md}; \file{benchmarks/estimator.py}.}
+\end{notes}
+
+\section{\mav{} and \fastmesh{} on the Headset}
+\begin{notes}
+  \item \mav: the box in 262~s, four times the time of the Edge with the GT~1030.
+  \item \fastmesh: six objects of six, 97 to 342~s each, with an F-score from 0.52 to 0.68, but at 6 frames per second and with little memory
+    left.
+  \source{\file{README.md}, sections 9.4 and 9.5; \file{docs/tabella_tesi.md}.}
+\end{notes}

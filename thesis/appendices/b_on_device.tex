@@ -1,0 +1,31 @@
+% !TEX root = ../main.tex
+\chapter{Running the Models on the Headset}
+\label{app:on-device}
+
+\section{The Package}
+\begin{notes}
+  \item The weights with their 16-bit values, in files that the app reads one tensor at a time, and a manifest that says how the model is
+    made.
+  \source{\file{README.md}, sections 9.2 and 9.7; \file{models/export_ondevice.py}.}
+\end{notes}
+
+\section{The C\# Code}
+\begin{notes}
+  \item Encoder, decoder, and speculator built with Unity's inference engine, Sentis~2.6. The weights are inputs of the network, so that they
+    are not kept in memory twice; the cache is written in place and grows in blocks of 256 positions.
+  \source{article, \emph{Implementation Details}; \file{unity/OnDemandMeshVR/Assets/Scripts/OnDevice/}.}
+\end{notes}
+
+\section{Our Own Kernels for the GPU}
+\begin{notes}
+  \item Unity's matrix product always computes blocks of 64 rows, and a pass has 3. Ours takes 0.14~ms instead of 3.36.
+  \item The choice of the token and the speculator stay on the GPU, and the passes are queued without waiting for each result.
+  \source{\file{README.md}, section 9.9; \file{GpuDecoder.cs}, \file{GpuEncoder.cs}.}
+\end{notes}
+
+\section{How It Is Checked}
+\begin{notes}
+  \item A PyTorch twin of the C\# code, compared with the original model on one side and with the headset's code on the other: the same tokens.
+  \item The meshes made on the \quest{} against those of the server, triangle by triangle.
+  \source{\file{models/export_ondevice.py}, \file{unity/OnDemandMeshVR/Assets/Editor/OnDeviceSelfTest.cs}.}
+\end{notes}

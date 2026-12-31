@@ -1,0 +1,49 @@
+% !TEX root = ../main.tex
+\chapter{Filling the Passes of the Decoder}
+\label{chap:passes}
+
+\section{A Pass Costs Almost the Same Whatever It Carries}
+\label{sec:pass-cost}
+\begin{notes}
+  \item On the GT~1030 a pass with $n$ objects takes about $27.3 + 3.6\,n$~ms. On the RTX~3090 it takes 10~ms with one object, 11 with 16,
+    14 with 32, 27 with 64.
+  \item Why: however many objects it carries, a pass reads all the weights once and launches about a thousand small operations
+    \cite{roofline}.
+  \item The network hardly matters: everything but the decoder's cache crosses a home Wi-Fi in well under 0.1~s.
+  \item Figure: how long a pass takes, from the article, extended to 64 objects.
+  \source{article, \emph{Where the Time Goes}; \file{benchmarks/results/visori_rtx3090_20261229/headset_passes/passes.json}.}
+\end{notes}
+
+\section{Objects That Join and Leave Between Two Passes}
+\begin{notes}
+  \item A pass has a fixed number of places, one per object. Objects join and leave between two passes, as in the servers of language
+    models \cite{orca}.
+  \item What depends only on the sketch is prepared before anybody asks: an object joins in 5~ms instead of 250.
+  \item The thousand operations of a pass are recorded once and launched with a single call.
+  \source{article, \emph{Fill: a pass engine on the Edge}; \file{models/mesh_wrappers/passes.py}.}
+\end{notes}
+
+\section{The Same Tokens, Alone or Together}
+\label{sec:same-tokens}
+\begin{notes}
+  \item Every object gets the tokens it would get alone: 12 objects of 12, on both GPUs.
+  \item Why it is not obvious: the number of objects in a pass changes the order of the sums \cite{nondeterminism}.
+  \source{article, \emph{The same tokens everywhere}; \file{models/check_passes.py}.}
+\end{notes}
+
+\section{One Headset, Twelve Objects}
+\begin{notes}
+  \item On the GT~1030 the room is ready in 25.5~s instead of 213, with the first piece after 0.14~s (median).
+  \item On the RTX~3090 in 3.7~s, with 12 places, instead of 75. Of those 75, 51 are one object whose text runs away on the old 16-bit
+    server; the other 11 take 23.6.
+  \item With the \quest{} on the Wi-Fi and the GT~1030: 205.9~s one object at a time, 41.1 with the engine, 34.0 with the complete system.
+  \item Tables and figure: the room by arrival pattern, the timeline, the three sessions, from the article.
+  \source{article, \emph{Filling and showing} and \emph{On the headset}.}
+\end{notes}
+
+\section{Other Models in the Same Passes}
+\begin{notes}
+  \item \meshpad: the six objects of the inner circle decoded in 40~s instead of 102, on the GT~1030.
+  \item \mav: the 12 objects in 352~s instead of 1,067 on the GT~1030. With the \quest{} and the RTX~3090, in 37.5~s instead of 104.
+  \source{article, \emph{Fidelity}; \file{README.md}, sections 9.3 and 9.3e.}
+\end{notes}

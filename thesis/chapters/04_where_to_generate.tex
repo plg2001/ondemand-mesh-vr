@@ -1,0 +1,66 @@
+% !TEX root = ../main.tex
+\chapter{Where to Generate: Headset, Edge, or Both}
+\label{chap:where}
+
+\section{The Same Model on the Headset}
+\begin{notes}
+  \item \mip{} brought to the \quest: encoder, decoder, and speculator, on its processor with Unity's inference engine and on its GPU
+    with our own kernels.
+  \item The same tokens everywhere: weights stored with 16 bits, sums made with 32. Table: how many objects keep their tokens with fewer
+    bits, from the article.
+  \item How it is made and checked: \cref{app:on-device}.
+  \source{article, \emph{The same tokens everywhere}; \file{README.md}, sections 9.7 and 9.9.}
+\end{notes}
+
+\section{72 Frames per Second While Generating}
+\begin{notes}
+  \item The limit that was not there: 19 frames per second because the thread that draws waited for every pass, not because the headset
+    was too weak.
+  \item Two rules on the processor: that thread never waits for a pass, and it launches one in slices of at most 4~ms per frame.
+  \item The processor's speed must be asked for: an app that runs smoothly is given a slower one.
+  \item On the GPU: as much work per frame as it takes without losing frames.
+  \item Figure: the frame rate before and after the two rules, from the article.
+  \source{article, \emph{Generating without dropping frames} and its sidebar; \file{README.md}, section 9.9.}
+\end{notes}
+
+\section{The Headset Alone}
+\label{sec:headset-alone}
+\begin{notes}
+  \item On its processor the room takes 466~s: 130 to load the models and encode the 12 sketches, at 24 frames per second, then 336 to
+    generate, at 72.
+  \item On its GPU, since 23 December, 305~s: 56, then 249, at 71--72 frames per second.
+  \item \todo{Redo the table with the GPU. In that session 3 of the 12 sketches were already encoded: repeat it, or add the 4~s that each
+    of them takes. The article still says that the GPU is the slower of the two.}
+  \source{article, \emph{With and without an Edge}; \file{benchmarks/results/quest/}, sessions \file{20261214_124446_device} and
+    \file{20261223_152803_device}.}
+\end{notes}
+
+\section{Encoder on the Edge, Decoder on the Headset}
+\begin{notes}
+  \item The Edge encodes the sketches, 306~KB each, which cross the Wi-Fi in 0.04~s; the headset generates, one object at a time.
+  \item It removes the wait at the beginning and nothing else: about 335~s for the room with the headset's processor, at 72 frames per second.
+  \source{article, \emph{Three places for the work}; \file{README.md}, section 9.3d.}
+\end{notes}
+
+\section{When the Edge Disappears}
+\label{sec:reserve}
+\begin{notes}
+  \item The headset already has the tokens, because it draws them: it goes on from there. It also needs the decoder, 343~MB of storage,
+    and the encoder's output, asked for when the room is loaded.
+  \item The Edge killed, silenced, or restarted while it generates: 12 meshes of 12 completed, identical to those of an Edge that never
+    failed.
+  \item On the \quest{} the headset goes back to work in 1.8 to 9.7~s, at 72 frames per second.
+  \item \meshpad{} too, which draws its tokens at random: the headset goes on with the same random numbers.
+  \item Figure and table: the Edge taken away, from the article.
+  \source{article, \emph{Move: the headset as a reserve} and \emph{Losing the Edge}; \file{README.md}, section 9.3c.}
+\end{notes}
+
+\section{The Edge Generates, the Headset Is the Reserve}
+\begin{notes}
+  \item The same room and the same meshes: 466~s with the headset's processor, 305 with its GPU, about 335 with the work divided, 25.5 with
+    a GT~1030 as the Edge, 3.7 with an RTX~3090.
+  \item What follows from it: an Edge is needed, and the headset keeps the work going when it is lost. What is not known yet is how many
+    headsets one Edge can serve.
+  \item Table: where the encoder and the decoder run, from the article, with a row for the headset's GPU.
+  \source{article, \emph{What the Edge is worth}; \cref{sec:headset-alone} for the GPU.}
+\end{notes}

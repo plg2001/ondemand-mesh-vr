@@ -2,22 +2,40 @@
 \chapter{Introduction}
 \label{chap:introduction}
 
-\section{Context and motivation}
-\todo{VR scenes are heavy to transmit and store; standalone headsets have limited resources;
-idea: transmit a lightweight representation (points, sketch) and generate the mesh only when needed.}
+\section{A Room That Stores Sketches, Not Meshes}
+\begin{notes}
+  \item A virtual room can store a sketch of each object, about 1~KB, and have the mesh generated when somebody looks at it.
+  \item Autoregressive models write a few hundred triangles, laid out as an artist would, light enough for a standalone headset. They
+    write them one token after the other, and that is slow.
+  \item When it makes sense: the user draws the objects, another model proposes them, or they are more than a visitor will ever look
+    at. A finished mesh takes at most 16~KB: a room that never changes should simply store its meshes.
+  \source{article, introduction and \emph{When to generate}.}
+\end{notes}
 
-\section{Goal of the thesis}
-\todo{Advisor's and co-advisor's indications (stato\_progetto §0): points/images live on the headset, whole
-objects, on-demand generation when an object enters the view; autoregressive models;
-make something work on a device as constrained as the Quest.}
+\section{One Edge, Many Headsets: the Question}
+\label{sec:question}
+\begin{notes}
+  \item Alone, a headset needs minutes for a room; an Edge needs seconds, for the same meshes (\cref{chap:where}). An Edge is needed, and
+    it is worth sharing.
+  \item The question: how many headsets can a single Edge serve while it generates meshes, and how can that number be raised?
+  \item The answer, for an RTX~3090: 60 headsets measured, 78 computed over thousands of visits. For 95\% of the objects the first piece
+    comes within 1~s and the whole mesh within 10. The engine as it was made for one headset (\cref{chap:passes}) would hold 7
+    on the same card (computed).
+  \source{\cref{chap:how-many}.}
+\end{notes}
 
 \section{Contributions}
-\begin{itemize}
-  \item \todo{Benchmark of three point-cloud models (Phase 1) and feasibility estimate on the headset.}
-  \item \todo{On-demand prototype: Edge server + Unity client, end-to-end measurements on the \quest.}
-  \item \todo{Sketch-conditioned generation (\meshpad, \mip) and its execution on the headset with Sentis.}
-  \item \todo{Edge versus headset (CPU/GPU) comparison: time, accuracy, fps, memory.}
-\end{itemize}
+\begin{notes}
+  \item A system that generates the meshes of a room while somebody looks at it, and shows them while they grow
+    (\cref{chap:system,chap:passes}).
+  \item Where it pays to generate, on the headset, on the Edge, or on both, with the same meshes in every case (\cref{chap:where}).
+  \item A way to measure how many headsets an Edge holds, checked against a real headset (\cref{chap:simulation}).
+  \item The number, on two GPUs, and how to raise it without touching the model or its meshes (\cref{chap:how-many}).
+\end{notes}
 
-\section{Thesis outline}
-\todo{One paragraph per chapter.}
+\section{Structure of the Thesis}
+\begin{notes}
+  \item One paragraph per chapter, to be written last.
+  \item \todo{Say that \cref{chap:system,chap:where,chap:passes} extend the article written with the advisors, and in what state it is.
+    Check IEEE's rules on reusing one's own article in a thesis.}
+\end{notes}

@@ -1,18 +1,70 @@
 % !TEX root = ../main.tex
-\chapter{System architecture}
+\chapter{A Room Generated on Demand}
 \label{chap:system}
 
-\section{Overview}
-\todo{Figure: scene (objects as points or sketches) $\rightarrow$ headset $\rightarrow$ Edge or Sentis $\rightarrow$ glTF mesh.}
+\section{Objects Stored as Sketches}
+\begin{notes}
+  \item The test room: 12 objects around the user, a box, a cylinder, and ten pieces of low-poly furniture (Kenney, CC0).
+  \item Each is stored as a line drawing of $224\times224$ pixels, 0.5 to 1.6~KB, with its position, rotation, and size. The drawing is
+    made from the original object, as \meshpad's authors make theirs.
+  \item A dense cloud of the original stays on the PC, only to score the meshes.
+  \source{article, \emph{The model and the room}; \file{data/scenes/build_scene.py}, \file{models/mesh_wrappers/sketch.py}.}
+\end{notes}
 
-\section{The scene and the object format}
-\todo{build\_scene: glTF pose, canonical local frame, dense reference for accuracy, PNG sketches.}
+\section{What the Headset Asks for, and When}
+\label{sec:app}
+\begin{notes}
+  \item An object is asked for when it enters the view, the closest to the center first, with as many requests open as the server
+    accepts.
+  \item Meshes out of view are released and come back from a cache. After an error the object is asked for again, after 10~s, then 20,
+    40, up to 300.
+  \item What the user sees: the sketch, the mesh that grows in its place, and a panel that says who is working and on what.
+  \source{\file{README.md}, section 8; \file{PointCloudScene.cs}, \file{EdgeClient.cs}, \file{StatusPanel.cs}.}
+\end{notes}
 
-\section{The Edge server}
-\todo{FastAPI, wire format, backends, per-phase timings (X-*-Ms headers), continuous batching, flat shading.}
+\section{The Edge Server}
+\begin{notes}
+  \item A sketch in, tokens out: a server that keeps the model loaded, encodes the sketches of the room before the room opens, and answers
+    while it generates.
+  \item Two Edges, the same code: a PC with a GT~1030 (2017, 2~GB, 48~GB/s) and a lab PC with an RTX~3090 (24~GB, 936~GB/s).
+  \item Figure: the system, from the article.
+  \source{article, \emph{The System} and \emph{Implementation Details}; \file{edge/server.py}.}
+\end{notes}
 
-\section{The Unity client}
-\todo{On demand: frustum test, queue (centre of view), retries, release; status panel; CSV logs.}
+\section{Meshes That Grow While They Are Written}
+\label{sec:growing}
+\begin{notes}
+  \item The model writes the triangles in order along one axis of the object: the beginning of the text is already a piece of the final
+    mesh.
+  \item The server sends the new tokens after every pass; the headset turns them into triangles and refreshes the mesh at most every
+    100~ms.
+  \item On the \quest{} the first piece appears 0.13~s after the object enters the view (median). With half of its tokens a mesh has 72\%
+    of its final F-score (median).
+  \item Figures: four meshes that grow, and their fidelity in the meantime, from the article.
+  \source{article, \emph{Show: meshes that grow}; \file{README.md}, section 9.3b.}
+\end{notes}
 
-\section{Measurement tools}
-\todo{Measured sessions (quest.py), clock alignment, quest\_report, EdgeControl.}
+\section{Quality of the Meshes}
+\label{sec:quality}
+\begin{notes}
+  \item The measure: F-score against the original, with a threshold of 1\% of the diagonal.
+  \item On the six objects of the inner circle \mip{} has a mean of 0.27, \meshpad{} 0.56. \mip{} was chosen because its decoder is small
+    enough for the headset. The quality is the model's: nothing in this thesis changes its meshes.
+  \item From point clouds to sketches: why the first phase was left (\cref{app:point-clouds}). The most faithful model on this room starts
+    from points: \tmg, with a mean of 0.97. But a cloud of 2,048 points, 24~KB, weighs more than a finished mesh, and it is taken from the
+    original: the object must already exist. A sketch takes about 1~KB, and a person can draw it.
+  \item Table: the models on the same room and the same GPU, from the article, with a row for \tmg. \todo{Measure \mav{} again: its row is
+    from before its input was corrected, on 20~December.}
+  \source{article, \emph{Fidelity} and the sidebar \emph{Other Models on the Same GPU};
+    \file{benchmarks/results/ubuntu3090_20261217_160112/tmg/summary.md}.}
+\end{notes}
+
+\section{How Every Time Is Measured}
+\label{sec:measuring}
+\begin{notes}
+  \item Three times, all from the moment an object enters the view: the first piece, the whole mesh, the whole room. The frame rate is the
+    one the headset's system reports, once a second.
+  \item Sessions with the \quest{} recorded from the PC: the log of the app, the log of the server, the difference between their clocks, the
+    meshes.
+  \source{article, \emph{Implementation Details}; \file{README.md}, section 8; \file{tools/quest/quest.py}, \file{benchmarks/quest_report.py}.}
+\end{notes}

@@ -1,0 +1,103 @@
+% !TEX root = ../main.tex
+\chapter{How Many Headsets, and How to Serve More}
+\label{chap:how-many}
+
+\section{What Gives Way First}
+\label{sec:first}
+\begin{notes}
+  \item On the GT~1030, with 8 places taken in order of arrival, the first piece comes within 1~s for 97\% of the objects with one headset,
+    66\% with two, 23\% with six.
+  \item Why: two people who look around at the same moment ask for more objects than a pass has places, and nothing of the others appears
+    until one is finished.
+  \item The average load says little: with one headset the GPU is idle three quarters of the time, and there is still no room for a second one.
+  \item Figure: the first piece and the whole mesh against the number of headsets.
+  \source{\file{README.md}, section 9.3f; \file{benchmarks/results/visori_gt1030_20261228/summary.md}.}
+\end{notes}
+
+\section{First Step: Objects Take Turns}
+\label{sec:turns}
+\begin{notes}
+  \item The rule, when the objects are more than the places: whoever has just arrived goes first, for about 0.3~s; one place goes round
+    those that have stood still for 3~s; all the others go in order of arrival.
+  \item It is a known technique for text (FastServe, Andes, TokenFlow). What changes with a mesh: a text can be read while it waits, a piece of
+    a mesh is seen all at once. So three things count: the first piece at once, no mesh still for long, every mesh whole in time.
+  \item On the GT~1030, with the same visits, the first piece comes within 1~s for every object, from one headset to six. Asking also for the
+    whole mesh within 30~s, it goes from 1 headset to 3 (computed).
+  \item The price: up to 7 meshes in 100 fewer are in time with up to four headsets, 11 or 12 fewer with five and six. A mesh may stand still for 3 to
+    5~s, 7 with six headsets.
+  \item On the RTX~3090, with 8 places, from 7 to 22 headsets (computed).
+  \item The meshes do not change: 12 objects of 12 get the same tokens after more than 100 pauses.
+  \source{\file{README.md}, section 9.3g; \file{docs/superpowers/specs/2026-12-28-turni-design.md}; \file{models/mesh_wrappers/turns.py}.}
+\end{notes}
+
+\section{Second Step: Passes That Fit Their Objects}
+\label{sec:fit}
+\begin{notes}
+  \item A pass covers the cache as far as the longest text in it, for all its objects, and it came in four sizes. Five objects of 12 end a
+    little beyond one of them, and make everybody pay for the next: 1.29 times the time with 32 objects. With two more sizes, 1.07.
+  \item 32 places instead of 64: beyond 32 a pass takes as much longer as it carries more. The card makes no more meshes, and each of them
+    grows more slowly.
+  \item The same headsets at the same times, on the real server: from 40 to 60.
+  \source{\file{README.md}, section 9.3h; \file{benchmarks/results/visori_rtx3090_20261228}, \file{benchmarks/results/visori_rtx3090_20261229}.}
+\end{notes}
+
+\section{Third Step: One Mesh for Everyone Who Looks at It}
+\label{sec:one-mesh}
+\begin{notes}
+  \item Two people in a room send the same sketch, and the model made the same mesh twice. Now it makes it once: whoever asks while it is being
+    made gets the pieces made so far at once, then the others; whoever asks later gets it whole.
+  \item How much it gives depends on how many people share a room, which has to be assumed: they enter and leave together, and look at the same 12
+    objects, each at the times of another recorded visit. Different rooms have no object in common, or the gain would not be real.
+  \item On the GT~1030, measured: with two people in each of three rooms, 96\% of the meshes come within 30~s, as with one in each (95\%).
+    With a mesh for every request, 39\%.
+  \item On the RTX~3090, computed: the card holds 78 rooms, whoever is inside. Two by two they are 156 headsets, four by four 312. With a mesh for
+    every request 66 and 48, fewer than with one person in each room: people who enter together ask together.
+  \item The meshes do not change, and whoever follows adds nothing to the passes: a scripted model at the RTX~3090's pace makes them as fast for 240
+    headsets, four in each room, as for one in each.
+  \item \todo{Measure it on the lab PC: 120 to 180 headsets two by two, 240 four by four.}
+  \source{\file{README.md}, section 9.3i; \file{docs/superpowers/specs/2026-12-30-una-mesh-per-tutti-design.md}; \file{edge/sharing.py};
+    \file{benchmarks/results/visori_gt1030_condivise_20261230}.}
+\end{notes}
+
+\section{How Many Headsets on Two GPUs}
+\label{sec:numbers}
+\begin{notes}
+  \item \cref{tab:how-many} is the central table of the thesis. Computed: 2,000 visits for each number of headsets. Measured: the real
+    server, five minutes for each number.
+  \item With 32 places, measured: 60 headsets with the whole mesh within 10~s, 90 within 20, 100 within 30.
+  \item On the GT~1030 none within 10~s, where one headset alone already needs longer; within 30~s, 3 headsets (computed).
+  \item \todo{Measure the first row on the lab PC: 8 places, in order of arrival, with 5, 7, 10, and 20 headsets.}
+  \item \todo{Optional: 70 to 78 headsets, with measures longer than five minutes.}
+  \source{\file{README.md}, sections 9.3g, 9.3h and 9.3i; \file{forecast_rtx_3090_8.md} and \file{model.md} in the folders of the measures.}
+\end{notes}
+
+\begin{table}[tbp]
+  \centering
+  \caption{Headsets that an RTX~3090 holds: for 95\% of the objects the first piece comes within 1~s and the whole mesh within 10. Rooms of 12
+    objects, 120~s in each on average, with one person in each; in the last row two, who look at the same objects: each mesh is made once.}
+  \label{tab:how-many}
+  \begin{tabular}{lcc}
+    \toprule
+    Server & Computed & Measured \\
+    \midrule
+    8 places, in order of arrival            & 7  & \todo{measure} \\
+    8 places, taking turns                   & 22 & --           \\
+    64 places, taking turns                  & 46 & 40           \\
+    32 places, taking turns, passes that fit & 78 & \textbf{60}  \\
+    the same, two people in each room        & 156 & \todo{measure} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\section{A Real Headset Among Fifty-Nine Simulated Ones}
+\label{sec:real}
+\begin{notes}
+  \item The \quest{} worn, on the Wi-Fi, with the RTX~3090: 60 headsets in all. Its 12 meshes were whole after 2.3~s (median; the slowest 4.3); those
+    of the simulated ones, in the same seconds, after 2.7. The display stayed at 72 frames per second.
+  \item Alone on the same card it had waited 1.5 and 1.8~s in two sessions: the others cost it 0.6~s per mesh (median).
+  \item It came at a quiet moment. The same visit computed at 100 other moments: 3.1~s (median), 9.6 at worst.
+  \item On the GT~1030, among two simulated ones: the first piece within 1~s for 12 objects of 12 taking turns, for 6 in order of arrival.
+  \item It is one visit by one person: it says that a real headset is served like the simulated ones, not how many an Edge holds.
+  \source{\file{README.md}, sections 9.3g and 9.3h; \file{benchmarks/results/quest/}, sessions \file{20261230_114850_wifi},
+    \file{20261228_172249_wifi} and \file{20261228_172525_wifi}.}
+\end{notes}

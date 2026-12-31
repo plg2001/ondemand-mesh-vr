@@ -1,0 +1,63 @@
+% !TEX root = ../main.tex
+\chapter{Simulating the Other Headsets}
+\label{chap:simulation}
+
+\section{What an Edge Sees of a Headset}
+\begin{notes}
+  \item Only its requests. A simulated headset sends them to the real server, at the times of a real one and with the rules of its app
+    (\cref{sec:app}), and reads the meshes while they grow. It draws nothing: for the Edge it makes no difference.
+  \item What was left out: many copies of the app (one PC runs one), public recordings of head movements (made in other rooms), a
+    calculation without any real request (it would have to be believed).
+  \source{\file{docs/superpowers/specs/2026-12-28-visori-simulati-design.md}; \file{benchmarks/headsets.py}.}
+\end{notes}
+
+\section{Visits Recorded with a Real Headset}
+\begin{notes}
+  \item 15 recorded sessions say when each object entered the view. They are the ones in which at least 10 objects were seen and none waited more than 5~s
+    to be asked for.
+  \item From room to room: each headset repeats a visit, forgets its meshes, and begins another. It stays 120~s on average, from 60 to 180.
+  \item The load comes in bursts: the 12 objects in the first 9 to 27~s of a room, then none. People look around faster when the meshes come
+    sooner (5 to 8~s with the RTX~3090, 20 once): an Edge is given the visits recorded with its own GPU.
+  \source{\file{README.md}, section 9.3f; \texttt{python -m benchmarks.headsets -{}-tours}.}
+\end{notes}
+
+\section{When an Edge Holds N Headsets}
+\label{sec:limits}
+\begin{notes}
+  \item Two limits \cite{responsetimes}: the first piece within 1~s, the whole mesh within 10. Also within 20 and 30, for an Edge that needs as
+    long for one headset alone.
+  \item The wait begins when the object enters the view, not when the request leaves: an Edge that cannot keep up does not hide anybody.
+  \item It holds N headsets if 95\% of the objects are in time. An object that never comes is late.
+  \source{\file{README.md}, section 9.3f.}
+\end{notes}
+
+\section{Simulated and Real, Side by Side}
+\begin{notes}
+  \item One simulated headset repeats five recorded sessions, on the GT~1030: the same tokens for 59 objects of 59, the first piece after
+    0.15~s against 0.14, the whole mesh after 10.3~s against 10.7 (medians).
+  \item Table: the five sessions, real and simulated.
+  \source{\file{benchmarks/results/visori_fedelta_20261228/check.md}.}
+\end{notes}
+
+\section{From Minutes to Thousands of Visits}
+\label{sec:computed}
+\begin{notes}
+  \item Five minutes hold few visits: with two headsets, five. The server, however, is regular: a pass takes a time that depends on what it carries, and an
+    object always takes the same passes. Its queue can be computed, one pass at a time.
+  \item First the calculation repeats what was measured: 570 objects of 572 end in the same way on the GT~1030, 12,628 of 12,628 on
+    the RTX~3090. Only then does it compute 2,000 visits for each number of headsets.
+  \item It had to be corrected once: for the RTX~3090 with 64 places it expected 78 headsets, and the real server held 40. Corrected, it says
+    46, and looking for the difference led to \cref{sec:fit}. (The 78 of \cref{tab:how-many} is another server: the same number by chance.)
+  \item Figure: measured and computed, one next to the other.
+  \source{\file{README.md}, sections 9.3f and 9.3h; \file{benchmarks/edge_model.py}.}
+\end{notes}
+
+\section{What Is Assumed}
+\label{sec:assumed}
+\begin{notes}
+  \item The time spent in a room. That every room has 12 objects, as difficult as ours, with their sketches already encoded.
+  \item That whoever waits does not look around more slowly, and that whoever leaves gives up the meshes still missing.
+  \item That the Wi-Fi does not get crowded: 100 headsets need 0.5~Mbit/s.
+  \item That one person walks like the others: as far as we know, nearly all the visits are of the same person.
+  \source{\file{README.md}, section 9.3f; \file{docs/superpowers/specs/2026-12-28-visori-simulati-design.md}.}
+\end{notes}
