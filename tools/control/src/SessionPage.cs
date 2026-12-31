@@ -90,13 +90,13 @@ sealed class SessionPage : Page
     Panel side, before;
     FlowLayoutPanel optHeadset, optEdge;
     NumberField nOdBudget, nOdTokens, nDelay, nBudget, nTokens, nBatch, nFaces, nPort, nEdgeOff, nOthers;
-    KeySwitch keyEdgePc, keyBatch, keyTurns, keyReserve, keyEncoder, keyOther, keyMethod, keyEncoding, keyEncoderOn, keySplitLink, keySplitPc;
+    KeySwitch keyEdgePc, keyBatch, keyTurns, keyReserve, keyHelp, keyEncoder, keyOther, keyMethod, keyEncoding, keyEncoderOn, keySplitLink, keySplitPc;
     Label lblEncoder, lblPackage, lblServer;
     CheckBox chkSpeculator, chkUnseen, chkFaces, chkQuality, chkSave;
     ComboBox cbDevice, cbEdgePrecision, cbVariant;
     TextField tbExtra, tbLabel, tbRemote, tbSplitRemote;
     Label lblUpTo;
-    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowTurns, rowEdgeOff, rowReserve, rowOthers, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
+    Control rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowTurns, rowEdgeOff, rowReserve, rowHelp, rowOthers, rowEncoding, rowSplitPc, rowSplitLink, rowEncoder;
     Disclosure lnkAdvanced;
     FlowLayoutPanel advanced;
     ForecastView forecast;
@@ -402,6 +402,8 @@ sealed class SessionPage : Page
         rowTurns = OptionRow("Quelli in più", keyTurns);
         keyReserve = new KeySwitch(new Choice("on", "Continua il visore"), new Choice("off", "Si aspetta")) { Compact = true };
         rowReserve = OptionRow("Se cade l'Edge", keyReserve);
+        keyHelp = new KeySwitch(new Choice("on", "Aiuta il visore"), new Choice("off", "Si aspetta")) { Compact = true };
+        rowHelp = OptionRow("Se è pieno", keyHelp);
         nOthers = new NumberField(0, 64, 0, 150, 1, "simulati", "nessuno");
         rowOthers = Apart(OptionRow("Altri visori", nOthers));
         nEdgeOff = new NumberField(0, 600, 0, 150, 5, "dopo {0} s", "mai");
@@ -409,6 +411,7 @@ sealed class SessionPage : Page
         tips.SetToolTip(nOthers.Box, "--simulated N: altri visori chiedono gli stessi oggetti allo stesso Edge, con i tempi delle sessioni registrate. " +
                                  "L'app si apre quando sono già al lavoro.");
         tips.SetToolTip(keyReserve, "--reserve: se l'Edge sparisce, il visore finisce le mesh dai pezzi già ricevuti (la prima volta ci copia 0,3 GB, con MeshPad 0,7).");
+        tips.SetToolTip(keyHelp, "--help-from-headset: un oggetto fermo a metà perché tocca ad altri lo finisce il visore da solo, uno alla volta. Così anche i simulati.");
         tips.SetToolTip(nEdgeOff.Box, "--edge-off-after: il server viene chiuso davvero, tanti secondi dopo la prima richiesta. Vale solo per la prossima sessione.");
         tips.SetToolTip(nBudget.Box, "Rinuncia a una mesh dopo questi secondi.");
         tips.SetToolTip(nTokens.Box, "Tronca la generazione dopo N token (mesh parziali). 0 = nessun limite.");
@@ -442,7 +445,7 @@ sealed class SessionPage : Page
             OptionRow("", chkQuality, chkSave),
             OptionRow("", tbExtra, copy, docs));
         advanced.Visible = false;
-        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowTurns, rowReserve, rowOthers, rowEdgeOff, lnkAdvanced, advanced);
+        optEdge = Make.Stack(lblServer, rowEdgePc, rowOther, rowMethod, rowFaces, rowDelay, rowLimits, rowBatch, rowTurns, rowReserve, rowHelp, rowOthers, rowEdgeOff, lnkAdvanced, advanced);
 
         keyOther.Changed += v => Choose(() => { lastOther = v; SetModel("other"); });
         keyMethod.Changed += v => Choose(() => choices.Method = v);
@@ -454,6 +457,7 @@ sealed class SessionPage : Page
         keyBatch.Changed += v => Choose(() => choices.BatchOn = v == "on");
         keyTurns.Changed += v => Choose(() => choices.Turns = v == "on");
         keyReserve.Changed += v => Choose(() => choices.ReserveOn = v == "on");
+        keyHelp.Changed += v => Choose(() => choices.HelpOn = v == "on");
         nEdgeOff.ValueChanged += (s, e) => Choose(() => { choices.EdgeOffOn = nEdgeOff.Value > 0; if (choices.EdgeOffOn) choices.EdgeOffAfter = nEdgeOff.Value; });
         nBatch.ValueChanged += (s, e) => Choose(() => choices.Batch = nBatch.Value);
         nOthers.ValueChanged += (s, e) => Choose(() => choices.Others = nOthers.Value);
@@ -809,6 +813,7 @@ sealed class SessionPage : Page
         nBatch.Value = Clamp(nBatch, choices.Batch);
         keyTurns.Value = choices.Turns ? "on" : "off";
         keyReserve.Value = choices.ReserveOn ? "on" : "off";
+        keyHelp.Value = choices.HelpOn ? "on" : "off";
         loading = was;
         fieldCompute.Shown = headset;
         fieldLink.Shown = !headset;
@@ -834,6 +839,7 @@ sealed class SessionPage : Page
         rowBatch.Visible = choices.CanBatch;
         lblUpTo.Visible = nBatch.Visible = choices.BatchOn;
         rowTurns.Visible = choices.CanTakeTurns;
+        rowHelp.Visible = choices.CanHelp;
         rowReserve.Visible = rowEdgeOff.Visible = choices.CanReserve;
         rowOthers.Visible = choices.CanHaveOthers;
         rowEncoding.Visible = choices.CanSplit;

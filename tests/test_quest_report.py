@@ -378,6 +378,38 @@ def test_write_report_writes_summary_json(tmp_path):
     assert json.loads((folder / "summary.json").read_text(encoding="utf-8")) == session_data(folder)
 
 
+def test_a_session_whose_headset_helped_a_full_edge(tmp_path):
+    """One mesh from the edge and one the headset finished while the edge made others: for the server that is a request like the
+    others, not one that failed; the wearer waited for it as for any other."""
+    app, server = _rows(1)
+    done = dict(server[0], object_id="chair_01", status="by headset", detail="finished on the headset, after 30 tokens here", triangles="",
+                server_ms="21000", t_epoch=str(T0.timestamp() + 8))
+    _write(tmp_path / "edge_timings.csv", app)
+    _write(tmp_path / "edge_requests.csv", [{**dict.fromkeys(done, ""), **server[0]}, done])
+    at = lambda s: _iso(T0 + dt.timedelta(seconds=OFFSET + s))  # noqa: E731
+    _write(tmp_path / "ondemand_events.csv", [
+        {"timestamp": app[0]["timestamp"], "object": "obj0", "source": "edge", "visible_to_mesh_ms": "2100", "visible_to_first_ms": "150"},
+        {"timestamp": at(30), "object": "chair_01", "source": "help", "visible_to_mesh_ms": "25000", "visible_to_first_ms": "140"}])
+    _write(tmp_path / "reserve_events.csv", [
+        {"timestamp": at(30), "object": "chair_01", "edge_tokens": "30", "device_tokens": "843", "silent_ms": "1010", "turn_ms": "0",
+         "restart_ms": "2100", "rest_ms": "21000", "step_ms_p50": "108", "held_ms": "900", "longest_hold_ms": "6.5", "reason": "full"}])
+    _write(tmp_path / "ondevice_timings.csv", [
+        {"model": "meshinpainting", "backend": "cpu", "precision": "fp32", "encoder": "edge", "attempt": "1", "shown": "1", "timestamp": at(30),
+         "object": "chair_01", "tokens": "873", "steps": "310", "triangles": "184", "total_ms": "23100"}])
+    start = T0.timestamp() - 5
+    (tmp_path / "session.json").write_text(json.dumps({
+        "link": "wifi", "server_url": "http://192.168.1.50:8000", "package": "com.example.app", "started_pc": start, "ended_pc": start + 50,
+        "clock_offset_s": {"start": OFFSET, "end": OFFSET}, "headset_utc_offset_s": None,
+        "reserve": {"model": "meshinpainting", "backend": "cpu", "precision": "fp32", "frame_ms": 4, "help": True}}), encoding="utf-8")
+    data = session_data(tmp_path)
+    assert {o["id"]: o["by"] for o in data["objects"]} == {"obj0": "edge", "chair_01": "help"}
+    assert (data["reserve"]["finished"], data["reserve"]["helped"]) == (0, 1)
+    write_report(tmp_path)
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "finite dal visore con l'Edge pieno: 1" in text and "Richieste non riuscite" not in text
+    assert "chair_01 25.0 s (visore)" in text
+
+
 def test_a_session_whose_edge_was_lost(tmp_path):
     """Phase 3: two meshes from the edge, one it had begun finished by the headset, one made by the headset alone. The
     report says who made what, how long the user waited for the headset to go on, and the fps meanwhile."""

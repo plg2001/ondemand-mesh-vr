@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -106,6 +107,22 @@ public class SceneObject : MonoBehaviour
 
     /// <summary>The headset could not finish this object: only the edge is asked for it.</summary>
     public bool ReserveFailed { get; private set; }
+
+    StreamHandle _edge;               // the request to the edge under way; null = none
+    int _edgeAt;                      // tokens it has sent (some may have been here already)
+    CancellationTokenSource _helping; // the headset is making this mesh too; null = it is not
+    int _helpAt;                      // how far it is
+
+    /// <summary>The edge is full and this object, already begun, waits for its turn: since when, -1 = it does not. Only once per
+    /// request: a headset that gave up does not try again.</summary>
+    public double StillSince => state == State.Requesting && _edge != null && !_helped && !_sequence.Ended ? _edge.StillSince : -1;
+    bool _helped;
+
+    /// <summary>The headset finished the last mesh before the edge did.</summary>
+    public bool FinishedByHelp { get; private set; }
+
+    /// <summary>The last mesh from the edge had been made, or begun, for somebody else: its time says nothing of the next.</summary>
+    public bool WasShared { get; private set; }
 
     /// <summary>When the first piece of the mesh was shown (Time.realtimeSinceStartupAsDouble), -1 if none was.</summary>
     public double FirstPieceAt { get; private set; } = -1;
@@ -338,6 +355,78 @@ public class SceneObject : MonoBehaviour
         return result;
     }
 
+    /// <summary>The edge is full and has left this object half-way: the headset goes on with it by itself, and whoever finishes
+    /// first wins. The edge, told of it, puts the object after all the others; if it goes past the headset all the same, the
+    /// headset stops. The generation, not Ok when the mesh is not the headset's (Error "stopped": it was overtaken).</summary>
+    public async Task<OnDevice.DeviceResult> HelpAsync(OnDevice.OnDeviceReconstructor reserve, EdgeClient client, bool keep, Action onFirst)
+    {
+        var (edge, sequence, total) = (_edge, _sequence, Stopwatch.StartNew());
+        var asked = _askedAt;
+        var received = sequence.Ids.ToArray();
+        _helped = true;
+        _helpAt = received.Length;
+        using var helping = _helping = new CancellationTokenSource();
+        _ = client.HelpAsync(edge, "on");
+        void Take(OnDevice.Generation g)
+        {
+            var at = g.Lead + _helpAt;
+            if (helping.IsCancellationRequested || g.Tokens.Count <= at)
+                return;
+            var ids = g.Tokens.GetRange(at, g.Tokens.Count - at);
+            if (sequence != _sequence || !sequence.Agrees(_helpAt, ids))  // the edge's mesh is another one: that is the one shown
+            {
+                helping.Cancel();
+                return;
+            }
+            onFirst?.Invoke();
+            onFirst = null;
+            _helpAt = sequence.Add(_helpAt, ids);
+        }
+        OnDevice.DeviceResult result;
+        try
+        {
+            result = await reserve.ReconstructAsync(DeviceInput, Take, received, sequence.Seed, helping.Token);
+            if (this == null)
+                return null;
+            if (result.Ok)
+                Take(result.Last);
+        }
+        finally
+        {
+            _helping = null;
+        }
+        if (!result.Ok || helping.IsCancellationRequested || sequence != _sequence || result.Attempts > 1)
+        {
+            result.Ok = false;
+            if (_edge == edge)
+                _ = client.HelpAsync(edge, "off");
+            else if (state == State.Requesting && sequence == _sequence)  // the edge was lost meanwhile
+                SetFailed(Failure.Connection, $"on the headset: {result.Error}");
+            return result;
+        }
+        var triangles = sequence.Growing.Finished();
+        FinishedByHelp = true;
+        ShowFinished(triangles, new MeshInfo
+        {
+            Model = reserve.Settings.Display + ", finished on the headset", Triangles = triangles.Length / 9,
+            Seconds = Time.realtimeSinceStartupAsDouble - asked,
+            FScore = double.NaN, Precision = double.NaN, Recall = double.NaN, ChamferL2 = double.NaN
+        }, keep);
+        if (_edge == edge)
+        {
+            await client.HelpAsync(edge, "done");
+            edge.Stop();
+        }
+        return result;
+    }
+
+    /// <summary>The headset stops making this mesh when the edge has gone past it, or has finished.</summary>
+    void WatchHelp()
+    {
+        if (_helping is { IsCancellationRequested: false } && (_sequence == null || (_edge != null && _edgeAt > _helpAt)))
+            _helping.Cancel();
+    }
+
     /// <summary>A mesh generated piece by piece is complete: its triangles in the object's frame take the pieces' place.</summary>
     void ShowFinished(float[] triangles, MeshInfo info, bool keep)
     {
@@ -456,14 +545,24 @@ public class SceneObject : MonoBehaviour
             StartPieces();
         }
         var sequence = _sequence;
-        var at = 0;  // the edge always starts from the beginning: what is already here is not shown again
+        var edge = _edge = new StreamHandle();
+        _edgeAt = 0;  // the edge always starts from the beginning: what is already here is not shown again
+        _helped = FinishedByHelp = WasShared = false;
         var response = await client.ReconstructStreamAsync(sketch ? _sketchPng : PointCloudIO.ToBytes(_pointsGltf), sketch, objectId,
             start =>
             {
                 sequence.Begin(start.seed);
                 sequence.Place(PiecesFrame.Of(start));
-            }, ids => at = sequence.Add(at, ids), silenceSeconds);
+            }, ids =>
+            {
+                if (_edge == edge && !FinishedByHelp)
+                    _edgeAt = sequence.Add(_edgeAt, ids);
+            }, silenceSeconds, edge);
         if (this == null)  // Play mode stopped while waiting
+            return null;
+        if (_edge == edge)
+            _edge = null;
+        if (FinishedByHelp)  // whatever the edge says now, its mesh is the one shown
             return null;
         if (!response.Ok)
         {
@@ -472,6 +571,8 @@ public class SceneObject : MonoBehaviour
             SetFailed(kind, response.Error);
             NotServedByChoice = response.StatusCode == 409;
             SilentMs = response.SilentMs;
+            if (kind == Failure.Connection && _helping is { IsCancellationRequested: false })
+                state = State.Requesting;  // the headset was already going on with it
             var growing = sequence.Growing;
             if (kind == Failure.TooSlow && growing.Any)
             {
@@ -494,6 +595,7 @@ public class SceneObject : MonoBehaviour
             return null;
         }
         var d = response.Done;
+        WasShared = d.shared;
         if (response.Glb != null)  // the pieces stay while it is loaded
         {
             if (!await _loader.LoadFromBytes(response.Glb, objectId) || this == null)
@@ -524,6 +626,7 @@ public class SceneObject : MonoBehaviour
 
     void Update()
     {
+        WatchHelp();
         if (state == State.Requesting && _sequence != null)
             ShowPieces(Time.realtimeSinceStartupAsDouble);
     }

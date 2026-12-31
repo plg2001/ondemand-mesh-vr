@@ -91,7 +91,7 @@ sealed class ReportObject
     public double? Seconds, StepMs, FScore;
     public double? FirstS;            // the first piece of a mesh the Edge streamed; null when it came whole
     public int? Tokens, Steps, Triangles;
-    public bool ByHeadset;            // in an Edge session: finished, or made, by the headset because the Edge was lost
+    public bool ByHeadset;            // in an Edge session: finished, or made, by the headset because the Edge was lost, or full
 }
 
 sealed class SessionReport
@@ -221,7 +221,7 @@ sealed class SessionReport
                     Id = Json.Str(o, "id") ?? "", Seconds = Json.Num(o, "seconds"), Tokens = Int("tokens"), Steps = Int("steps"),
                     StepMs = Json.Num(o, "step_ms"), Triangles = Int("triangles"), FScore = Json.Num(o, "fscore"),
                     FirstS = Json.Num(o, "first_s"), Mesh = MeshPath(Json.Str(o, "mesh")),
-                    ByHeadset = Json.Str(o, "by") == "reserve",
+                    ByHeadset = Json.Str(o, "by") is "reserve" or "help",
                 });
             }
         if (s.TryGetValue("reserve", out var v2) && v2 is Dictionary<string, object> reserve)
@@ -297,7 +297,7 @@ sealed class SessionReport
             if (ms == null) continue;
             Spans.Add((epoch - ms.Value / 1000 - origin, epoch - origin, SessionFiles.Get(row, OnHeadset ? "object" : "label")));
         }
-        if (!OnHeadset && Objects.Any(o => o.ByHeadset))  // the headset's part, when the Edge was lost
+        if (!OnHeadset && Objects.Any(o => o.ByHeadset))  // the headset's part, when the Edge was lost, or full
             foreach (var (epoch, row) in SessionFiles.InWindow(Path.Combine(Dir, "ondevice_timings.csv"), session))
                 if (SessionFiles.Number(SessionFiles.Get(row, "total_ms")) is double took)
                     Spans.Add((epoch - took / 1000 - origin, epoch - origin, SessionFiles.Get(row, "object")));

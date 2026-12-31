@@ -103,8 +103,9 @@ più nei 466 s dell'articolo.
 - 7.2 First Step: Objects Take Turns
 - 7.3 Second Step: Passes That Fit Their Objects
 - 7.4 Third Step: One Mesh for Everyone Who Looks at It: conta quante stanze ci sono, non quante persone
-- 7.5 How Many Headsets on Two GPUs
-- 7.6 A Real Headset Among Fifty-Nine Simulated Ones: il Quest 2 ha aspettato quanto i simulati, 72 fps
+- 7.5 When They Are Too Many: the Headset Helps: il numero cambia poco (da 78 a 81, calcolato), ma le attese crescono piano invece di crollare
+- 7.6 How Many Headsets on Two GPUs
+- 7.7 A Real Headset Among Fifty-Nine Simulated Ones: il Quest 2 ha aspettato quanto i simulati, 72 fps
 
 La tabella centrale della tesi, sulla RTX 3090 (primo pezzo entro 1 s, mesh intera entro 10 s, 2 minuti in media in ogni stanza):
 
@@ -117,7 +118,7 @@ La tabella centrale della tesi, sulla RTX 3090 (primo pezzo entro 1 s, mesh inte
 | lo stesso, con due persone per stanza e una mesh per tutte e due | 156 | **120** |
 | lo stesso, con quattro persone per stanza | 312 | almeno 240 |
 
-*Da dove*: README, sezioni 9.3f, 9.3g, 9.3h e 9.3i; i progetti [dei turni](superpowers/specs/2026-12-28-turni-design.md) e
+*Da dove*: README, sezioni 9.3f, 9.3g, 9.3h, 9.3i e 9.3j; i progetti [dei turni](superpowers/specs/2026-12-28-turni-design.md) e
 [della mesh per tutti](superpowers/specs/2026-12-30-una-mesh-per-tutti-design.md).
 Le misure ci sono tutte (31 dicembre: `benchmarks/results/visori_rtx3090_condivise_20261231`).
 
@@ -126,7 +127,7 @@ Le misure ci sono tutte (31 dicembre: `benchmarks/results/visori_rtx3090_condivi
 - 8.1 What Limits the Number: la scheda grafica, non la rete né il processore del server
 - 8.2 When These Numbers Hold: una stanza da 12 oggetti, visite registrate quasi tutte da una persona, un modello
 - 8.3 Conclusions
-- 8.4 Future Work: precedenza a ciò che si guarda, il visore che aiuta quando l'Edge è pieno, più Edge
+- 8.4 Future Work: precedenza a ciò che si guarda, più Edge
 
 ### Appendici
 
@@ -147,8 +148,8 @@ Le misure ci sono tutte (31 dicembre: `benchmarks/results/visori_rtx3090_condivi
 
 ## Che cosa manca, in ordine di importanza
 
-1. **Le altre due idee per alzare il numero**: la precedenza a ciò che si guarda ha il suo primo passo in 7.2 (chi non ha ancora niente
-   passa avanti); il visore che aiuta ha il meccanismo in 4.5, ma non è mai stato usato con l'Edge pieno. Per ora vanno in 8.4.
+1. **La precedenza a ciò che si guarda**: la precedenza a ciò che si guarda ha il suo primo passo in 7.2 (chi non ha ancora niente
+   passa avanti). Per ora va in 8.4. Il visore che aiuta (7.5) è misurato sulla GT 1030 e calcolato per la RTX 3090: mancano il Quest indossato e la misura sulla RTX 3090.
 2. **Le letture del capitolo 2.**
 3. **Il visore da solo con la GPU (4.3)**: i dati ci sono, vanno rifatti la tabella e il confronto. Vale anche per l'articolo, che dice
    ancora che la GPU del visore non sarebbe meglio del processore.

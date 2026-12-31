@@ -30,6 +30,7 @@ namespace OnDevice
         public string encoder = "start";             // start (all objects at load, then freed) | demand | pc | edge (reserve: the server sends its output)
         public string encoder_backend = "";          // cpu | gpu | auto, when the encoder's is not the decoder's ("" = the same)
         public bool reserve;                         // MeshInPainting: the edge generates, the headset goes on without it when it is lost
+        public bool help;                            // with reserve: an object that waits for its turn on a full edge is made here meanwhile
         public bool split;                           // with reserve: the edge only encodes, the headset generates every mesh
         public float frame_ms = 4;                   // main-thread time per frame to queue the networks (0 = a whole pass at once)
         public int encoder_workers;                  // worker threads while the encoder runs on the CPU (0 = all): 1 froze the Quest 2 (14 December)
@@ -493,10 +494,13 @@ namespace OnDevice
 
         /// <summary>One object's mesh; progress is called after every decoder pass. resume: the tokens the edge server had
         /// sent of it before it was lost, from which the generation goes on; seed: the edge's for that sequence. Should it
-        /// not decode in the end (MeshPad, about 1 in 70) the next seeds follow, each from the beginning.</summary>
+        /// not decode in the end (MeshPad, about 1 in 70) the next seeds follow, each from the beginning. stop: the mesh is no
+        /// longer wanted (error "stopped", at the end of the pass).</summary>
         public async Task<DeviceResult> ReconstructAsync(ObjectInput input, Action<Generation> progress,
-                                                         IReadOnlyList<int> resume = null, int seed = 0)
+                                                         IReadOnlyList<int> resume = null, int seed = 0,
+                                                         CancellationToken stop = default)
         {
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(_cancel.Token, stop);
             var s = Settings;
             var objectId = input.Id;
             var r = new DeviceResult { ObjectFrame = Points };
@@ -558,7 +562,7 @@ namespace OnDevice
                         lastProgress = now;
                         Debug.Log(FormattableString.Invariant(
                             $"[Progress] {objectId}: generating {x.Tokens.Count} tokens {x.Steps} steps {now:F1} s"));
-                    }, _cancel.Token);
+                    }, either.Token);
                     Current = g;
                     r.Attempts = a;
                     r.Last = g;

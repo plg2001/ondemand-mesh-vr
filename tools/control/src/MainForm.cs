@@ -427,7 +427,7 @@ sealed class MainForm : Form
             foreach (var r in Enumerable.Reverse(Requests).Take(300))
                 requestsView.Items.Add(new ListViewItem(RequestCells(r))
                 {
-                    ForeColor = r.Status == "ok" ? Theme.ConsoleText : Theme.ConsoleBad,
+                    ForeColor = r.Status is "ok" or "by headset" ? Theme.ConsoleText : Theme.ConsoleBad,
                 });
         }
         finally
@@ -446,7 +446,7 @@ sealed class MainForm : Form
     {
         double.TryParse(r.ServerMs, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ms);
         double.TryParse(r.FScore, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var fscore);
-        var status = r.Status == "ok" ? "ok" : r.Status.StartsWith("error 504") ? "504 tempo scaduto"
+        var status = r.Status == "ok" ? "ok" : r.Status == "by headset" ? "finita dal visore" : r.Status.StartsWith("error 504") ? "504 tempo scaduto"
                    : r.Status.StartsWith("error ") ? "errore " + r.Status.Substring(6) : r.Status;
         return new[]
         {
@@ -457,6 +457,7 @@ sealed class MainForm : Form
 
     /// <summary>What went wrong, or that the mesh was generated once for this request and another (its time is not the GPU's).</summary>
     internal static string What(RequestRow r) =>
+        r.Status == "by headset" ? "l'Edge era pieno" :
         r.Detail.Length == 0 && r.MadeFor.Length > 0 ? "generata per un'altra richiesta" : r.Detail;
 
     internal static string From(RequestRow r) =>

@@ -32,11 +32,11 @@ class Answer:
         return self.lines[-1]["done"]
 
 
-async def ask(client, base, png=BOX, after=0.0, leave=None, **params) -> Answer:
+async def ask(http, base, png=BOX, after=0.0, leave=None, **params) -> Answer:
     """leave: hangs up after so many lines."""
     await asyncio.sleep(after)
     answer, t0 = Answer(), time.perf_counter()
-    async with client.stream("POST", f"{base}/reconstruct", content=png,
+    async with http.stream("POST", f"{base}/reconstruct", content=png,
                              params={"format": "sketch", "object_id": "box_01", "stream": 1, **params}) as r:
         assert r.status_code == 200, await r.aread()
         async for text in r.aiter_lines():

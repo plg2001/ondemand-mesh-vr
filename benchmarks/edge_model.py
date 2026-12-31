@@ -37,7 +37,7 @@ import sys
 from bisect import bisect_right
 from collections import Counter, defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional, Sequence
 
@@ -46,8 +46,9 @@ for _p in (str(ROOT), str(ROOT / "models")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from benchmarks.headsets import (LIMITS, QUEST, SHARE, Look, Tour, _f, at_least, figures, group, held, in_a_pass, limit_cells,  # noqa: E402
-                                 people, percent, read_tour, recorded_tours, rooms, spoken, still, text, tours_for, two_waits)
+from benchmarks.headsets import (LIMITS, QUEST, QUEST_2, SHARE, STILL_S, Look, Pace, Tour, _f, _paced_as, at_least, figures, group, held,  # noqa: E402
+                                 in_a_pass, limit_cells, people, percent, read_tour, recorded_tours, rooms, spoken, still, text,
+                                 tours_for, two_waits)
 from benchmarks.passes_scene import RESULTS  # noqa: E402
 from mesh_wrappers.turns import Turns  # noqa: E402
 
@@ -82,6 +83,7 @@ class EdgeModel:
     # (PassEngine.capacity_buckets); how many times as long as over TIMED positions it takes over each other size
     stretch: dict[int, dict[int, float]] = field(default_factory=dict)
     threads: int = 512        # requests open at a time in the server (edge.server.REQUEST_THREADS): the model knows of no others
+    help: Optional[Pace] = None  # the headsets finish by themselves, at this pace, objects that wait for their turn
     share: bool = True        # one mesh for everybody who asks for the same object (edge/sharing.py)
 
     def cost(self, objects: int, positions: int = TIMED) -> float:
@@ -159,6 +161,11 @@ class _Job:
     def wanted(self) -> bool:
         return any(row["outcome"] == "waiting" for row, _, _ in self.askers)
 
+    @property
+    def helped(self) -> bool:
+        """Everybody who waits for it is making it with its own headset: the Edge leaves it for last (mesh_wrappers.turns)."""
+        return self.wanted and all(row.get("helps") for row, _, _ in self.askers if row["outcome"] == "waiting")
+
 
 def serve(edge: EdgeModel, walks: dict[int, Iterable[tuple[float, float, Tour]]], per_room: int = 1) -> list[dict]:
     """Every object seen by the headsets on their walks ({number: rooms()}), as benchmarks.headsets.Headset's rows. The
@@ -172,6 +179,7 @@ def serve(edge: EdgeModel, walks: dict[int, Iterable[tuple[float, float, Tour]]]
     if turns:
         turns.pass_s = edge.cost(edge.rows)
     sizes, fits = edge.sizes, {name: edge.fits(name) for name in edge.passes}
+    helping: dict[int, tuple] = {}  # by headset: the row, its object, when the headset makes its first pass, those made by then
     open_requests, asking = Counter(), defaultdict(deque)  # by headset; asking: seen, without a request yet
 
     def later(t: float, what: str, row: dict, half: float) -> None:
@@ -196,6 +204,13 @@ def serve(edge: EdgeModel, walks: dict[int, Iterable[tuple[float, float, Tour]]]
             return
         elif what == "arrives":
             asks(t, row, half)
+        elif what == "helped":
+            if n not in helping or helping[n][0] is not row:  # the Edge had gone past it
+                return
+            ready = helping.pop(n)[2]
+            row.update(outcome="done", mesh_s=t - row["seen_s"], by="headset", still_s=max(row["still_s"] or 0.0, ready - row["grew"]))
+            somebody_left = True  # the Edge stops, if nobody else waits
+            free_a_place(n, t)
         elif what == "piece":
             row["first_s"] = t - row["seen_s"]
         elif what == "mesh":
@@ -227,6 +242,32 @@ def serve(edge: EdgeModel, walks: dict[int, Iterable[tuple[float, float, Tour]]]
             if not job.left:
                 later(last + half, "mesh", row, half)
         job.askers.append((row, half, t))
+
+    def help_out(t: float) -> None:
+        """The app's rule: a headset stops when the Edge has gone past it, and when it makes nothing it takes the last object it asked
+        for among those that have stood still for a second."""
+        for n, (row, job, ready, made) in list(helping.items()):
+            if row["outcome"] != "waiting" or job.made > made + max(0.0, t - ready) / edge.help.pass_s:
+                row["helps"] = False
+                del helping[n]
+        found = {}
+        for job in paused:
+            for row, half, since in job.askers:
+                n = row["headset"]
+                if (n not in helping and row["outcome"] == "waiting" and "helps" not in row and t - max(job.grew, since) >= STILL_S - 1e-9
+                        and (n not in found or since >= found[n][2])):
+                    found[n] = row, job, since, half
+        for n, (row, job, _, half) in found.items():
+            row["helps"] = True
+            tokens = edge.tokens.get(job.name, 0) * job.made / edge.passes[job.name]
+            ready = t + edge.help.restart_s(tokens)
+            helping[n] = row, job, ready, job.made
+            later(ready + edge.help.pass_s * job.left, "helped", row, half)
+
+    def next_help(t: float) -> float:
+        """When a headset that makes nothing will have an object still for long enough."""
+        return min((max(job.grew, since) + STILL_S for job in paused for row, _, since in job.askers
+                    if row["outcome"] == "waiting" and "helps" not in row and row["headset"] not in helping), default=math.inf)
 
     for headset, walk in walks.items():
         for room, (start, end, tour) in enumerate(walk, 1):
@@ -279,6 +320,8 @@ def serve(edge: EdgeModel, walks: dict[int, Iterable[tuple[float, float, Tour]]]
                 pause(job)
             for job in [job for job in paused if job in chosen]:
                 go_on(job)
+        if edge.help:
+            help_out(now)
         if not active:
             continue
         size = max(bisect_right(fits[job.name], job.made) for job in active)  # the longest sequence's
@@ -290,8 +333,11 @@ def serve(edge: EdgeModel, walks: dict[int, Iterable[tuple[float, float, Tour]]]
             many = min(many, max(1, math.ceil((events[0][0] - now) / pass_s)))
         if queue or paused:  # nor beyond the end of a turn, or of somebody's patience
             many = min([many, *(job.turn for job in active if job.turn)])
-        if paused:
-            many = min(many, max(1, math.ceil((min(job.shown for job in paused) + turns.still_s - now) / pass_s)))
+        unhelped = [job.shown for job in paused if not (edge.help and job.helped)]
+        if unhelped:
+            many = min(many, max(1, math.ceil((min(unhelped) + turns.still_s - now) / pass_s)))
+        if edge.help and paused and (when := next_help(now)) < math.inf:
+            many = min(many, max(1, math.ceil((when - now) / pass_s - 1e-9)))
         first, now = now + pass_s, now + many * pass_s
         if turns and len(active) == edge.rows:
             turns.pass_s = pass_s
@@ -433,7 +479,8 @@ def beside(edge: EdgeModel, folder: Path, others: int = 0) -> dict:
     other rule (``other``: in order instead of in turns, or the reverse) or, with ``others``, had it come at so many other
     moments (``elsewhere``)."""
     session, requests = read_session(folder)
-    edge = replace(edge, turns=bool(session["server"].get("turns")))
+    # a mesh finished by its headset is in the log as one that nobody waits for any more, from that moment
+    edge = replace(edge, turns=bool(session["server"].get("turns")), help=None)
     slow = slowness(lambda times: zip(requests, again(edge.slower(times), requests)))
     edge = edge.slower(slow)
     mine, other = again(edge, requests), again(replace(edge, turns=not edge.turns), requests)
@@ -542,6 +589,9 @@ def write(folder: Path, name: str, result: dict) -> None:
              + _moves(result) if result["turns"] else
              "Chi ha un posto lo tiene finché la sua mesh è finita, gli altri aspettano in coda.", "",
              f"Il server riceve {result.get('threads', EdgeModel.threads)} richieste alla volta: chi chiede oltre aspetta fuori, senza vedere niente.", "",
+             *(["Quando un oggetto resta fermo a metà per un secondo, il visore che non sta generando va avanti da solo con l'ultimo che ha "
+                "chiesto, nei tempi di un Quest 2 (" + _paced_as(result["help"]) + "); l'Edge lo lascia per ultimo, e chi finisce prima vince.", ""]
+               if result.get("help") else []),
              "Ferma: il tempo più lungo in cui una mesh resta senza pezzi nuovi, dopo il primo.", ""]
     if result["check"]:
         lines += ["## Contro il server vero", "",
@@ -578,19 +628,19 @@ def write(folder: Path, name: str, result: dict) -> None:
                  "persona.", ""] if shared else []),
               f"| Tempo in una stanza [s] | {'Persone per stanza | Mesh | ' if shared else ''}Oggetti | Oggetti al minuto per visore | "
               f"{limit_cells(lambda name, said: said)} |", "|" + "---|" * (3 + 2 * shared + len(LIMITS))]
-    rule = {True: "a turno", False: "in ordine"}
+    rule = lambda p: "a turno, con l'aiuto dei visori" if p.get("help") else "a turno" if p["turns"] else "in ordine"  # noqa: E731
 
     def meshes(p: dict) -> str:
         return "–" if p["per_room"] == 1 else "una per tutti" if p["share"] else "una a testa"
 
     for p in result["paces"]:
-        lines.append(f"| {text(p['room_s'], 'g')} | " + (f"{p['per_room']} | {meshes(p)} | " if shared else "") + f"{rule[p['turns']]} | "
+        lines.append(f"| {text(p['room_s'], 'g')} | " + (f"{p['per_room']} | {meshes(p)} | " if shared else "") + f"{rule(p)} | "
                      f"{text(p['per_minute'])} | " +
                      limit_cells(lambda name, said: f"**{at_least(p['holds'][name], p['runs'][-1]['headsets'])}**") + " |")
     for p in result["paces"]:
         together = f" con {people(p['per_room'])}" + (f", una mesh {'per tutti' if p['share'] else 'a testa'}" if p["per_room"] > 1 else "") \
             if shared else ""
-        lines += ["", f"Stanze da {text(p['room_s'], 'g')} s in media{together}, oggetti {rule[p['turns']]}:", "", f"| Visori | {header}",
+        lines += ["", f"Stanze da {text(p['room_s'], 'g')} s in media{together}, oggetti {rule(p)}:", "", f"| Visori | {header}",
                   "|" + "---|" * (7 + len(LIMITS))]
         lines += [_figures_row(str(r["headsets"]), r["figures"]) for r in p["runs"]]
     (folder / f"{name}.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -617,6 +667,8 @@ def main(argv=None) -> int:
                          "the real headset's visit at N other moments of its session (default 0)")
     ap.add_argument("--sessions", type=Path, nargs="+", default=None, metavar="DIR",
                     help="sessions of a real headset among simulated ones (benchmarks/results/quest/...): only these, on this GPU")
+    ap.add_argument("--help-from-headset", action="store_true",
+                    help="also with headsets that finish by themselves the objects left half-way (default: as in the measure)")
     ap.add_argument("--jobs", type=int, default=1, help="processes that share the calculation (default 1)")
     args = ap.parse_args(argv)
 
@@ -640,6 +692,7 @@ def main(argv=None) -> int:
     passes = {r["object"]: int(r["steps"]) - 1 for run in measured.values() for r in run if r["steps"]}
     tokens = {r["object"]: int(r["tokens"]) for run in measured.values() for r in run if r.get("tokens")}
     edge = EdgeModel(pass_s, passes, rows, each * rows, turns=turns, swap_s=SWAP_S.get(gpu, SPARE_S), tokens=tokens, stretch=stretch,
+                     help=Pace(**meta["help"]) if meta.get("help") else None,
                      share=bool(server.get("share", True)))  # the servers of before 30 December: one person per room, all the same
     if args.sessions:
         found = [beside(edge, folder, args.others) for folder in args.sessions]
@@ -668,25 +721,34 @@ def main(argv=None) -> int:
     seeds = range(args.seed + 1, args.seed + 1 + args.others)  # neither the measure's nor the visits'
     others = [o for o in each_of(args.jobs, other_measures, [((edge, c["headsets"], tours, plan, seeds), {}) for c in checked if args.others])]
     # as the server was, and without what makes it hold more: the turns, or one mesh for everybody
-    in_order, for_each = replace(edge, turns=False, places=rows), replace(edge, share=False)
+    measured_help = edge.help
+    if args.help_from_headset and not edge.help:
+        if not edge.turns:
+            ap.error("--help-from-headset: the objects of this server do not take turns")
+        edge = replace(edge, help=QUEST_2)
+    alone = replace(edge, help=None)
+    in_order, for_each = replace(alone, turns=False, places=rows), replace(edge, share=False)
     rules = [(room_s, k, rule) for room_s in args.room_s or [meta["room_s"]] for k in args.per_room or [plan["per_room"]]
-             for rule in [edge] + [in_order] * turns + [for_each] * (k > 1 and edge.share)]
+             for rule in [edge] + [alone] * bool(edge.help) + [in_order] * turns + [for_each] * (k > 1 and edge.share)]
     for (room_s, k, rule), runs in zip(rules, each_of(args.jobs, capacity, [((rule, tours, room_s, args.visits, args.seed, k), {})
                                                                             for room_s, k, rule in rules])):
-        paces.append({"room_s": room_s, "per_room": k, "share": rule.share, "turns": rule.turns, "holds": held(runs), "runs": runs,
+        paces.append({"room_s": room_s, "per_room": k, "share": rule.share, "turns": rule.turns, "help": bool(rule.help),
+                      "holds": held(runs), "runs": runs,
                       "per_minute": 60 * statistics.fmean(len(t.looks) for t in tours) / room_s})
         together = f" with {k} people, {'one mesh for all' if rule.share else 'a mesh for each'}" if k > 1 else ""
-        print(f"rooms of {room_s:g} s{together}, {'taking turns' if rule.turns else 'in order'}, headsets the Edge holds: " +
+        helped = ", with the headsets' help" if rule.help else ""
+        print(f"rooms of {room_s:g} s{together}, {'taking turns' if rule.turns else 'in order'}{helped}, headsets the Edge holds: " +
               spoken(lambda name: at_least(paces[-1]["holds"][name], runs[-1]["headsets"], "at least")), flush=True)
     another = args.per_room and args.per_room != [plan["per_room"]]
     name = "_".join([*(["forecast", gpu.removeprefix("NVIDIA GeForce ").lower().replace(" ", "_"), str(rows),
                         *(str(s) for s in stretch if s not in usual)] if args.on else ["model"]),
-                     *(["per_room", *map(str, args.per_room)] if another else [])])
+                     *(["per_room", *map(str, args.per_room)] if another else []), *(["help"] if edge.help and not measured_help else [])])
     write(args.measure, name, {"gpu": gpu, "compared_on": here, "compared_rows": measured_rows, "pass_s": pass_s, "sizes": sizes,
                                "stretch": stretch, "interpolated": [s for s in stretch if s not in known], "slower": slower,
                                "others": others, "window_s": meta["window_s"],
                                "passes": passes, "tokens": tokens, "rows": rows, "turns": turns, "threads": edge.threads,
-                               "join_s": edge.join_s, "swap_s": edge.swap_s, "tours": [t.session for t in tours],
+                               "help": asdict(edge.help) if edge.help else None, "join_s": edge.join_s,
+                               "swap_s": edge.swap_s, "tours": [t.session for t in tours],
                                "visits": args.visits, "seed": args.seed, "check": checked, "paces": paces})
     print(f"-> {args.measure / name}.md")
     return 0

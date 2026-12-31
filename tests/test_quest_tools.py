@@ -572,7 +572,13 @@ def test_session_with_the_reserve_copies_the_decoder_only(tmp_path, monkeypatch)
     assert (settings["reserve"], settings["encoder"], settings["backend"], settings["precision"], settings["all_objects"]) == \
         (True, "edge", "cpu", "fp32", False)
     assert settings["objects"] == ["box_01", "lamp_01"]  # those the server serves
-    assert settings["split"] is False
+    assert settings["split"] is False and settings["help"] is False
+    helping = ["session", "wifi", "--reserve", "--help-from-headset", "--server-args"]
+    assert quest.push_reserve(headset, quest.build_parser().parse_args([*helping, RESERVE_ARGS]), PACKAGE)["help"] is True
+    # an edge that makes nothing is not helped, nor one whose objects do not take turns
+    for server, more in ((RESERVE_ARGS, ["--split"]), (RESERVE_ARGS + " --no-turns", [])):
+        args = quest.build_parser().parse_args([*helping, server, *more])
+        assert quest.push_reserve(headset, args, PACKAGE)["help"] is False
     args = quest.build_parser().parse_args(["session", "wifi", "--split", "--server-args", RESERVE_ARGS])
     split = quest.push_reserve(headset, args, PACKAGE)  # the edge only encodes: the same copy, every mesh made there
     assert split["split"] and split["reserve"] and json.loads(headset.files[ONDEVICE_JSON]) == split
@@ -1342,6 +1348,14 @@ def test_a_session_beside_simulated_headsets_does_not_measure_the_accuracy(monke
         with pytest.raises(Reached):
             quest.cmd_session(_Headset(), quest.build_parser().parse_args(["session", "usb", "--server-args", *options]))
         assert commands[-1].count("--no-quality") == times, options
+
+
+def test_the_simulated_headsets_help_if_the_real_one_does(tmp_path, monkeypatch):
+    commands = []
+    monkeypatch.setattr(quest.subprocess, "Popen", lambda cmd, **kw: commands.append(cmd))
+    for helping in (False, True):
+        quest.SimulatedHeadsets("http://127.0.0.1:8000", 3, 120, tmp_path, helping)
+    assert ["--help-from-headset" in cmd for cmd in commands] == [False, True]
 
 
 def test_simulated_headsets_need_an_edge_that_makes_the_meshes(monkeypatch, tmp_path, capsys):

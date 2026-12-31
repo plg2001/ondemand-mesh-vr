@@ -1,0 +1,11 @@
+timestamp,label,source,backend,model,points_sent,bytes_up,bytes_down,triangles,prepare_ms,round_trip_ms,server_ms,queue_ms,inference_ms,network_ms,load_ms,total_ms,first_ms
+2026-12-31T16:16:06.061,box_01,on-demand,model,meshinpainting,0,1038,727,12,0.0,4026.8,3297.9,940.7,1966.7,728.9,0.3,4033.1,1220.4
+2026-12-31T16:16:12.554,cylinder_01,on-demand,model,meshinpainting,0,1030,2928,92,0.0,10524.6,9769.4,1992.9,7666.8,755.3,0.2,10528.0,2545.4
+2026-12-31T16:16:21.746,bookcase_01,on-demand,model,meshinpainting,0,1454,6444,38,0.0,19722.4,19139.6,1774.2,17299.1,582.8,0.2,19737.5,1029.9
+2026-12-31T16:16:30.559,chair_01,on-demand,model,meshinpainting,0,1398,6682,184,0.0,24409.7,24280.8,7036.6,17144.4,128.9,0.3,24413.2,243.4
+2026-12-31T16:16:35.764,bench_01,on-demand,model,meshinpainting,0,1624,4744,113,0.0,23116.5,22819.8,9685.3,12995.3,296.7,0.1,23117.8,638.3
+2026-12-31T16:16:38.505,table_01,on-demand,model,meshinpainting,0,1342,2972,70,0.0,12292.0,12212.3,4514.3,7639.6,79.8,0.3,12295.0,293.2
+2026-12-31T16:17:01.223,monitor_01,on-demand,model,meshinpainting,0,1075,6601,78,0.0,30610.1,30431.7,4394.8,25776.1,178.4,0.7,30615.4,502.5
+2026-12-31T16:17:15.737,trashcan_01,on-demand,model,meshinpainting,0,804,6353,63,0.0,39867.7,39387.2,7700.7,31501.1,480.6,1.0,39879.1,541.4
+2026-12-31T16:17:19.409,microwave_01,on-demand,model,meshinpainting,0,1244,4011,110,0.0,39111.3,38873.9,17461.3,21285.0,237.4,0.8,39120.7,509.1
+2026-12-31T16:17:38.048,laptop_01,on-demand,model,meshinpainting,0,1172,7217,20,0.0,59479.4,59371.1,36252.7,23095.0,108.4,10.7,59494.7,449.5

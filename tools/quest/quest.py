@@ -678,6 +678,8 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
              "speculator": model != "meshpad" or not args.no_speculator,
              "max_new_tokens": args.max_new_tokens, "time_budget_s": args.time_budget_s} if args.split else {}
     settings = {"model": model, "package": f"{ONDEVICE_DIR}/{model}", "reserve": True, "split": bool(args.split),
+                # an object that waits for its turn on a full edge is made here meanwhile: with the engine that takes turns
+                "help": bool(args.help_from_headset and model == "meshinpainting" and not args.split and "--no-turns" not in given),
                 "encoder": "edge",
                 "backend": "cpu", "precision": "fp32",  # not yet tried on the GPU (our kernels, 23 December, beat the CPU)
                 # the edge's tokens are made with the speculator: whoever goes on with them uses it too
@@ -698,7 +700,7 @@ def push_reserve(adb: Adb, args, package: str) -> Optional[dict]:
         print("Split: the edge server encodes the sketches, the headset generates every mesh"
               + (", all of them one after the other, in view or not" if settings["all_objects"] else "") + ".")
     else:
-        print("Reserve on the headset: it goes on by itself if the edge server is lost.")
+        print("Reserve on the headset: it goes on by itself if the edge server is lost" + (", or full." if settings["help"] else "."))
     return settings
 
 
@@ -1259,10 +1261,11 @@ class SimulatedHeadsets:
     """The other headsets of a session (--simulated N): benchmarks.headsets in a process of its own, next to the real
     one. It ends when its input is closed: with this script too, whatever way that ends."""
 
-    def __init__(self, base: str, count: int, room_s: float, dest: Path):
+    def __init__(self, base: str, count: int, room_s: float, dest: Path, helping: bool = False):
         self.rows = dest / "simulated.csv"  # one row per object, as soon as its mesh is there
         self.proc = subprocess.Popen([sys.executable, "-m", "benchmarks.headsets", "--url", base, "--headsets", str(count),
-                                      "--room-s", f"{room_s:g}", "--until-stopped", "--out", str(dest)],
+                                      "--room-s", f"{room_s:g}", "--until-stopped", "--out", str(dest),
+                                      *(["--help-from-headset"] if helping else [])],
                                      cwd=ROOT, stdin=subprocess.PIPE)
 
     def warm_up(self) -> bool:
@@ -1578,7 +1581,7 @@ def cmd_session(adb: Adb, args) -> int:
     others = None
     if simulated:
         wait_for_scene(remote or local)
-        others = SimulatedHeadsets(remote or local, simulated, args.simulated_room_s, dest)
+        others = SimulatedHeadsets(remote or local, simulated, args.simulated_room_s, dest, bool((reserve or {}).get("help")))
         if not others.warm_up():
             print("The simulated headsets stopped by themselves: see the messages above.")
             if outage:
@@ -1820,6 +1823,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reserve", action="store_true",
                    help="MeshInPainting or MeshPad with --batch: the headset finishes the meshes by itself if the edge is "
                         "lost (copies the model's decoder there, 343 or 709 MB, the first time)")
+    p.add_argument("--help-from-headset", action="store_true",
+                   help="with --reserve and MeshInPainting: also when the edge is full, the headset finishes by itself an object left half-way; "
+                        "so do the simulated ones")
     p.add_argument("--split", action="store_true",
                    help="MeshInPainting or MeshPad with --batch: the edge only encodes the sketches, the headset generates "
                         "every mesh")

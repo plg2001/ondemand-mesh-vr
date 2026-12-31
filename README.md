@@ -29,7 +29,8 @@ a time instead of 64, takes an RTX 3090 from 40 headsets to 60 in the same five 
 within 10), and to 78 over thousands of visits, computed; a real Quest 2 among 59 simulated headsets waited 4.3 s for its
 slowest mesh (section 9.3h). The third, one mesh for everybody who looks at the same object: an Edge then holds a number of rooms,
 whoever is inside. The RTX 3090 held 120 headsets with two people in each room and 240 with four, measured (156 and 312 computed;
-section 9.3i). The server all this started from held 5 on the same card. What others have done, in Italian:
+section 9.3i). The server all this started from held 5 on the same card. The fourth, for when the headsets are too many all the same: each
+finishes by itself an object the Edge has left half-way (section 9.3j). What others have done, in Italian:
 [`docs/stato_arte_molti_visori.md`](docs/stato_arte_molti_visori.md).
 
 Documentation (the documents in `docs/` are in Italian):
@@ -427,6 +428,7 @@ python -m edge.server --backend model --model meshinpainting --batch 8 --no-shar
 | `...&stream=1` | either of the two: the tokens while the mesh is generated (section 9.3b) |
 | `...&room=...` | the mesh is shared only with the requests that say the same room (section 9.3i): for measures |
 | `POST /condition?object_id=...` | body = a sketch: what the encoder makes of it, for a model on the headset (MeshPad and MeshInPainting with `--batch`, section 9.3c) |
+| `POST /help?client=...&state=on\|off\|done` | the headset that sent the request with `&client=...` is making that object by itself, has stopped, or has finished it (MeshInPainting with `--batch`, section 9.3j) |
 | `GET /shapes` | clouds stored on the server (`data/inputs/manifest.json`) |
 | `GET /shapes/{name}/points?points=2048` | points of a cloud stored on the Edge ("the scene lives on the Edge" scenario) |
 | `GET /shapes/{name}/mesh?points=2048` | mesh reconstructed from a cloud stored on the Edge |
@@ -604,7 +606,7 @@ and shows their output in the log at the bottom. Since 8 December it is built ar
   tokens, for MeshPad and MeshInPainting «Encoding» on the headset or on the Edge (9.3d), when the sketches or the clouds are encoded, speculator, synchronous readback, «anche senza guardarli» =
   `--all-objects`, the package on the PC and on the headset; Edge: «Limite per mesh» in seconds and tokens, «Oggetti» «Insieme» fino a N or «Uno alla volta»
   for MeshPad, MeshInPainting and MeshAnything V2 = `--batch N` (on with 8 for the last two), «Quelli in più» for MeshInPainting: «Iniziano subito» or
-  «Aspettano un posto» (= `--no-turns`, 9.3g; back to the first when the window is closed), «Se cade l'Edge»: «Continua il visore» (= `--reserve`, 9.3c) or «Si aspetta», «Spegni l'Edge» = `--edge-off-after`, «Altri visori» = `--simulated N`:
+  «Aspettano un posto» (= `--no-turns`, 9.3g; back to the first when the window is closed), «Se cade l'Edge»: «Continua il visore» (= `--reserve`, 9.3c) or «Si aspetta», «Se è pieno»: «Aiuta il visore» (= `--help-from-headset`, 9.3j; with the reserve) or «Si aspetta», «Spegni l'Edge» = `--edge-off-after`, «Altri visori» = `--simulated N`:
   simulated headsets that share the Edge with the real one (9.3f; back to 0 when the window is closed), the method of the classical
   reconstruction, the mock's wait, «Server» = this PC or another one through SSH (section 7, way 3), and «Avanzate»: port, device, precision, variant, accuracy, saving the meshes, other
   server options, «Copia il comando», «API») and the **forecast**: for each chosen object the time of the last saved
@@ -976,7 +978,7 @@ middle, the headset goes on from the tokens it has received, and it makes the ob
   without the reserve); `--edge-off-after S` kills the server S seconds
   after the first request, `--edge-back-after S` starts it again later. EdgeControl: Sessione, «Se cade l'Edge»: «Continua il visore» (with MeshInPainting
   or MeshPad and «Insieme»; on by default), «Spegni l'Edge» (for that session only). The app writes
-  `reserve_events.csv`: for each object the tokens made by each side, the silence, the wait for its turn, the time to go on.
+  `reserve_events.csv`: for each object the tokens made by each side, the silence, the wait for its turn, the time to go on, and why (`lost`, or `full`: 9.3j).
   The summary has a section on it, and Risultati says which meshes the headset made.
 - **Checks**: from any pass of another's generation the same tokens follow (`tests/test_passes.py` on a tiny model; the
   app's self-test on the real weights). The whole app in Unity on this PC, with the real server killed, made silent, or
@@ -1519,6 +1521,65 @@ than whoever asked first. The twelve meshes are the server's. The app is the one
 - **Nothing changes for whoever is alone in a room**: the lab's 60 headsets measured and 78 computed (9.3h) stand as they are.
 - **What is assumed**: that the people of a room go round together and look at all the same objects. Coming together is the worst case for their waits: whoever came
   later would find the meshes ready. Looking at the same objects is the best one: a mesh that only one of them looks at is made for that one.
+
+### 9.3j The headset helps when the Edge is full
+
+With more objects than places in a pass the Edge leaves some half-way (9.3g), while the headset that waits for them has the same model in its
+memory, the reserve (9.3c), and does nothing with it. Since 31 December it uses it (MeshInPainting with `--batch`, objects taking turns and the reserve ready;
+the choice and the ways compared: `docs/superpowers/specs/2026-12-31-il-visore-aiuta-design.md`):
+
+- **Which object**: one of its own that has pieces already and has received none for 1 s. Of these the last one it asked for, which the Edge
+  would reach last. One at a time, from the tokens received.
+- **The Edge is told** (`POST /help`) and from then on serves that object after all the others, with the places left over. It does not drop it.
+- **Whoever finishes first wins.** If the Edge gets past the headset, the headset stops and may take another object; never the same one twice.
+- **A mesh several people wait for** (9.3i) goes last only if all of them are making it by themselves.
+- The tokens are the same, the model being greedy and in fp32 on both sides. If they ever differed, the Edge's would stay.
+
+`quest.py session wifi --reserve --help-from-headset`, or EdgeControl: «Se è pieno»: «Aiuta il visore» (on by default) or «Si aspetta».
+`ondemand_events.csv` says `help` for a mesh the headset finished this way, `reserve_events.csv` says `full`, the server's log `by headset`: it is not
+an error. The simulated headsets of `--simulated N` do the same: they have no model, they wait for as long as a Quest 2 takes (1.65 s to
+start again, 10.5 ms for each token received, 111 ms a pass: its sessions), then say that they have finished. The load on the server is the real one.
+
+```powershell
+python -m benchmarks.headsets --headsets 4 6 --help-from-headset --server-args "--backend model --model meshinpainting --batch 8 --no-quality"
+python -m benchmarks.edge_model benchmarks/results/visori_rtx3090_20261229/headsets --help-from-headset
+```
+
+**Measured on the GT 1030**: five minutes each, `--batch 8`, rooms of 120 s, a headset in each, the same objects at the same instants.
+
+| Headsets | Help | Objects | Whole mesh, median / 95% [s] | Mesh within 10 s | 20 s | 30 s |
+|---|---|---|---|---|---|---|
+| 4 | no | 107 | 19.5 / 37.0 | 21% | 53% | 82% |
+| 4 | **yes** | 107 | 15.7 / 32.6 | 29% | 65% | **93%** |
+| 6 | no | 158 | 33.1 / 57.0 | 15% | 33% | 44% |
+| 6 | **yes** | 158 | 26.0 / 47.2 | 18% | 39% | **58%** |
+
+- The first two rows were measured one after the other (`benchmarks/results/visori_gt1030_aiuto_controllo_20261231`, `visori_gt1030_aiuto_20261231`), the
+  last one just after (`visori_gt1030_aiuto_6_20261231`); 6 without help is the measure of 28 December (9.3g). The first piece always comes within 1 s.
+- **The calculation finds all of them again**: 107 objects of 107 and 158 of 158 end in the same way, 0.2 s from the measured instants with 4 headsets and 1.7 s with 6
+  (medians).
+- **A first attempt was disturbed**: the passes took 1.38 times as long as on their own instead of 1.06-1.09, and only 64% and 41% of the meshes came within 30 s. Timed on their own soon after,
+  the passes were back to normal; what slowed them down was not found. It is in `visori_gt1030_aiuto_disturbata_20261231`.
+
+**Computed for the RTX 3090** (32 places, rooms of 120 s, 2000 visits for each number; `visori_rtx3090_20261229/headsets/model_help.md`). Whole meshes in time, without help
+and with it:
+
+| Headsets | Within 10 s | Within 30 s | Whole mesh, 95% [s] | Finished by the headset |
+|---|---|---|---|---|
+| 72 | 98% → 98% | 100% → 100% | 8.1 → 6.9 | 0.2% |
+| 78 | 95% → 97% | 100% → 99% | 10.0 → 8.3 | 0.6% |
+| 85 | 87% → 93% | 100% → 99% | 13.4 → 11.4 | 1.4% |
+| 93 | 56% → 88% | 100% → 97% | 18.4 → 16.0 | 3.2% |
+| 97 | 20% → **84%** | 45% → **96%** | 63.3 → 18.9 | 4.0% |
+
+- **The number held hardly moves: 78 → 81** (mesh within 10 s, first piece within 1 s). What changes is what happens beyond it: without help the queue grows without end from
+  about 95 headsets on, with it the waits get longer by degrees.
+- **It has a price**: a long mesh made by a headset may come after 30 s, so with 78 to 93 headsets a few more objects miss that limit than without help.
+- Not measured on that card yet: `bash docker/run.sh --only help` (80 to 110 headsets, about half an hour).
+
+**The app in Unity's editor**, the real server with only two places on the GT 1030, 12 objects in view at once (`StreamingSelfTest`, `-streamExpect help`;
+`benchmarks/results/app_aiuto_20261231`): the twelve meshes are the server's. The headset's model finished the round table and the lamp; it had begun the laptop too, when the Edge got past it
+and it left it. 70 frames per second while it generates. **Nobody has tried it on the Quest yet.** It needs the APK of 31 December, built that evening.
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

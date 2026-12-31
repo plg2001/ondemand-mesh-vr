@@ -104,3 +104,30 @@ def test_who_leaves_during_its_round_frees_it():
     """A client that goes away, or a mesh that ends: the round goes on with the others."""
     told, _ = _play({1: "ab", 2: "cd"}, {"a": 30, "b": 30, "c": 3, "d": 30}, still_s=3.0, until=99)
     assert told[6] == "ac" and told[7] == "ad"  # c needed only one pass more
+
+
+def _going(name, order, turn=0, shown=0.0, helped=False):
+    return SimpleNamespace(name=name, order=order, turn=turn, shown=shown, helped=helped)
+
+
+def test_an_object_its_headset_is_making_goes_after_all_the_others():
+    """Not even first come, nor in its first turn, nor the one that has stood still the longest."""
+    a, b, c = _going("a", 0, helped=True), _going("b", 1), _going("c", 2)
+    turns = Turns(2, still_s=3.0)
+    assert turns.choose([a, b], [c], 2, now=1.0) == [b, c]
+    assert turns.last([a, b]) is a and turns.room([_going("d", 3, turn=2, helped=True), b], 2) == 2
+    a.shown, c.shown = 0.0, 5.0
+    assert turns.choose([b, c], [a], 2, now=9.0) == [b, c] and a.turn == 0
+
+
+def test_with_places_to_spare_the_edge_goes_on_with_it_too():
+    a, b = _going("a", 0, helped=True), _going("b", 1)
+    assert Turns(2).choose([b], [a], 2, now=1.0) == [b, a]
+
+
+def test_a_headset_that_gives_up_leaves_the_object_where_it_was():
+    a, b, c = _going("a", 0, helped=True), _going("b", 1), _going("c", 2)
+    turns = Turns(2, still_s=99.0)
+    turns.choose([b, c], [a], 2, now=1.0)
+    a.helped = False
+    assert turns.choose([b, c], [a], 2, now=2.0) == [a, b]

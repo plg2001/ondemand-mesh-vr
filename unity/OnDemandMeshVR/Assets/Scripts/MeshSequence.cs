@@ -44,6 +44,17 @@ public sealed class MeshSequence
     /// <summary>How many times a repeated token was not the one already here.</summary>
     public int Corrections { get; private set; }
 
+    /// <summary>These tokens, from position at on, are the ones already here (or come after them).</summary>
+    public bool Agrees(int at, IReadOnlyList<int> ids)
+    {
+        if (at > Ids.Count)
+            return false;
+        for (var i = 0; i < ids.Count && at + i < Ids.Count; i++)
+            if (Ids[at + i] != ids[i])
+                return false;
+        return true;
+    }
+
     readonly List<int> _new = new List<int>();
 
     /// <summary>The tokens of the sequence from position at on (0 = its beginning); returns the position after them.

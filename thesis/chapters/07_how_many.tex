@@ -60,6 +60,20 @@
     \file{benchmarks/results/visori_gt1030_condivise_20261230}, \file{benchmarks/results/visori_rtx3090_condivise_20261231}.}
 \end{notes}
 
+\section{When They Are Too Many: the Headset Helps}
+\label{sec:headset-helps}
+\begin{notes}
+  \item An object left half-way for 1~s is taken over by the headset that waits for it, one at a time, the last one it asked for, from the tokens
+    received (\cref{sec:reserve}). The Edge serves it after all the others, and whoever finishes first wins.
+  \item On the GT~1030, measured, whole meshes within 30~s: with 4 headsets 82\% without help and 93\% with it, with 6 44\% and 58\%.
+  \item On the RTX~3090, computed: the number held hardly moves, from 78 to 81. Beyond it the meshes within 10~s are 88\% instead of 56 with 93
+    headsets, 84\% instead of 20 with 97: the waits get longer by degrees instead of without end.
+  \item The price: some long meshes made by a headset come after 30~s.
+  \item \todo{The RTX~3090 measured, and the \quest{} worn.}
+  \source{\file{README.md}, section 9.3j; \file{docs/superpowers/specs/2026-12-31-il-visore-aiuta-design.md};
+    \file{benchmarks/results/visori_gt1030_aiuto_20261231} and the two folders named in 9.3j.}
+\end{notes}
+
 \section{How Many Headsets on Two GPUs}
 \label{sec:numbers}
 \begin{notes}

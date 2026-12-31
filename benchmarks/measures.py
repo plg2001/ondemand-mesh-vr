@@ -95,10 +95,11 @@ def session_rows(folder: Path) -> list[dict]:
                      "secondi": _number(o.get("seconds")),
                      "token": _number(o.get("tokens"), 0), "triangoli": _number(o.get("triangles"), 0) if ok else "",
                      "fscore": _number(o.get("fscore"), 3) if ok else "",
-                     **({"dove": "visore (codifica edge)" if is_split(session) else "visore (riserva)"} if o.get("by") == "reserve" else {})})  # the edge was lost
+                     **({"dove": "visore (codifica edge)" if is_split(session) else "visore (riserva)"} if o.get("by") == "reserve"
+                        else {"dove": "visore (aiuto)"} if o.get("by") == "help" else {})})  # the edge was lost, or full
     if not on_headset:
         for r in ses.server:  # the requests the server could not serve are measures too
-            if r.get("status") and r["status"] != "ok":
+            if r.get("status") and r["status"] not in ("ok", "by headset"):
                 seconds = _f(r, "server_ms")
                 rows.append({**common, "oggetto": r.get("object_id") or "", "esito": r["status"],
                              "secondi": _number(seconds / 1e3 if seconds is not None else None)})

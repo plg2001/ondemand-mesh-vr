@@ -33,6 +33,7 @@ class Client:
 
     def __init__(self, request_id: str, stream: bool = False):
         self.id, self.stream, self.asked = request_id, stream, time.perf_counter()
+        self.helps = self.finished = False  # its headset is making the mesh too, or has finished it
         self._lines: list[str] = []
         self._news, self._over = asyncio.Event(), False
 
@@ -101,6 +102,11 @@ class Making:
         if ids and self.wanted:
             self._loop.call_soon_threadsafe(self._tokens, ids)
         return self.wanted
+
+    def helped(self) -> bool:
+        """Everybody who waits for the mesh is making it by themselves too: the model may leave it for last."""
+        clients = list(self.clients)
+        return bool(clients) and all(c.helps for c in clients)
 
     def on_start(self, what: dict) -> None:
         self._loop.call_soon_threadsafe(self._begin, what)

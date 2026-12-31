@@ -26,9 +26,38 @@ public class StreamDone
     public int tokens, steps, triangles, vertices, raw_triangles, batch_max = 1;
     public double[] centre = { 0, 0, 0 };
     public double scale = 1;
-    public bool truncated;
+    public bool truncated, shared;  // shared: the mesh had been made, or begun, for another request
     public double fscore = double.NaN, precision = double.NaN, recall = double.NaN, chamfer_l2 = double.NaN;
     public string glb = "";  // base64
+}
+
+/// <summary>A streamed request seen by whoever may do without it: its name for the server (POST /help), what has come so far,
+/// and Stop, when its mesh is no longer wanted.</summary>
+public sealed class StreamHandle
+{
+    public readonly string Name = Guid.NewGuid().ToString("N").Substring(0, 12);
+
+    public bool Stopped { get; private set; }
+
+    /// <summary>Since when (realtimeSinceStartup) the object has been waiting for its turn, after some pieces: the server says it
+    /// every second in which it has no tokens for it. -1 = it is growing, or nothing has come yet.</summary>
+    public double StillSince { get; private set; } = -1;
+
+    double _grew = -1;
+
+    public void Heard(int tokens)
+    {
+        if (tokens > 0)
+            (_grew, StillSince) = (Time.realtimeSinceStartupAsDouble, -1);
+    }
+
+    public void Waits()
+    {
+        if (_grew >= 0)
+            StillSince = _grew;
+    }
+
+    public void Stop() => Stopped = true;
 }
 
 /// <summary>

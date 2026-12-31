@@ -959,6 +959,7 @@ class PassesBackend(SketchConditions):
             log(f"[edge] the GPU memory holds {self.engine.rows} objects at a time, not {max_batch}")
         self.engine.paused_bytes = PAUSED_SHARE * free_memory_bytes("cpu")
         self.max_batch = self.engine.rows * (2 if turns else 1)  # requests a headset may keep open
+        self.helps = turns  # reconstruct_sketch(helped=...)
         self.worker = PassWorker(self.engine)
         if warm_up:  # encoder pages now, not in the first request
             p.begin("warmup", "warm-up · encoder paged in, cast to fp32 · RADIO encode (cpu) + 12 tokens")
@@ -997,10 +998,11 @@ class PassesBackend(SketchConditions):
         cond, _ = self.condition(strokes, background=True)
         self.worker.prepare(sketch_key(strokes), cond).add_done_callback(lambda _: done())
 
-    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None, on_start=None) -> Reconstruction:
+    def reconstruct_sketch(self, strokes: np.ndarray, seed: int = 0, on_tokens=None, on_start=None, helped=None) -> Reconstruction:
         """As ModelBackend.reconstruct_sketch (one attempt: greedy, so on_start has no seed to tell), with the waits in
         info["queue_ms"], the pauses among them ("paused_s", "pauses"). on_tokens(ids) gets the new tokens after every pass
-        (passes.PassWorker.submit; returning False drops the object, 499). info:
+        (passes.PassWorker.submit; returning False drops the object, 499). helped() -> bool: whoever waits for this mesh is
+        making it by itself too: the others come first (mesh_wrappers.turns). info:
         "centre" and "scale" of canonical (the tokens' triangles -> the mesh's frame), "raw_triangles" (the tokens'
         triangles before the clean-up), "first_triangle_s" since the request."""
         from mesh_wrappers.mesh_io import canonical
@@ -1020,7 +1022,7 @@ class PassesBackend(SketchConditions):
             cond, encoder_s = self.condition(strokes)
             t_enc = time.perf_counter()
             fin = self.worker.submit(cond, self.time_budget_s, self.max_new_tokens, listen,
-                                     self.sketch_key(strokes)).result()
+                                     self.sketch_key(strokes), helped=helped).result()
         except BudgetExceeded as e:
             raise ReconstructionError(f"time budget of {self.time_budget_s} s exceeded ({e})", 504) from e
         except Cancelled as e:

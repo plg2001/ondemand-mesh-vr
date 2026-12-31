@@ -46,8 +46,18 @@ def test_people_in_the_same_rooms_and_the_start_are_one_command():
         assert plan[f"{name}_hours"].split()[3] == plan[name].split("--out ")[1] and "--others 100" in plan[f"{name}_hours"]
 
 
+def test_headsets_that_help_are_one_command():
+    """The numbers of headsets of 29 December that were too many, or nearly, with the same walks and the same server."""
+    plan = _planned("--only", "help", "--out", "somewhere")
+    assert list(plan) == ["help", "help_hours"]
+    without = _planned("--only", "headsets", "--out", "somewhere")["headsets"]
+    options = lambda step: step.split("--server-args ")[1].split(" --out")[0]  # noqa: E731
+    assert "--help-from-headset" in plan["help"] and options(plan["help"]) == options(without)
+    assert plan["help_hours"].split()[3] == plan["help"].split("--out ")[1] and "--others 100" in plan["help_hours"]
+
+
 def test_the_long_measures_run_only_when_asked_for():
-    assert not {"headsets", "headset_check", "headset_passes", "headset_hours", "shared", "shared_four", "shared_hours",
+    assert not {"help", "help_hours", "headsets", "headset_check", "headset_passes", "headset_hours", "shared", "shared_four", "shared_hours",
                 "shared_four_hours", "start", "start_hours", "points"} & set(_planned())
     assert list(_planned("--only", "gpu", "tests")) == ["gpu", "tests"]
 

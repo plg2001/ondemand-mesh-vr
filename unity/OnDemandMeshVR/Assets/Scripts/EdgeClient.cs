@@ -56,6 +56,7 @@ public class EdgeClient
     public class Response
     {
         public bool Ok;
+        public bool Stopped;           // the app no longer wanted the mesh (StreamHandle.Stop)
         public bool ConnectionFailed;  // the server could not be reached at all (off, wrong address, firewall)
         public long StatusCode;        // HTTP status of the answer (0 = no answer)
         public string Error = "";
@@ -88,6 +89,7 @@ public class EdgeClient
         public float budget_s;     // the server gives up on a mesh after this many seconds; 0 = never
         public string input = "";  // what the backend takes: "points", "sketch" (MeshPad) or "both" (mock); "" = older server: points
         public int preparing;      // objects of the scene the server is still encoding (just started)
+        public bool help;          // POST /help: the headset may make by itself an object that waits for its turn
         public bool condition;     // POST /condition gives the encoder's output, for the model on the headset (reserve)
         public string weights = "";  // the official weights it belongs to (as X-Weights); "" = none, or an older server
         public bool stream;        // POST /reconstruct?...&stream=1 sends the tokens while the mesh is generated
@@ -216,9 +218,10 @@ public class EdgeClient
     /// no tokens: after silenceSeconds without anything it is lost, whatever the connection says (a Wi-Fi that drops does
     /// not close it).</summary>
     public async Task<Response> ReconstructStreamAsync(byte[] body, bool sketch, string objectId, Action<StreamStart> onStart,
-                                                       Action<int[]> onTokens, double silenceSeconds)
+                                                       Action<int[]> onTokens, double silenceSeconds, StreamHandle handle = null)
     {
-        var url = $"{BaseUrl}/reconstruct?format={(sketch ? "sketch" : "xyz")}&stream=1&object_id={UnityWebRequest.EscapeURL(objectId)}";
+        var url = $"{BaseUrl}/reconstruct?format={(sketch ? "sketch" : "xyz")}&stream=1&object_id={UnityWebRequest.EscapeURL(objectId)}" +
+                  (handle != null ? $"&client={handle.Name}" : "");
         var handler = new TokenDownloadHandler();
         using var request = new UnityWebRequest(url, UnityWebRequest.kHttpVerbPOST)
         {
@@ -230,6 +233,11 @@ public class EdgeClient
         var status = 0;
         handler.Parser.Started += onStart;
         handler.Parser.Tokens += onTokens;
+        if (handle != null)
+        {
+            handler.Parser.Tokens += ids => handle.Heard(ids.Length);
+            handler.Parser.Waiting += _ => handle.Waits();
+        }
         handler.Parser.Done += d => r.Done = d;
         handler.Parser.Failed += (message, code) => (failure, status) = (message, code);
         var timer = Stopwatch.StartNew();
@@ -243,6 +251,12 @@ public class EdgeClient
             for (long received = 0; !op.isDone;)
             {
                 await Task.Yield();
+                if (handle is { Stopped: true })
+                {
+                    request.Abort();
+                    r.Stopped = true;
+                    return r;
+                }
                 Listen(handler.Received != received);
                 received = handler.Received;
                 var patience = received > 0 ? silenceSeconds : Math.Max(silenceSeconds, FirstLineSeconds);
@@ -301,6 +315,27 @@ public class EdgeClient
             r.Glb = Convert.FromBase64String(d2.glb);
         r.Ok = true;
         return r;
+    }
+
+    /// <summary>POST /help: the headset makes by itself, too, the mesh of a request under way ("on"), has given up ("off"), or
+    /// has finished it ("done"). False when the server did not take it (its mesh may have ended meanwhile).</summary>
+    public async Task<bool> HelpAsync(StreamHandle handle, string state)
+    {
+        using var request = new UnityWebRequest($"{BaseUrl}/help?client={handle.Name}&state={state}", UnityWebRequest.kHttpVerbPOST)
+        {
+            downloadHandler = new DownloadHandlerBuffer(), timeout = 5
+        };
+        try
+        {
+            var op = request.SendWebRequest();
+            while (!op.isDone)
+                await Task.Yield();
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        return request.result == UnityWebRequest.Result.Success;
     }
 
     /// <summary>POST /condition: the encoder's output for a sketch, little-endian fp16, and the package and the official

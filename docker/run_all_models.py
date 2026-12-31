@@ -29,7 +29,8 @@ CRITICAL = {"gpu"}  # a step whose failure stops the run
 # normals estimated by the server), to see whether their runaway generations (10083 tokens) come from the input
 OPTIONAL = {"points", "mav2_true", "mip_pc_true", "export_mip", "export_meshpad", "paper_system", "paper_edge",
             "paper_steps", "paper_check", "paper_meshpad_batch", "headset_check", "headset_passes", "headsets", "headset_hours",
-            "shared", "shared_four", "start", "shared_hours", "shared_four_hours", "start_hours"}
+            "shared", "shared_four", "start", "shared_hours", "shared_four_hours", "start_hours",
+            "help", "help_hours"}
 # --only headsets: how many headsets this GPU serves. First that objects paused for others, kept in this GPU's memory, get the
 # same meshes; the time of a pass with 1 to 64 objects (it reads the on-device package), simulated headsets against the real
 # server (~6 minutes per number), then what the two give over thousands of visits (benchmarks/edge_model.py), the objects
@@ -39,6 +40,9 @@ HEADSETS = ["export_mip", "headset_check", "headset_passes", "headsets", "headse
 # with one in each are held; then the server as it was before it was made to hold more headsets: 8 places, in order of arrival, a
 # mesh for every request. What is measured first: the PC may be switched off. The passes are those timed on 29 December
 SHARED = ["shared", "shared_four", "start", "shared_hours", "shared_four_hours", "start_hours"]
+# --only help: headsets that finish by themselves, in the times of a Quest 2, the objects a full Edge has left half-way: the numbers
+# that were too many on 29 December, at the same instants
+HELP = ["help", "help_hours"]
 # --paper: the measurements of the paper on this GPU (most important first: the PC may be switched off). The paper_* steps
 # write to their own new folders (below); the others into the run's folder, next to system.json
 PAPER = ["gpu", "export_meshpad", "export_mip", "paper_system", "paper_edge", "paper_steps", "paper_check",
@@ -124,6 +128,11 @@ def steps(out: Path, seeds: list[str], budget: str) -> dict[str, list[str]]:
         "shared_four_hours": [PY, "-m", "benchmarks.edge_model", str(out / "shared_four"), "--jobs", "4", "--others", "100"],
         "start_hours": [PY, "-m", "benchmarks.edge_model", str(out / "start"), "--room-s", "60", "120", "240", "--jobs", "4",
                         "--others", "100"],
+        # optional: HELP. Computed: mesh within 10 s for 90 / 86 / 70 / 42% of the objects, without help 86 / 72 / 24 / 17%
+        "help": [PY, "-m", "benchmarks.headsets", "--headsets", "80", "90", "100", "110", "--help-from-headset",
+                 "--server-args", "--backend model --model meshinpainting --time-budget-s 300 --batch 32 --no-quality",
+                 "--out", str(out / "help")],
+        "help_hours": [PY, "-m", "benchmarks.edge_model", str(out / "help"), "--jobs", "4", "--others", "100"],
         # the tables of everything above (tabelle.md + tabelle.xlsx), also when some steps failed
         "tables": [PY, "-m", "benchmarks.ubuntu_tables", str(out)],
     }
@@ -147,7 +156,7 @@ def main() -> int:
     if unknown:
         ap.error(f"unknown step(s) {unknown}; available: {' '.join(plan)}")
     if args.only is not None:
-        together = {"headsets": HEADSETS, "shared": SHARED}
+        together = {"headsets": HEADSETS, "shared": SHARED, "help": HELP}
         args.only = [s for name in args.only for s in together.get(name, [name])]
     if args.paper:
         chosen = [s for s in PAPER if s not in args.skip]

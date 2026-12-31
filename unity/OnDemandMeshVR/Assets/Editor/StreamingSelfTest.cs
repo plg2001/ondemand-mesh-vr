@@ -18,7 +18,7 @@ using UnityEngine;
 /// StripDecoder against MeshPad's detokenizer on MeshInPainting's real sequences and on random ones, the server's lines
 /// split at any byte, the growing mesh, the CSVs of an older app put aside;
 ///   ... -executeMethod StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamOutput DIR
-///     -streamExpect growing|shared|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR
+///     -streamExpect growing|shared|whole|partial|restart|reserve|help|return|split|device [-streamMeshes DIR -streamPackage DIR
 ///     -streamModel meshinpainting|meshpad|meshanything|fastmesh (the model here; the first two for reserve, return, split)
 ///     -streamClose ID,ID (pictures from close by)]
 /// the app itself: SampleScene in Play mode against a running server, with every object in view (see Scene).
@@ -62,6 +62,7 @@ public static class StreamingSelfTest
         Dots();
         Clouds();
         Sequences();
+        Turns();
         Draws();
         Weights();
         Csv();
@@ -419,6 +420,30 @@ public static class StreamingSelfTest
     }
 
     // ------------------------------------------------------------------ a mesh passed from one generator to another
+    static void Turns()
+    {
+        var s = new MeshSequence();
+        s.Add(0, new[] { 5, 6, 7, 8 });
+        Check(s.Agrees(2, new[] { 7, 8, 9 }) && s.Agrees(4, new[] { 1 }) && s.Agrees(1, new[] { 6 }), "tokens that continue the sequence are refused");
+        Check(!s.Agrees(2, new[] { 7, 9 }) && !s.Agrees(5, new[] { 1 }), "tokens of another sequence are taken for this one's");
+        // an object stands still from its last tokens on, once the server says that it waits
+        var (handle, parser) = (new StreamHandle(), new StreamParser());
+        parser.Tokens += ids => handle.Heard(ids.Length);
+        parser.Waiting += _ => handle.Waits();
+        void Say(string line) => parser.Feed(Encoding.UTF8.GetBytes(line + "\n"), line.Length + 1);
+        Say("{\"wait\": 3}");
+        Check(handle.StillSince < 0, "an object that has not begun counts as left half-way");
+        Say("{\"t\": [5, 6]}");
+        Check(handle.StillSince < 0, "an object that grows counts as still");
+        Say("{\"wait\": 3}");
+        var since = handle.StillSince;
+        Say("{\"wait\": 3}");
+        Check(since >= 0 && since == handle.StillSince, "an object that waits does not count as still since its last tokens");
+        Say("{\"t\": [7]}");
+        Check(handle.StillSince < 0, "an object that goes on still counts as waiting");
+        Check(handle.Name.Length == 12 && handle.Name != new StreamHandle().Name, "two requests with the same name");
+    }
+
     static void Sequences()
     {
         foreach (var tokens in RealSequences())
@@ -562,6 +587,8 @@ public static class StreamingSelfTest
     ///    begun; every mesh ends equal to the server's .glb in -streamMeshes (*_object.glb of an earlier run). MeshPad
     ///    samples: the server's fp16 and the fp32 here may draw another token at a near-tie, and that mesh is another one
     ///    (counted; not one of them equal = failed);
+    ///  - help (a server with few places, taking turns, e.g. --batch 1 or 2): the model here finishes by itself some of the
+    ///    objects that wait for their turn, while the server makes the others; every mesh ends equal to the server's;
     ///  - split: the server only encodes; the model here generates every mesh, without receiving a token.
     ///  - return: as reserve, but the server is started again while the model here is generating, and makes the rest.
     /// -streamObjects ID,ID: the objects the model here serves (device: box_01,lamp_01 unless given; reserve, return and
@@ -599,10 +626,10 @@ public static class StreamingSelfTest
                 max_new_tokens = int.Parse(Arg("-streamTokens", "4000")), encoder = "start", attempts = 1, all_objects = true, objects = objects,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
             }));
-        if (Arg("-streamExpect", "growing") is "reserve" or "return" or "split")  // as quest.py writes it on the headset
+        if (Arg("-streamExpect", "growing") is "reserve" or "help" or "return" or "split")  // as quest.py writes it on the headset
             File.WriteAllText(Path.Combine(output, OnDeviceSettings.FileName), JsonUtility.ToJson(new OnDeviceSettings
             {
-                reserve = true, split = split, model = Arg("-streamModel", "meshinpainting"), package = Path.GetFullPath(Arg("-streamPackage", "")),
+                reserve = true, help = Arg("-streamExpect", "") == "help", split = split, model = Arg("-streamModel", "meshinpainting"), package = Path.GetFullPath(Arg("-streamPackage", "")),
                 backend = "cpu", precision = "fp32", encoder = "edge", attempts = Arg("-streamModel", "") == "meshpad" ? 3 : 1, objects = objects,
                 all_objects = split && Array.IndexOf(args, "-streamAllObjects") >= 0,
                 frame_ms = float.Parse(Arg("-streamFrameMs", "4"), CultureInfo.InvariantCulture)
@@ -745,7 +772,7 @@ public static class StreamingSelfTest
             if (_settled >= 0 && now - _settled > (Expect == "partial" ? QuietSeconds : 1))
             {
                 TakePicture("end");
-                _comparing = Expect is "growing" or "shared" or "restart" or "reserve" or "return" or "split" ||
+                _comparing = Expect is "growing" or "shared" or "restart" or "reserve" or "help" or "return" or "split" ||
                              (Expect == "device" && SessionState.GetString(MeshesKey, "").Length > 0) ? CompareWithServer() : Task.CompletedTask;
             }
             else if (now - _start > GiveUpSeconds)
@@ -892,7 +919,7 @@ public static class StreamingSelfTest
                     Check(ready && t.Growths == 0, $"{o.objectId}: {o.state}, {t.Growths} pieces from a server that does not stream");
                 else if (Expect == "shared")
                     Check(ready, $"{o.objectId}: {o.state} {o.LastError}");
-                else if (Expect is "growing" or "restart" or "reserve" or "return" or "split" or "device")
+                else if (Expect is "growing" or "restart" or "reserve" or "help" or "return" or "split" or "device")
                     Check(ready && t.Growths > 0 && t.First < t.End, $"{o.objectId}: {o.state}, {t.Growths} pieces, first " +
                           $"{t.First:F2} s, end {t.End:F2} s");
                 else
@@ -913,7 +940,7 @@ public static class StreamingSelfTest
             Check(_scene.Objects.Any(o => o.ShowsPartialMesh), "no object ran out of time: give the server a shorter --time-budget-s");
         if (Expect == "restart" && _scene != null)
             Check(_scene.Objects.Any(o => TrackOf(o.objectId).Requests > 1), "no object was asked for again: was the server stopped?");
-        if (Expect is "reserve" or "return" or "split")
+        if (Expect is "reserve" or "help" or "return" or "split")
             CheckReserve(output);
         if (Expect == "device")
             foreach (var (what, frames) in new[] { ("loading and encoding", Loading), ("generating", Frames) })
@@ -944,6 +971,9 @@ public static class StreamingSelfTest
         var begun = rows.Count(r => int.Parse(r[2]) > 0);
         if (Expect == "split")
             Check(begun == 0 && rows.Count == _scene.Objects.Count(o => !NotAsked(o)), $"{rows.Count} meshes made here, {begun} of them begun by the edge");
+        else if (Expect == "help")
+            Check(begun > 0 && begun == rows.Count && begun < _scene.Objects.Count(o => !NotAsked(o)) && rows.All(r => r[^1] == "full"),
+                  $"{rows.Count} meshes finished here, {begun} of them begun by the edge: did the server have too many places, or none?");
         else
             Check(begun > 0, "no mesh passed from the edge to the model here: was the server stopped while it was generating?");
         Debug.Log($"[StreamingSelfTest] reserve: {begun} meshes finished here, {rows.Count - begun} made here\n" +

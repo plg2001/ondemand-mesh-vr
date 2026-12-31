@@ -123,6 +123,10 @@ sealed class SessionSettings
         }
     }
 
+    /// <summary>With the reserve: an object that waits for its turn on a full Edge is made by the headset meanwhile (--help-from-headset).</summary>
+    public bool HelpOn = true;
+    public bool CanHelp => CanTakeTurns && Turns && CanReserve && ReserveOn;
+
     /// <summary>The model on the headset with its encoder on the Edge (quest.py session usb|wifi --split): the Edge only
     /// encodes the sketches and the headset generates every mesh.</summary>
     public bool SplitOn;
@@ -194,6 +198,7 @@ sealed class SessionSettings
         mavBatch = s.GetDecimal("mav_batch", 8);
         mipReserveOn = s.GetBool("mip_reserve", true);
         padReserveOn = s.GetBool("pad_reserve", true);
+        HelpOn = s.GetBool("mip_help", true);
         SplitOn = s.GetBool("od_split", false);
         Method = s.Get("method", "ball_pivoting");
         FacesOn = s.GetBool("faces_on", false);
@@ -242,6 +247,7 @@ sealed class SessionSettings
         s.Set("mav_batch", mavBatch);
         s.Set("mip_reserve", mipReserveOn);
         s.Set("pad_reserve", padReserveOn);
+        s.Set("mip_help", HelpOn);
         s.Set("od_split", SplitOn);
         s.Set("method", Method);
         s.Set("faces_on", FacesOn);
@@ -320,6 +326,7 @@ sealed class SessionSettings
         if (Splitting) return SplitSessionCommand();
         var a = Quest("session", SessionLink, ServerArgsOption(ServerArgs(true)));
         if (CanReserve && ReserveOn) a.Add("--reserve");
+        if (CanHelp && HelpOn) a.Add("--help-from-headset");
         if (CanReserve && EdgeOffOn) a.Add("--edge-off-after=" + Cmd.Num(EdgeOffAfter));
         if (CanHaveOthers && Others > 0) a.Add("--simulated=" + Cmd.Num(Others));
         if (Label.Trim().Length > 0) a.Add("--label=" + Label.Trim());

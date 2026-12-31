@@ -337,7 +337,7 @@ static class SelfTest
                                           RemoteOn = true, RemoteHost = " me@10.0.0.5:/data/ondemand-mesh-vr ", Batch = 12 };
             var line = Cmd.Join(s.SessionCommand());
             Expect(line == "tools\\quest\\quest.py --port 8000 --edge-ssh me@10.0.0.5:/data/ondemand-mesh-vr session usb " +
-                           "\"--server-args=--backend model --model meshinpainting --time-budget-s 300 --batch 12\" --reserve", line);
+                           "\"--server-args=--backend model --model meshinpainting --time-budget-s 300 --batch 12\" --reserve --help-from-headset", line);
             Expect(s.ServerCommand("m").Args.Take(6).SequenceEqual(new[] { @"tools\quest\quest.py", "--port", "8000", "--edge-ssh", "me@10.0.0.5:/data/ondemand-mesh-vr", "usb" }),
                    Cmd.Join(s.ServerCommand("m").Args));
             s.Link = "sim";
@@ -391,6 +391,27 @@ static class SelfTest
             // the reserve's ondevice.json is not a choice of «Visore da solo»
             var before = new SessionSettings { HeadsetModel = "fastmesh" };
             Expect(!before.AlignTo("{\"model\": \"meshinpainting\", \"reserve\": true, \"backend\": \"cpu\"}") && before.HeadsetModel == "fastmesh", before.HeadsetModel);
+        }));
+        Add("settings_the_headset_helps_a_full_edge", _ => WithFolder(dir =>
+        {
+            var s = new SessionSettings { Where = "edge", Link = "wifi", EdgeBackend = "model", EdgeModel = "meshinpainting" };
+            bool Asked() => s.EdgeSessionCommand().Contains("--help-from-headset");
+            Expect(s.CanHelp && Asked(), Cmd.Join(s.EdgeSessionCommand()));
+            s.HelpOn = false;
+            Expect(!Asked() && s.EdgeSessionCommand().Contains("--reserve"), "only the help is refused");
+            s.Save(new Settings(dir));
+            var again = new SessionSettings();
+            again.Load(new Settings(dir));
+            Expect(!again.HelpOn && !again.Clone().HelpOn, "the choice was not kept");
+            s.HelpOn = true;
+            s.ReserveOn = false;
+            Expect(!s.CanHelp && !Asked(), "the headset has no model");
+            s.ReserveOn = true;
+            s.Turns = false;
+            Expect(!s.CanHelp && !Asked(), "nothing is left half-way");
+            s.Turns = true;
+            s.EdgeModel = "meshpad";
+            Expect(!s.CanHelp && !Asked(), "MeshPad's server takes no turns");
         }));
         Add("settings_objects_take_turns", _ => WithFolder(dir =>
         {
@@ -450,6 +471,9 @@ static class SelfTest
             Expect(string.Join("|", rows.Select(MainForm.What)) == "|generata per un'altra richiesta|the client left", string.Join("|", rows.Select(MainForm.What)));
             var older = Monitors.ParseRows("request_id,object_id,status,detail,t_epoch\nd,box_01,ok,,13.0\n", new HashSet<string>(), ref last);
             Expect(older.Count == 1 && MainForm.What(older[0]) == "", "a server of before 30 December");
+            var helped = Monitors.ParseRows("request_id,object_id,status,detail,t_epoch,made_for\ne,box_01,by headset,\"finished on the headset, after 9 tokens here\",14.0,\n",
+                                            new HashSet<string>(), ref last);
+            Expect(helped.Count == 1 && MainForm.What(helped[0]) == "l'Edge era pieno", "the headset finished it");
         });
         Add("settings_encoding_on_the_edge", _ => WithFolder(dir =>
         {

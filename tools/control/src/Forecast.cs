@@ -56,7 +56,7 @@ static class Forecast
             if (summary.TryGetValue("objects", out var list) && list is object[] objects)
                 foreach (var o in objects.OfType<Dictionary<string, object>>())
                     if (Json.Str(o, "id") is string id && Json.Num(o, "seconds") is double seconds && seconds > 0 &&
-                        !o.ContainsKey("shared")) times[id] = seconds;  // shared: made for another request, perhaps ready
+                        !o.ContainsKey("shared") && Json.Str(o, "by") != "help") times[id] = seconds;  // shared: made for another request, perhaps ready
             return times;
         }
 

@@ -117,6 +117,11 @@ class _Row:
     order: int = 0      # these three are written by turns.Turns
     turn: int = 0
     shown: float = 0.0
+    made_elsewhere: Optional[Callable] = None  # () -> bool: the headset that asked for it is making it by itself
+
+    @property
+    def helped(self) -> bool:
+        return self.made_elsewhere is not None and bool(self.made_elsewhere())
 
 
 @dataclass
@@ -485,7 +490,7 @@ class PassEngine:
         if not self.knows(start) and self.join(key, cond, start=start) is None:
             self.drop(key)
 
-    def _join_known(self, key, start, result: PassResult) -> None:
+    def _join_known(self, key, start, result: PassResult, helped=None) -> None:
         kept, k, t0 = self._starts[start], len(self._rows), time.perf_counter()
         self._starts.move_to_end(start)
         self.K[:, k, :, :kept.next_pos].copy_(kept.keys)
@@ -494,7 +499,7 @@ class PassEngine:
         result.steps = result.rows_sum = result.rows_max = 1  # its first step, whenever it was made
         now = time.perf_counter()
         result.prefill_s = now - t0
-        self._begin(_Row(key, result, copy.copy(kept.faces), list(kept.pending), kept.next_pos, now))
+        self._begin(_Row(key, result, copy.copy(kept.faces), list(kept.pending), kept.next_pos, now, made_elsewhere=helped))
 
     def _keep(self, start, k: int, row: _Row) -> None:
         n = row.next_pos
@@ -503,10 +508,11 @@ class PassEngine:
         while len(self._starts) > self.max_starts:
             self._starts.popitem(last=False)
 
-    def join(self, key, cond, max_new_tokens: Optional[int] = None, start=None) -> Optional[PassResult]:
+    def join(self, key, cond, max_new_tokens: Optional[int] = None, start=None, helped: Optional[Callable] = None) -> Optional[PassResult]:
         """A new sequence in the first free row, or with turns in that of another, which is paused: its prefill and first
         step, alone. Returns its result if it is already finished (then it takes no row), else None. start: the sketch's
-        key, to keep what they leave and take it from there the next time."""
+        key, to keep what they leave and take it from there the next time. helped() -> bool, asked at every pass with turns:
+        somebody else is making it too, so it comes after all the others."""
         torch = self.torch
         if not self._places():
             raise RuntimeError(f"no free row ({self.rows}, {len(self)} sequences not finished)")
@@ -515,7 +521,7 @@ class PassEngine:
         want = int(max_new_tokens or self.manifest["generation"]["max_new_tokens"])
         result = PassResult(limit=min(want, self.max_new_tokens))
         if start is not None and self.knows(start) and result.limit > len(self._starts[start].tokens):
-            return self._join_known(key, start, result)
+            return self._join_known(key, start, result, helped)
         k = len(self._rows)
         rows = slice(k, k + 1)
         t0 = time.perf_counter()
@@ -545,7 +551,7 @@ class PassEngine:
         result.steps, result.rows_sum, result.rows_max = 1, 1, 1
         new = [x] if x in SPECIAL else [x, y, z]
         result.tokens += new
-        row = _Row(key, result, faces, new, self.prefix + len(fed), t_decode)
+        row = _Row(key, result, faces, new, self.prefix + len(fed), t_decode, made_elsewhere=helped)
         if self._end(result, row.next_pos):
             return self._finish(row, time.perf_counter())
         self._begin(row)
@@ -666,6 +672,7 @@ class _Job:
     t_submit: float
     on_tokens: Optional[Callable] = None
     start: object = None  # the sketch's key (PassEngine.join)
+    more: dict = field(default_factory=dict)  # what else PassEngine.join takes
     sent: int = 0         # tokens already given to on_tokens
     t_join: float = 0.0
     deadline: Optional[float] = None
@@ -698,11 +705,11 @@ class PassWorker:
         self._thread.start()
 
     def submit(self, cond, budget_s: Optional[float] = None, max_new_tokens: Optional[int] = None,
-               on_tokens: Optional[Callable] = None, start=None) -> Future:
+               on_tokens: Optional[Callable] = None, start=None, **more) -> Future:
         """on_tokens(ids), called by the engine's thread after the join and after every pass with the new tokens of this
         sequence, none while it waits (it must return at once); returning False = nobody listens any more: the sequence is
-        dropped. start: the sketch's key (PassEngine.join)."""
-        job = _Job(cond, budget_s, max_new_tokens, Future(), time.perf_counter(), on_tokens, start)
+        dropped. start: the sketch's key; helped: is a headset making it too? (PassEngine.join)."""
+        job = _Job(cond, budget_s, max_new_tokens, Future(), time.perf_counter(), on_tokens, start, more)
         with self._cv:
             if self._closed:
                 raise RuntimeError("the pass worker is closed")
@@ -771,7 +778,7 @@ class PassWorker:
                 for job in joining:
                     job.t_join = time.perf_counter()
                     job.deadline = job.t_join + job.budget_s if job.budget_s else None
-                    finished = e.join(job, job.cond, job.max_new_tokens, start=job.start)
+                    finished = e.join(job, job.cond, job.max_new_tokens, start=job.start, **job.more)
                     joining = joining[1:]
                     if finished is not None:
                         job.deliver(finished.tokens)

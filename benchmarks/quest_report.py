@@ -258,7 +258,7 @@ def shared_edge(ses) -> Optional[dict]:
     from benchmarks.headsets import figures  # which reads the sessions with this module
 
     seconds = lambda row, key: None if _f(row, key) is None else _f(row, key) / 1e3  # noqa: E731
-    mine, log = [e for e in ses.events if e.get("source") in ("edge", "reserve")], ses.folder / "events.jsonl"
+    mine, log = [e for e in ses.events if e.get("source") in ("edge", "reserve", "help")], ses.folder / "events.jsonl"
     asked = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
     missing = {e["object"] for e in asked if e["event"] == "requested"} - {e["object"] for e in ses.events}
     shown = [ses.clocks.app(e["timestamp"]) - (ses.offset or 0) for e in mine]
@@ -346,9 +346,11 @@ def summarize(folder: Path) -> str:
                      "non dicono quanto ci vuole a generarle")
     device_rows, device_load = ses.device_rows, ses.device_load
     if ses.reserve:
-        by_headset = sum(1 for e in events if e.get("source") == "reserve")
+        by_headset, helped = (sum(1 for e in events if e.get("source") == source) for source in ("reserve", "help"))
         lines.append(f"- Codifica sull'Edge, mesh generate dal visore: {by_headset}" if is_split(session) else
-                     f"- Mesh dall'Edge: {len(app)}; finite o fatte dal visore, senza Edge: {by_headset}; dalla cache: "
+                     f"- Mesh dall'Edge: {len(app)}; finite o fatte dal visore, senza Edge: {by_headset}; "
+                     + (f"finite dal visore con l'Edge pieno: {helped}; " if helped or (session.get("reserve") or {}).get("help") else "") +
+                     f"dalla cache: "
                      f"{sum(1 for e in events if e.get('source') == 'cache')}")
     elif device_rows or link == "device":
         lines.append(f"- Mesh generate sul visore: {sum(1 for r in device_rows if r.get('shown') == '1')}; "
@@ -396,7 +398,7 @@ def summarize(folder: Path) -> str:
 
     lines += accuracy_lines(server)
 
-    edge_ev = [e for e in events if e.get("source") in ("edge", "device", "reserve")]
+    edge_ev = [e for e in events if e.get("source") in ("edge", "device", "reserve", "help")]
     cache_ev = [e for e in events if e.get("source") == "cache"]
     where = "sul visore" if link == "device" else "dall'Edge"
     if events:
@@ -406,7 +408,7 @@ def summarize(folder: Path) -> str:
                       "e comprende l'attesa degli oggetti generati prima.", ""]
         lines += [f"- {where[0].upper() + where[1:]} (in ordine): " +
                   (", ".join(f"{e['object']} {_f(e, 'visible_to_mesh_ms') / 1e3:.1f} s"
-                             + (" (visore)" if e.get("source") == "reserve" else "") for e in edge_ev) or "–"),
+                             + (" (visore)" if e.get("source") in ("reserve", "help") else "") for e in edge_ev) or "–"),
                   f"- Dalla cache: {_range([_f(e, 'visible_to_mesh_ms') for e in cache_ev], '{:.1f}')} ms", ""]
         pieces = [(e["object"], first_piece_ms(e, "visible_to_first_ms", "visible_to_mesh_ms")) for e in edge_ev]
         if any(p is not None for _, p in pieces):
@@ -486,7 +488,7 @@ def split_startup(app_fps: list[dict], target: float) -> tuple[list[dict], list[
 def accuracy_lines(server: list[dict]) -> list[str]:
     """Meshes made by the server with their accuracy vs the original mesh, and the requests it gave up on."""
     ok = [r for r in server if r.get("status") == "ok" and r.get("object_id")]
-    failed = [r for r in server if r.get("status", "ok") != "ok"]
+    failed = [r for r in server if r.get("status", "ok") not in ("ok", "by headset")]
     if not ok and not failed:
         return []
     lines = ["## Mesh generate e accuratezza (dal server)", ""]
@@ -600,7 +602,7 @@ def all_objects(session: dict) -> bool:
 
 
 def reserve_lines(ses) -> list[str]:
-    """The meshes the headset finished or made because the edge was lost (reserve_events.csv)."""
+    """The meshes the headset finished or made because the edge was lost, or full (reserve_events.csv)."""
     cfg, rows = ses.session.get("reserve") or {}, ses.reserve_rows
     split = is_split(ses.session)
     lines = ["## Codifica sull'Edge, decodifica sul visore" if split else "## Riserva sul visore", ""]
@@ -628,7 +630,8 @@ def reserve_lines(ses) -> list[str]:
     fps = reserve_fps(ses)
     if fps is not None:
         lines.append(f"- fps mentre il visore genera: mediana {fps:.0f}")
-    lines += ["", "«Silenzio» = da quanto l'Edge non mandava più niente quando è stato dato per perso; «Turno» = attesa degli altri "
+    lines += ["", "«Silenzio» = da quanto l'Edge non mandava più niente quando è stato dato per perso (o, pieno, "
+              "da quanto l'oggetto era fermo); «Turno» = attesa degli altri "
               "oggetti (il visore ne fa uno alla volta); «Ripresa» = prefill e token ricevuti, fino ai primi token nuovi.", "",
               "| Oggetto | Token dall'Edge | Token del visore | Silenzio [s] | Turno [s] | Ripresa [s] | Resto [s] | "
               "Passaggio [ms] | Blocco massimo [ms] |", "|---|---|---|---|---|---|---|---|---|"]
@@ -809,11 +812,11 @@ def session_data(folder: Path) -> dict:
         backend = precision = None
         for r in s.reserve_rows:
             made = next((d for d in reversed(s.device_rows) if d["object"] == r["object"]), {})
-            event = next((e for e in reversed(s.events) if e["object"] == r["object"] and e.get("source") == "reserve"), {})
+            event = next((e for e in reversed(s.events) if e["object"] == r["object"] and e.get("source") in ("reserve", "help")), {})
             name = made.get("mesh_file") or ""
             path = s.folder / "meshes" / name
             q = object_quality(path, "demo_room") if name and path.exists() else None
-            objects.append({"id": r["object"], "by": "reserve", "at": s.clocks.app(r["timestamp"]),
+            objects.append({"id": r["object"], "by": "help" if r.get("reason") == "full" else "reserve", "at": s.clocks.app(r["timestamp"]),
                             "edge_tokens": _int(r, "edge_tokens"),
                             "seconds": (_f(event, "visible_to_mesh_ms") or _f(made, "total_ms") or 0) / 1e3,
                             "first_s": (_f(event, "visible_to_first_ms") or 0) / 1e3 if event else None,
@@ -835,9 +838,10 @@ def session_data(folder: Path) -> dict:
         generating, idle = None, _median([_f(r, "fps") for r in s.steady if not (s.reserve and _generating(s.spans, r, 1.0))])
     reserve = None
     if s.reserve:
-        began = [r for r in s.reserve_rows if (_int(r, "edge_tokens") or 0) > 0]
+        lost = [r for r in s.reserve_rows if r.get("reason") != "full"]
+        began = [r for r in lost if (_int(r, "edge_tokens") or 0) > 0]
         restart = _median([_f(r, "restart_ms") for r in began])
-        reserve = {"split": is_split(s.session), "finished": len(began), "made": len(s.reserve_rows) - len(began),
+        reserve = {"split": is_split(s.session), "finished": len(began), "made": len(lost) - len(began), "helped": len(s.reserve_rows) - len(lost),
                    "restart_s": restart / 1e3 if restart is not None else None, "fps_median": reserve_fps(s)}
     return {"session": s.folder.name, "label": s.session.get("label") or "", "headset": s.session.get("headset"),
             "link": s.link, "where": "headset" if on_headset else "edge", "model": model,

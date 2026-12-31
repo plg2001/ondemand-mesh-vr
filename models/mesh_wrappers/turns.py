@@ -7,14 +7,16 @@ its mesh (mesh_wrappers.passes keeps its cache) and go on later, with the same t
 
 1. an object that has just arrived, for its first turn (TURN passes, or TURN_S seconds of them): its first piece appears at once;
 2. in one place, the objects that have stood still for STILL_S, the longest first, TURN passes each: no mesh stops for long;
-3. in all the others, the objects in order of arrival, so that as many as possible are finished in time.
+3. in all the others, the objects in order of arrival, so that as many as possible are finished in time;
+4. after everybody else, those that a headset is making by itself meanwhile (``helped``: docs/superpowers/specs/2026-12-31-il-visore-aiuta-design.md).
 
 Preemption at the level of a decoder pass is known from language models (FastServe, Andes, TokenFlow:
 docs/stato_arte_molti_visori.md); 2 is for meshes, where what is on show is a piece of an object, not text still to be read.
 Equal turns for everybody would be worse: every mesh would be finished late (benchmarks/edge_model.py computes both).
 
 The same rule runs in the server (passes.PassEngine) and in the calculation of its queue (benchmarks/edge_model.py). It only
-needs what it writes on a sequence itself: ``order``, ``turn`` (passes left in its turn) and ``shown`` (when it last grew).
+needs what it writes on a sequence itself: ``order``, ``turn`` (passes left in its turn) and ``shown`` (when it last grew); and
+``helped``, which a sequence may not have.
 """
 from __future__ import annotations
 
@@ -24,6 +26,10 @@ from typing import Optional, Sequence
 TURN = 5        # passes: about 0.3 s on the GT 1030; the first ones leave 5 triangles on show, of the 12-186 of a mesh
 TURN_S = 0.25   # seconds, for the first turn: more passes on a faster GPU, about 25 on the RTX 3090, which leave 12-25 triangles
 STILL_S = 3.0   # seconds
+
+
+def _helped(s) -> bool:
+    return getattr(s, "helped", False)
 
 
 class Turns:
@@ -43,7 +49,7 @@ class Turns:
         s.turn, s.shown = max(0, s.turn - passes), now
 
     def _line(self, s) -> tuple:
-        return (2 if not s.turn else 1 if s is self._round else 0), s.order
+        return (3 if _helped(s) else 2 if not s.turn else 1 if s is self._round else 0), s.order
 
     def room(self, running: Sequence, rows: int) -> int:
         """How many can join now: in a free place, or in that of somebody who is not in its first turn."""
@@ -58,8 +64,8 @@ class Turns:
         everybody = [*running, *paused]
         if self._round is not None and (not self._round.turn or not any(s is self._round for s in everybody)):
             self._round = None
-        if self._round is None and paused and rows > 1:  # with one place only the first ones would never finish
-            longest = min(paused, key=lambda s: s.shown)
-            if now - longest.shown >= self.still_s:
+        if self._round is None and rows > 1:  # with one place only the first ones would never finish
+            longest = min((s for s in paused if not _helped(s)), key=lambda s: s.shown, default=None)
+            if longest is not None and now - longest.shown >= self.still_s:
                 longest.turn, self._round = self.passes or TURN, longest
         return sorted(everybody, key=self._line)[:rows]

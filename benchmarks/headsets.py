@@ -51,9 +51,9 @@ import sys
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Iterable, Iterator, Optional, Sequence
+from typing import Callable, Iterable, Iterator, Optional, Sequence
 
 import httpx
 
@@ -220,6 +220,21 @@ class Clock:
         await asyncio.sleep(max(0.0, t - self.now()))
 
 
+@dataclass(frozen=True)
+class Pace:
+    """How long a headset takes to go on by itself with a mesh the Edge has begun."""
+    start_s: float  # the sketch's encoding, already there, through the decoder
+    token_s: float  # then every token received
+    pass_s: float   # and every pass of its own
+
+    def restart_s(self, tokens: float) -> float:
+        return self.start_s + self.token_s * tokens
+
+
+QUEST_2 = Pace(1.65, 0.0105, 0.111)  # MeshInPainting on its CPU: quest/20261214_110459_wifi, reserve_events.csv
+STILL_S = 1.0  # the app helps with an object that has stood still for so long after its last piece
+
+
 @dataclass
 class Edge:
     """The server as a headset sees it."""
@@ -228,6 +243,8 @@ class Edge:
     bodies: dict[str, bytes]  # what the app sends for each object: its sketch's PNG, or its cloud
     client: httpx.AsyncClient
     path_s: float = 0.0  # what a request spends on the way from here, there and back: already part of the recorded trip
+    pace: Optional[Pace] = None  # the headsets help a full Edge, at this pace
+    takes: dict[str, tuple[int, int]] = field(default_factory=dict)  # with pace: the passes and the tokens of every object
 
     @property
     def places(self) -> int:
@@ -259,6 +276,33 @@ async def connect(base: str, bodies: Optional[dict[str, bytes]] = None, scene: s
         yield Edge(base, health, bodies, client, statistics.median(trips))
 
 
+async def with_help(edge: Edge, pace: Pace = QUEST_2) -> Edge:
+    """The same Edge for headsets that help it. A simulated one makes no mesh: it waits for as long as the real one would take, which
+    depends on the object; so each is asked for once before."""
+    if not edge.health.get("help"):
+        raise SystemExit("this server takes no help from the headsets (it needs MeshInPainting with --batch, and the turns)")
+    takes, visit = {}, uuid.uuid4().hex[:8]
+    for name, body in edge.bodies.items():
+        answer = await edge.client.post(f"{edge.base}/reconstruct", content=body, timeout=WHOLE_S, params={
+            "format": "sketch", "object_id": name, "room": f"{visit}/takes", "stream": 1}, headers={"User-Agent": f"{AGENT}/00"})
+        done = json.loads(answer.text.splitlines()[-1])["done"]
+        takes[name] = done["steps"] - 1, done["tokens"]  # the first step is part of the start kept for every sketch
+    return replace(edge, pace=pace, takes=takes)
+
+
+@dataclass(eq=False)
+class _Request:
+    """An object asked for, as whoever may finish it by itself sees it."""
+    row: dict
+    client: str              # its name for the server
+    task: Optional[asyncio.Task] = None
+    tokens: int = 0
+    still: bool = False      # the server has said that it waits, after some pieces
+    helped: bool = False     # the headset has taken it, once
+    overtaken: Optional[asyncio.Event] = None  # set when the Edge goes past the headset, or the request ends
+    limit: Optional[Callable[[], float]] = None  # how far the headset is, in tokens
+
+
 class Headset:
     """One headset on its walk. It asks for an object when it enters the view, with at most /health max_batch requests
     open, reads the mesh while it is generated, asks again after a pause that grows if the server fails, and for /health
@@ -275,6 +319,8 @@ class Headset:
         self._agent = {"User-Agent": f"{AGENT}/{number:02d}"}
         self._places = asyncio.Semaphore(edge.places)
         self._open = 0
+        self._requests: list[_Request] = []  # open, in order
+        self._helping: Optional[asyncio.Task] = None
 
     async def run(self, plan: Iterable[tuple[float, Optional[float], Tour]]) -> None:
         """plan: (start, end, visit) of each room (rooms()). Whoever leaves a room drops the meshes still missing; end
@@ -295,6 +341,8 @@ class Headset:
                                 raise result
             finally:
                 health.cancel()
+                if self._helping:
+                    self._helping.cancel()
 
     async def _ask_health(self) -> None:
         while True:
@@ -316,7 +364,7 @@ class Headset:
                     if row["waited_s"] is None:
                         row["waited_s"] = max(0.0, round(self.clock.now() - seen_s, 3))
                     try:
-                        again = await self._ask(row, tour.network_s)
+                        again = await self._answer(row, tour.network_s)
                     finally:
                         self._open -= 1
                 if not again:
@@ -333,7 +381,56 @@ class Headset:
             if self.on_end:
                 self.on_end(row)
 
-    async def _ask(self, row: dict, network_s: float) -> bool:
+    async def _answer(self, row: dict, network_s: float) -> bool:
+        """_ask, or the mesh finished by the headset before it."""
+        if not self.edge.pace:
+            return await self._ask(row, network_s)
+        request = _Request(row, uuid.uuid4().hex[:12])
+        self._requests.append(request)
+        request.task = asyncio.create_task(self._ask(row, network_s, request))
+        try:
+            return await request.task
+        except asyncio.CancelledError:
+            if row.get("by") != "headset":
+                raise
+            return False
+        finally:
+            request.task.cancel()
+            self._requests.remove(request)
+            if request.overtaken:
+                request.overtaken.set()
+
+    def _look_for_work(self) -> None:
+        """The app's rule: a headset that makes nothing takes the last object it asked for among those left half-way."""
+        still = [r for r in self._requests if r.still and not r.helped and r.row["outcome"] == "waiting"]
+        if still and (self._helping is None or self._helping.done()):
+            self._helping = asyncio.create_task(self._help(still[-1]))
+            self._helping.add_done_callback(lambda t: t.cancelled() or t.result() or self._look_for_work())
+
+    async def _help(self, request: _Request) -> None:
+        pace, row, began = self.edge.pace, request.row, self.clock.now()
+        request.helped, request.overtaken = True, asyncio.Event()
+        passes, tokens = self.edge.takes[row["object"]]
+        received, each = request.tokens, tokens / passes
+        restart_s = pace.restart_s(received)
+        request.limit = lambda: received + max(0.0, self.clock.now() - began - restart_s) / pace.pass_s * each  # where the headset is
+        tell = lambda state: self._client.post(f"{self.edge.base}/help", params={"client": request.client, "state": state},  # noqa: E731
+                                               headers=self._agent)
+        with contextlib.suppress(httpx.HTTPError):
+            await tell("on")
+        try:
+            await asyncio.wait_for(request.overtaken.wait(), began + restart_s + (tokens - received) / each * pace.pass_s - self.clock.now())
+        except asyncio.TimeoutError:
+            now = round(self.clock.now() - row["seen_s"], 3)
+            row.update(outcome="done", by="headset", mesh_s=now, still_s=max(row["still_s"], round(began + restart_s - row["seen_s"] - row["grew_s"], 3)))
+            with contextlib.suppress(httpx.HTTPError):
+                await tell("done")
+            request.task.cancel()
+        else:
+            with contextlib.suppress(httpx.HTTPError):
+                await tell("off")
+
+    async def _ask(self, row: dict, network_s: float, request: Optional[_Request] = None) -> bool:
         """One request, from the app's asking to its end; True: the app would ask again."""
         edge, stream = self.edge, bool(self.edge.health.get("stream"))
         half = max(0.0, network_s - edge.path_s) / 2
@@ -341,7 +438,7 @@ class Headset:
         await asyncio.sleep(half)
         sent, row["first_s"], row["still_s"] = self.clock.now(), None, None
         params = {"format": "xyz" if edge.health.get("input") == "points" else "sketch", "object_id": row["object"],
-                  "room": f"{self.walk}/{row['room']}"}
+                  "room": f"{self.walk}/{row['room']}", **({"client": request.client} if request else {})}
         try:
             async with self._client.stream("POST", f"{edge.base}/reconstruct", params={**params, "stream": 1} if stream else params,
                                            content=edge.bodies[row["object"]], headers=self._agent,
@@ -358,6 +455,15 @@ class Headset:
                 async for text in answer.aiter_lines():
                     line = json.loads(text)
                     row["bytes_down"] += len(text) + 1
+                    if row["outcome"] == "done":  # by the headset, which is telling the server so
+                        continue
+                    if request and "t" in line:
+                        request.tokens, request.still = request.tokens + len(line["t"]), False
+                        if request.overtaken and request.tokens > request.limit():
+                            request.overtaken.set()
+                    elif request and "wait" in line and request.tokens:
+                        request.still = True
+                        self._look_for_work()
                     if "t" in line:
                         now = since()
                         if row["first_s"] is not None:
@@ -476,6 +582,7 @@ def figures(rows: Sequence[dict], window_s: float) -> dict:
             "first_s": waits("first_s"), "mesh_s": waits("mesh_s"),
             "still_s": waits("still_s", [r for r in rows if r.get("still_s") is not None]),  # of those that had begun to grow
             "in_time": {name: share(lambda r: r[key] is not None and r[key] <= limit) for name, (key, limit, _) in LIMITS.items()},
+            "by_headset": share(lambda r: r.get("by") == "headset"),  # finished there, the Edge being full
             "shared": share(lambda r: bool(r.get("shared"))),  # somebody else had asked for the same mesh before
             "per_minute": done("done") * 60 / window_s}
 
@@ -528,7 +635,7 @@ async def check(edge: Edge, tours: Sequence[Tour]) -> list[dict]:
 # ----------------------------------------------------------------------------- what is written
 ROW_FIELDS = ["headset", "room", "tour", "object", "seen_s", "waited_s", "first_s", "mesh_s", "still_s", "outcome", "left_s",
               "status", "tokens", "triangles", "steps", "batch_max", "queue_ms", "server_ms", "first_triangle_ms", "paused_ms",
-              "pauses", "bytes_down", "shared", "late_s"]
+              "pauses", "bytes_down", "shared", "late_s", "by"]
 
 
 def people(per_room: int) -> str:
@@ -590,6 +697,11 @@ def still(f: dict) -> str:
     return wait(f["still_s"]["p95"]) if f.get("still_s") and f["still_s"]["p95"] is not None else "–"
 
 
+def _paced_as(pace: dict) -> str:
+    return (f"{text(pace['start_s'], '.2f')} s per ripartire, più {text(1e3 * pace['token_s'])} ms per ogni token ricevuto e "
+            f"{text(1e3 * pace['pass_s'], '.0f')} ms per ogni passaggio")
+
+
 def write_measure(out: Path, meta: dict, runs: list[dict]) -> dict:
     """results.json, requests.csv and summary.md, after every number of headsets: what is measured is never lost."""
     most, tried = held(runs), max(r["headsets"] for r in runs)
@@ -600,7 +712,7 @@ def write_measure(out: Path, meta: dict, runs: list[dict]) -> dict:
         w.writeheader()
         for r in runs:
             w.writerows({**row, "run": r["headsets"], "measured": int(row["measured"])} for row in r["rows"])
-    per_room = meta.get("per_room", 1)
+    per_room, helping = meta.get("per_room", 1), bool(meta.get("help"))
     late = ", ".join(f"con {r['headsets']} visori ({text(r['late_s'])} s)" for r in runs if (r.get("late_s") or 0) > LATE_S)
     lines = [f"# Quanti visori regge l'Edge: {meta['server'].get('model_display', meta['server'].get('model'))} su "
              f"{meta['server'].get('device_name')}", "", _server_line(meta), "",
@@ -613,6 +725,9 @@ def write_measure(out: Path, meta: dict, runs: list[dict]) -> dict:
                 "giro. " + ("La mesh di un oggetto si genera una volta per tutte; stanze diverse non hanno oggetti in comune."
                             if meta["server"].get("share") else "Il server genera una mesh a testa (`--no-share`)."), ""]
                if per_room > 1 else []),
+             *(["I visori **aiutano l'Edge pieno**: quando un loro oggetto resta fermo a metà per un secondo, il visore va avanti da solo con "
+                f"l'ultimo che ha chiesto, uno alla volta, e chi finisce prima vince. Quello simulato aspetta quanto ci mette un Quest 2: "
+                f"{_paced_as(meta['help'])}.", ""] if helping else []),
              f"I tempi partono dall'ingresso dell'oggetto nella vista. L'Edge regge N visori quando almeno il {100 * SHARE:.0f}% "
              "degli oggetti arriva entro il limite, contato per ogni limite da solo.", "",
              f"| | {limit_cells(lambda name, said: said)} |", "|" + "---|" * (1 + len(LIMITS)),
@@ -622,13 +737,14 @@ def write_measure(out: Path, meta: dict, runs: list[dict]) -> dict:
                 "previsto. Per questo PC sono troppi.", ""] if late else []),
              "| Visori | Oggetti | Primo pezzo, mediana [s] | 95% [s] | Mesh intera, mediana [s] | 95% [s] | Ferma, 95% [s] | "
              f"{limit_cells(lambda name, said: said)} | Mesh al minuto | Oggetti in corso | In coda | Mai arrivate |"
-             + (" Già chieste da un altro |" if per_room > 1 else ""), "|" + "---|" * (11 + len(LIMITS) + (per_room > 1))]
+             + (" Già chieste da un altro |" if per_room > 1 else "") + (" Finite dal visore |" if helping else ""),
+             "|" + "---|" * (11 + len(LIMITS) + (per_room > 1) + helping)]
     for r in runs:
         f = r["figures"]
         lines.append(f"| {r['headsets']} | {f['objects']} | {two_waits(f['first_s'])} | {two_waits(f['mesh_s'])} | {still(f)} | "
                      f"{limit_cells(lambda name, said: percent(f['in_time'][name]))} | {text(f['per_minute'])} | "
                      f"{text(r['generating'])} | {text(r['waiting'])} | {f['left'] + f['failed']} |"
-                     + (f" {percent(f['shared'])} |" if per_room > 1 else ""))
+                     + (f" {percent(f['shared'])} |" if per_room > 1 else "") + (f" {percent(f['by_headset'])} |" if helping else ""))
     lines += ["", "Ferma: il tempo più lungo in cui una mesh resta senza pezzi nuovi, dopo il primo. Oggetti in corso (anche quelli in "
               "pausa mentre tocca ad altri) e in coda: media delle letture di `/health` durante la misura. Mai arrivate: chi guardava "
               "ha cambiato stanza prima, o il server ha rinunciato. Processore, al massimo, in parti di un core: il server "
@@ -731,6 +847,8 @@ def main(argv=None) -> int:
                     help=f"mean time in a room, between half and one and a half times as much (default {ROOM_S:g})")
     ap.add_argument("--per-room", type=int, default=1, metavar="K",
                     help="so many headsets go through the same rooms together, and look at the same objects (default 1)")
+    ap.add_argument("--help-from-headset", action="store_true",
+                    help="when the Edge is full every headset goes on by itself with an object left half-way, as the app does, in the times of a Quest 2")
     ap.add_argument("--together", action="store_true", help="they all enter their first room at the same moment")
     ap.add_argument("--window-s", type=float, default=300, help="how long the objects seen are measured (default 300)")
     ap.add_argument("--warm-s", type=float, default=30, help="how long the headsets work before that (default 30)")
@@ -757,10 +875,12 @@ def main(argv=None) -> int:
 
     async def go() -> int:
         async with connect(base, scene=args.scene) as edge:
+            if args.help_from_headset:
+                edge = await with_help(edge)
             tours = tours_for(every, edge.health.get("device_name"))
             meta = {"server_args": args.server_args if proc else base, "tours": [t.session for t in tours],
                     "visits": _visits(tours), "room_s": args.room_s, "window_s": args.window_s, "warm_s": args.warm_s,
-                    "together": args.together, "per_room": args.per_room, "seed": args.seed,
+                    "together": args.together, "per_room": args.per_room, "seed": args.seed, "help": asdict(edge.pace) if edge.pace else None,
                     "started": dt.datetime.now().isoformat(timespec="seconds"),
                     "server": {k: v for k, v in edge.health.items() if k not in ("steps", "facts")}}
             if args.until_stopped:

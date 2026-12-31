@@ -324,7 +324,8 @@ public class StatusPanel : MonoBehaviour
         foreach (var c in _cells)
         {
             var tokens = c.Object.StreamedTokens;
-            made += Mathf.Max(0, tokens - c.Tokens);
+            if (c.Tokens > 0)  // the first ones may all have been there already, made for somebody else
+                made += Mathf.Max(0, tokens - c.Tokens);
             c.Tokens = tokens;
         }
         if (dt > 0f && dt < 5f)

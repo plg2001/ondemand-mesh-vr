@@ -351,3 +351,27 @@ def test_the_command_line_chooses(monkeypatch):
     for extra in ([], ["--no-turns"]):
         server.make_backend(server.parse_args(["--backend", "model", "--model", "meshinpainting", "--batch", "8", *extra]))
     assert made == [True, False]
+
+
+def test_the_engine_leaves_for_last_what_a_headset_is_making(tmp_path):
+    """Three objects on two rows, the first helped from the tenth pass on: the others have both places until one is finished,
+    and its tokens are the same."""
+    ref = _tiny_package(tmp_path)
+    conds, helped = [_conds(12, seed=19)[i] for i in (0, 2, 4)], []
+    engine, made = _engine(tmp_path, passes=3), []
+    results = {}
+    for i, c in enumerate(conds):
+        while not engine.room():
+            engine.step()
+        engine.join(i, c, 120, helped=(lambda: bool(helped)) if i == 0 else None)
+    while len(engine):
+        if len(made) == 10:
+            helped.append(True)
+        before = {key: r.steps for key, r in engine.items()}
+        results.update(engine.step())
+        now = {**dict((k, r.steps) for k, r in engine.items()), **{k: r.steps for k, r in results.items()}}
+        made.append(sorted(k for k, steps in before.items() if now[k] > steps))
+    end = next(k for k, who in enumerate(made) if k > 10 and who != [1, 2])
+    assert end > 20 and 0 in made[end] and all(0 in who or len(who) == 2 for who in made[end:])
+    for i, c in enumerate(conds):
+        assert results[i].tokens == ref.sample_tokens(c, seed=None, max_new_tokens=120).tokens, i

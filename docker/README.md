@@ -46,6 +46,10 @@ Two people in every room, whose meshes the server makes once for both, and the s
 request (`start`). From each of the three it computes the same as above (`shared_hours`, `shared_four_hours`, `start_hours`), with the time of a pass
 measured on 29 December. Read `summary.md` and `model.md` in the three folders. Run on 31 December: `benchmarks/results/visori_rtx3090_condivise_20261231`.
 
+Headsets that help a full Edge (about 30 minutes): `bash docker/run.sh --only help`. It measures 80 to 110 headsets, the numbers that were
+too many on 29 December, with the same walks: each one finishes by itself, in the times of a Quest 2, an object the Edge has left half-way
+(`help`), then the same computed over thousands of visits, with the help and without (`help_hours`).
+
 ## Results
 
 `benchmarks/results/ubuntu3090_<timestamp>/`: `tabelle.md` and `tabelle.xlsx` (summary per model, points vs sketches,

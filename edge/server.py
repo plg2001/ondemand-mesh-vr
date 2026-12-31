@@ -32,6 +32,8 @@ Protocol
     POST /condition                       body = a sketch: the encoder's output for it (fp16, X-Rows x X-Hidden; when /health
                                           "condition" is true: MeshInPainting and MeshPad with --batch): what the headset
                                           needs to go on when this server is lost, or to make the whole mesh by itself
+    POST /help?client=<name>&state=on     the headset makes by itself, too, the object of the streamed request that said the same
+                              |off|done   client=<name> (see below)
     GET  /shapes/{name}/mesh?points=N     .glb reconstructed from a stored cloud
     GET  /requests?since=<unix time>      CSV of the requests logged since then (sessions on another PC fetch it)
     GET  /meshes/{file}                   a mesh saved with --save-meshes
@@ -58,6 +60,11 @@ they come; who asks when it is finished gets it whole; it goes on for as long as
 only one with the times of the GPU's work (encoder_ms, prefill_ms, decode_ms, paused_ms); its own inference_ms is how long it
 waited. room=<label>: whoever measures the same scene again and again (benchmarks/) says another room each time, and its meshes
 are made anew. --no-share: a mesh for every request, as until 30 December 2026; so does --encode-on-request.
+
+The headset helps (/health help: MeshInPainting taking turns): a headset with the same model goes on by itself with an object that
+waits for its turn, from the tokens it has, and says so (POST /help, state on; off: it has given up). If everybody who waits for
+that mesh does, it comes after all the others here, with the places nobody else needs. Whoever finishes first: the server, as
+always; or the headset, which says done and hangs up (status "by headset" in the log, not an error).
 
 The scene before anyone asks: every model encodes the objects of --scene (sketches or point clouds; only those of
 --objects when given) in the background at start, once each, and keeps what its encoder made of them: their requests
@@ -111,7 +118,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import PlainTextResponse, Response, StreamingResponse
@@ -221,9 +228,11 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     streams = bool(getattr(backend, "streams", False))  # POST /reconstruct?...&stream=1: the mesh while it grows
     conditions = hasattr(backend, "condition")  # POST /condition: the encoder's output, for a model on the headset
     weights = weights_id(backend.manifest) if conditions else ""  # and which official weights it belongs to
+    helps = bool(getattr(backend, "helps", False))  # POST /help: a headset that makes an object by itself meanwhile
     batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
     share = share and streams  # not the mock, whose requests must each take their time, nor the classical methods
     shared = sharing.Shared(sharing.KEPT if share else 0)
+    named: dict[str, Client] = {}  # the requests under way that said a name (client=)
     # The requests' own threads. asyncio's pool has a handful (CPUs + 4): with many headsets the objects waiting for a
     # place held them all, and a finished mesh waited behind them to be exported and sent
     request_threads = ThreadPoolExecutor(REQUEST_THREADS, thread_name_prefix="request")
@@ -248,6 +257,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             state["current"] = {"object": object_id, "started": time.time()}  # for /health: what is being generated
             try:
                 extra = {"on_tokens": making.on_tokens, "on_start": making.on_start} if told else {}
+                if helps:
+                    extra["helped"] = making.helped
                 if sketch is not None:
                     rec: Reconstruction = await generate(backend.reconstruct_sketch, sketch, seed, **extra)
                 else:
@@ -259,11 +270,14 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 state["current"] = None
 
     def ask(xyz, normals, *, source: str, object_id: str, seed: int, bytes_in: int, request: Optional[Request] = None,
-            sketch: Optional[np.ndarray] = None, stream: bool = False, room: str = "") -> tuple[Client, dict, Making]:
+            sketch: Optional[np.ndarray] = None, stream: bool = False, room: str = "",
+            name: str = "") -> tuple[Client, dict, Making]:
         """A request arrives: who asks, its row for the log as far as it goes, and its mesh, which the model starts now unless
         it is already making it, or has made it, for another. xyz/normals: a point cloud; or xyz=None and sketch = (224, 224)
         bool strokes (format=sketch)."""
         client = Client(uuid.uuid4().hex[:8], stream)
+        if name:
+            named[name] = client
         row = {"timestamp": dt.datetime.now().isoformat(timespec="milliseconds"), "t_epoch": f"{time.time():.3f}",
                "request_id": client.id,
                "source": source, "object_id": object_id, "backend": describe["backend"],
@@ -405,6 +419,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         the end {"done": {...}} or {"error": ..., "status": ...}. A client that leaves (499 in the log) drops its object, if
         nobody else waits for it."""
         client, row, making = ask(xyz, normals, stream=True, **kwargs)
+        name = kwargs.get("name")
         try:
             while (lines := await client.lines(SILENCE_S)) is not None:
                 state_now = {} if lines or not hasattr(backend, "state") else backend.state()
@@ -417,11 +432,17 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 last = {"error": f"{type(e).__name__}: {e}", "status": 500}
             yield json_line(last)
         except (asyncio.CancelledError, GeneratorExit):
-            if "status" not in row:
+            if "status" not in row and client.finished:
+                row.update(status="by headset", detail=f"finished on the headset, after {len(making.ids)} tokens here",
+                           server_ms=_ms((time.perf_counter() - client.asked) * 1e3))
+                record(row)
+            elif "status" not in row:
                 no_mesh(client, row, 499, f"the client left after {len(making.ids)} tokens")
             raise
         finally:
             shared.leave(making, client)
+            if named.get(name) is client:
+                del named[name]
 
     def load_stored_cloud(name: str, points: int):
         manifest_path = inputs_dir / "manifest.json"
@@ -453,7 +474,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             "object": now["object"], "elapsed_s": round(time.time() - now["started"], 1),
             "steps": backend.progress().get("steps") if hasattr(backend, "progress") else None}
         return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label, "current": current,
-                "stream": streams, "share": share, "condition": conditions, "weights": weights,
+                "stream": streams, "share": share, "help": helps, "condition": conditions, "weights": weights,
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
@@ -463,11 +484,11 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     @app.post("/reconstruct", response_class=Response,
               responses={200: {"content": {"model/gltf-binary": {}}, "description": "the reconstructed mesh"}})
     async def reconstruct(request: Request, fmt: str = Query("xyz", alias="format"), object_id: str = "",
-                          seed: int = 0, stream: int = 0, room: str = "") -> Response:
+                          seed: int = 0, stream: int = 0, room: str = "", client: str = "") -> Response:
         """Body: the point cloud as raw little-endian float32 (N x 3, or N x 6 with format=xyzn), or with
         format=sketch an image file (PNG) of the object's sketch. stream=1 (when /health says "stream"): NDJSON lines with
         the tokens while the mesh is generated instead of the .glb at the end. room: the mesh is shared (when /health says
-        "share") only with the requests that say the same."""
+        "share") only with the requests that say the same. client: a name for this request, for POST /help (with stream=1)."""
         if stream and not streams:
             raise HTTPException(400, f"this server does not stream meshes ({label} makes them whole)")
         if objects is not None and object_id not in objects:
@@ -485,8 +506,18 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         what = dict(source="client", object_id=object_id, seed=seed, bytes_in=len(body), request=request, sketch=strokes,
                     room=room)
         if stream:
-            return StreamingResponse(stream_reconstruction(xyz, normals, **what), media_type="application/x-ndjson")
+            return StreamingResponse(stream_reconstruction(xyz, normals, name=client, **what), media_type="application/x-ndjson")
         return await reconstruct_and_reply(xyz, normals, **what)
+
+    @app.post("/help")
+    async def help_with(state: Literal["on", "off", "done"], client: str = "") -> dict:
+        """The headset that asked for a mesh, waiting for its turn, makes it by itself too (on), has given up (off), or has
+        finished it (done: it hangs up). While it does, and if nobody else waits for that mesh, the others come first."""
+        found = named.get(client) if helps else None
+        if found is None:
+            raise HTTPException(404, f"no request under way is called {client!r}" if helps else "this server takes no help")
+        found.helps, found.finished = state != "off", state == "done"
+        return {"state": state}
 
     @app.post("/condition", response_class=Response,
               responses={200: {"content": {"application/octet-stream": {}}, "description": "fp16, rows x hidden"}})
