@@ -729,6 +729,15 @@ def test_the_reserve_needs_the_server_that_streams(monkeypatch):
     assert set(asked) == {"http://10.0.0.7:8000"}
 
 
+def test_a_server_already_running_says_what_it_keeps():
+    """It gives at once the meshes it has already made (edge/sharing.py): a session against it does not measure them."""
+    say = quest.running_server_text
+    assert say({}) == say({"share": True, "requests_served": 0}) == say({"share": False, "requests_served": 9})
+    assert "keeping it" in say({}) and "already made" not in say({})
+    text = say({"share": True, "requests_served": 9})
+    assert text.startswith(say({})) and "already made" in text and "start it again" in text
+
+
 def test_meshpad_goes_on_or_generates_on_the_headset(tmp_path, monkeypatch):
     """The same two modes with MeshPad: its own package, up to three sequences for a mesh as on the edge, and the
     speculator, which the edge always uses (the split may do without)."""

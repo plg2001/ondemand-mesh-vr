@@ -55,7 +55,8 @@ static class Forecast
             if (Json.Str(summary, "model") != model || onHeadset && !Same(Json.Str(summary, "backend"), backend)) return null;
             if (summary.TryGetValue("objects", out var list) && list is object[] objects)
                 foreach (var o in objects.OfType<Dictionary<string, object>>())
-                    if (Json.Str(o, "id") is string id && Json.Num(o, "seconds") is double seconds && seconds > 0) times[id] = seconds;
+                    if (Json.Str(o, "id") is string id && Json.Num(o, "seconds") is double seconds && seconds > 0 &&
+                        !o.ContainsKey("shared")) times[id] = seconds;  // shared: made for another request, perhaps ready
             return times;
         }
 
@@ -77,7 +78,8 @@ static class Forecast
         int at = args.IndexOf(option);
         if (at < 0 || at + 1 >= args.Count || args[at + 1] != model) return null;
         foreach (var r in SessionFiles.Rows(Path.Combine(dir, "edge_requests.csv")))
-            if (SessionFiles.Get(r, "status") == "ok" && SessionFiles.Number(SessionFiles.Get(r, "server_ms")) is double ms && ms > 0)
+            if (SessionFiles.Get(r, "status") == "ok" && string.IsNullOrEmpty(SessionFiles.Get(r, "made_for")) &&
+                SessionFiles.Number(SessionFiles.Get(r, "server_ms")) is double ms && ms > 0)
                 times[SessionFiles.Get(r, "object_id")] = ms / 1000;
         return times;
     }

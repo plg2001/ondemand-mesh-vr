@@ -899,6 +899,14 @@ def server_health(base_url: str) -> dict:
         return {}
 
 
+def running_server_text(health: dict) -> str:
+    """What a session says of a server that it did not start. Its meshes may be ready (edge/sharing.py)."""
+    text = "An edge server is already running: keeping it; its rows of this session are copied at the end."
+    if health.get("share") and health.get("requests_served"):
+        text += (" The meshes it has already made come at once: start it again to measure how long it takes to make them.")
+    return text
+
+
 def fetch_server_rows(base_url: str, since_server_time: float, dest: Path) -> int:
     """The rows the server logged since a time of ITS clock (GET /requests), saved as a CSV: number of rows."""
     with urllib.request.urlopen(f"{base_url}/requests?since={since_server_time:.3f}", timeout=30) as r:
@@ -1551,7 +1559,7 @@ def cmd_session(adb: Adb, args) -> int:
             print("An edge server is running but only for this PC (127.0.0.1): stop it (close its window, or "
                   "«Ferma server» in EdgeControl), then run this again.")
             return 1
-        print("An edge server is already running: keeping it; its rows of this session are copied at the end.")
+        print(running_server_text(server_health(local)))
     else:
         cmd = server_command(args, host, "--log-csv", str(server_log), "--save-meshes", str(dest / "meshes"))
         print("Starting the edge server: " + " ".join(cmd[2:]))

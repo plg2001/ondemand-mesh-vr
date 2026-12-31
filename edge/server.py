@@ -26,6 +26,7 @@ Protocol
                                           or the mock's unit box). /health "input" says what the backend takes: points | sketch | both
          &stream=1                        (any format, when /health "stream" is true: every model) -> 200
                                           application/x-ndjson, the mesh while it is generated (see below)
+         &room=<label>                    the mesh is shared only with the requests of the same room (see below)
     GET  /shapes                          point clouds stored on the edge (data/inputs/manifest.json)
     GET  /shapes/{name}/points?points=N   float32 xyz of a stored cloud (scenario: the edge holds the scene)
     POST /condition                       body = a sketch: the encoder's output for it (fp16, X-Rows x X-Hidden; when /health
@@ -50,6 +51,14 @@ pass (/health rows, turns; --no-turns: no): a new one has its first piece at onc
 open 2 N requests. X-Batch-Mean / X-Batch-Max (log batch_mean, batch_max) how many
 objects were generated together with this one, on average and at most.
 
+One mesh for everybody (edge/sharing.py; every generative model, /health share): requests with the same sketch, or the same
+points and seed, have one mesh made. Who asks while it is being made gets the tokens made so far at once and then the others as
+they come; who asks when it is finished gets it whole; it goes on for as long as somebody waits for it. Such a request has
+"shared": true in its last line (X-Shared: 1 with the .glb) and, in the log, made_for: the request that had the mesh made, the
+only one with the times of the GPU's work (encoder_ms, prefill_ms, decode_ms, paused_ms); its own inference_ms is how long it
+waited. room=<label>: whoever measures the same scene again and again (benchmarks/) says another room each time, and its meshes
+are made anew. --no-share: a mesh for every request, as until 30 December 2026; so does --encode-on-request.
+
 The scene before anyone asks: every model encodes the objects of --scene (sketches or point clouds; only those of
 --objects when given) in the background at start, once each, and keeps what its encoder made of them: their requests
 start from the decoder (encoder_ms 0 in the log). /health preparing: how many are left, of preparing_total; preparing_text:
@@ -63,7 +72,7 @@ the random numbers this server would have drawn. Then {"t": [token ids]} after e
 without tokens, and at the end {"done": {...}}: what the headers of the .glb answer say, and the transform of the tokens'
 triangles to the mesh's frame, for the first raw_triangles of them, or "glb" (base64) when the finished mesh is not made
 of them (FastMesh); or {"error": message, "status": HTTP status} if it fails in the middle. A client that leaves frees its
-object's place.
+object's place, unless others wait for the same mesh.
 
 Timing headers, in milliseconds: X-Queue-Ms (waiting for the model: one reconstruction at a time; with --batch,
 waiting for the encoder and for a place in the batch),
@@ -110,9 +119,11 @@ import numpy as np
 
 from edge import ROOT  # also puts models/ on sys.path for the mesh_wrappers imports below
 from edge.startup import StartupStatus
+from edge import sharing
 from edge.reconstruction import (BatchedSketchBackend, ClassicalBackend, MockBackend, ModelBackend, PassesBackend,
-                                 RacesBackend, Reconstruction, ReconstructionError, decode_points, decode_sketch,
-                                 encode_points, export_glb)
+                                 RacesBackend, Reconstruction, ReconstructionError, cloud_key, decode_points,
+                                 decode_sketch, encode_points, export_glb, sketch_key)
+from edge.sharing import Client, Made, Making, json_line
 from mesh_wrappers.mesh_io import quality_metrics
 from mesh_wrappers.ondevice import weights_id
 from mesh_wrappers.pointcloud import load_pointcloud
@@ -124,10 +135,12 @@ LOG_FIELDS = ["timestamp", "request_id", "source", "object_id", "status", "backe
               "bytes_in", "bytes_out", "vertices", "triangles", "queue_ms", "preprocess_ms", "inference_ms",
               "postprocess_ms", "export_ms", "server_ms", "decode_steps", "detail", "client", "user_agent",
               "quality_ms", "fscore", "precision", "recall", "chamfer_l2", "mesh_file", "t_epoch", "batch_mean",
-              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens", "first_triangle_ms", "paused_ms", "pauses"]
+              "batch_max", "encoder_ms", "prefill_ms", "decode_ms", "tokens", "first_triangle_ms", "paused_ms", "pauses",
+              "made_for"]
 MESH_FILE = re.compile(r"^[A-Za-z0-9_.-]+\.glb$")
 KEEP_ROWS = 10000  # requests kept in memory for GET /requests
-REQUEST_THREADS = 512  # requests open at a time: each holds a thread while its object waits and is generated
+REQUEST_THREADS = 512  # meshes on their way at a time: each holds a thread while its object waits and is generated
+SILENCE_S = 1.0  # a streamed request hears from the server at least this often
 
 
 class RequestLog:
@@ -194,13 +207,14 @@ def _safe_name(text: str) -> str:
 def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] = DEFAULT_LOG,
                verbose: bool = True, objects: Optional[set[str]] = None,
                references: Optional[dict[str, np.ndarray]] = None, save_meshes: Optional[Path] = None,
-               startup: Optional[dict] = None) -> FastAPI:
+               startup: Optional[dict] = None, share: bool = True) -> FastAPI:
     """objects: if given, POST /reconstruct serves only these object ids and refuses the others at once (HTTP 409,
     not logged), so that on a slow edge the client's queue is not blocked by objects that cannot finish.
     startup: StartupStatus.summary(), what the start loaded and how long each step took: in /health ("steps", "facts",
     "startup_s") for a headset that connects after the start.
     references: object id -> dense reference cloud of the original mesh: the accuracy of each mesh sent is measured.
-    save_meshes: folder where every mesh sent is also written, as <request id>_<object id>.glb."""
+    save_meshes: folder where every mesh sent is also written, as <request id>_<object id>.glb.
+    share: one mesh for all the requests of the same object (edge/sharing.py; the generative models, which stream)."""
     app = FastAPI(title="ondemand-mesh-vr edge server", version="0.1.0",
                   description="Sparse point cloud in, reconstructed mesh (.glb) out.")
     model_lock = asyncio.Lock()  # one reconstruction at a time: the model owns the GPU
@@ -208,7 +222,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     conditions = hasattr(backend, "condition")  # POST /condition: the encoder's output, for a model on the headset
     weights = weights_id(backend.manifest) if conditions else ""  # and which official weights it belongs to
     batching = bool(getattr(backend, "batching", False))  # --batch: the backend runs several at once, queues the rest
-    streams_running: set = set()  # keeps the tasks of streamed requests referenced until they end
+    share = share and streams  # not the mock, whose requests must each take their time, nor the classical methods
+    shared = sharing.Shared(sharing.KEPT if share else 0)
     # The requests' own threads. asyncio's pool has a handful (CPUs + 4): with many headsets the objects waiting for a
     # place held them all, and a finished mesh waited behind them to be exported and sent
     request_threads = ThreadPoolExecutor(REQUEST_THREADS, thread_name_prefix="request")
@@ -226,71 +241,90 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         log.write(row)
         state["rows"] = (state["rows"] + [row])[-KEEP_ROWS:]
 
-    async def run_request(xyz, normals, *, source: str, object_id: str, seed: int, bytes_in: int,
-                          request: Optional[Request] = None, sketch: Optional[np.ndarray] = None,
-                          on_tokens=None, on_start=None) -> tuple[Reconstruction, bytes, dict]:
-        """One reconstruction, logged: the mesh, its .glb and the X-* headers; HTTPException when it fails.
-        xyz/normals: a point cloud; or xyz=None and sketch = (224, 224) bool strokes (format=sketch). on_tokens, on_start:
-        the tokens while they are generated, and before them what a cloud's are, or the seed of a sketch's (only backends
-        with ``streams``)."""
-        t_received = time.perf_counter()
-        request_id = uuid.uuid4().hex[:8]
-        points_in = 0 if xyz is None else len(xyz)
-        row = {"timestamp": dt.datetime.now().isoformat(timespec="milliseconds"), "t_epoch": f"{time.time():.3f}",
-               "request_id": request_id,
-               "source": source, "object_id": object_id, "backend": describe["backend"],
-               "model": describe["model"], "points_in": points_in, "bytes_in": bytes_in}
-        if request is not None:
-            row.update(client=request.client.host if request.client else "",
-                       user_agent=request.headers.get("user-agent", ""))
+    async def make(making: Making, xyz, normals, sketch, object_id: str, seed: int, told: bool) -> Made:
+        """One mesh, for all the requests that want it. told: the model says the tokens while it generates them."""
         async with (contextlib.nullcontext() if batching else model_lock):
-            t_start = time.perf_counter()
+            began = time.perf_counter()
             state["current"] = {"object": object_id, "started": time.time()}  # for /health: what is being generated
             try:
-                extra = {} if on_tokens is None else {"on_tokens": on_tokens, "on_start": on_start}
+                extra = {"on_tokens": making.on_tokens, "on_start": making.on_start} if told else {}
                 if sketch is not None:
                     rec: Reconstruction = await generate(backend.reconstruct_sketch, sketch, seed, **extra)
                 else:
                     rec = await generate(backend.reconstruct, xyz, normals, seed, **extra)
                 t_export = time.perf_counter()
                 glb = await asyncio.to_thread(export_glb, rec.mesh, getattr(backend, "flat_shading", False))
-                export_ms = (time.perf_counter() - t_export) * 1e3
-            except ReconstructionError as e:
-                record(dict(row, status=f"error {e.status_code}", detail=str(e),
-                               server_ms=_ms((time.perf_counter() - t_received) * 1e3)))
-                raise HTTPException(e.status_code, str(e)) from e
-            except Exception as e:  # unexpected failure inside the model: report it instead of a bare 500
-                detail = f"{type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}"
-                record(dict(row, status="error 500", detail=detail,
-                               server_ms=_ms((time.perf_counter() - t_received) * 1e3)))
-                print(f"[edge] {request_id} failed: {detail}", file=sys.stderr, flush=True)
-                raise HTTPException(500, detail) from e
+                return Made(rec, glb, began, (time.perf_counter() - t_export) * 1e3)
             finally:
                 state["current"] = None
+
+    def ask(xyz, normals, *, source: str, object_id: str, seed: int, bytes_in: int, request: Optional[Request] = None,
+            sketch: Optional[np.ndarray] = None, stream: bool = False, room: str = "") -> tuple[Client, dict, Making]:
+        """A request arrives: who asks, its row for the log as far as it goes, and its mesh, which the model starts now unless
+        it is already making it, or has made it, for another. xyz/normals: a point cloud; or xyz=None and sketch = (224, 224)
+        bool strokes (format=sketch)."""
+        client = Client(uuid.uuid4().hex[:8], stream)
+        row = {"timestamp": dt.datetime.now().isoformat(timespec="milliseconds"), "t_epoch": f"{time.time():.3f}",
+               "request_id": client.id,
+               "source": source, "object_id": object_id, "backend": describe["backend"],
+               "model": describe["model"], "points_in": 0 if xyz is None else len(xyz), "bytes_in": bytes_in}
+        if request is not None:
+            row.update(client=request.client.host if request.client else "",
+                       user_agent=request.headers.get("user-agent", ""))
+        same = (room, sketch_key(sketch) if sketch is not None else cloud_key(xyz, normals, seed), seed)
+        making = shared.join(same if share else client.id, client,
+                             lambda making: make(making, xyz, normals, sketch, object_id, seed, told=share or stream))
+        row["made_for"] = "" if making.maker == client.id else making.maker
+        return client, row, making
+
+    def no_mesh(client: Client, row: dict, status: int, detail: str) -> None:
+        row.update(status=f"error {status}", detail=detail, server_ms=_ms((time.perf_counter() - client.asked) * 1e3))
+        record(row)
+
+    async def answer(client: Client, row: dict, making: Making) -> tuple[Reconstruction, bytes, dict]:
+        """The mesh of a request once it is finished, logged: the mesh, its .glb and the X-* headers; HTTPException when it
+        failed."""
+        try:
+            made: Made = await asyncio.shield(making.end)
+        except ReconstructionError as e:
+            no_mesh(client, row, e.status_code, str(e))
+            raise HTTPException(e.status_code, str(e)) from e
+        except Exception as e:  # unexpected failure inside the model: report it instead of a bare 500
+            detail = f"{type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}"
+            no_mesh(client, row, 500, detail)
+            print(f"[edge] {client.id} failed: {detail}", file=sys.stderr, flush=True)
+            raise HTTPException(500, detail) from e
+        follows = bool(row["made_for"])
+        if follows:
+            made = made.seen_by(client)
+        rec, glb, object_id = made.rec, made.glb, row["object_id"]
         # outside the model lock: the next reconstruction does not wait for the evaluation
         quality, quality_ms = None, None
         reference = references.get(object_id) if references else None
         if reference is not None:
             t_quality = time.perf_counter()
-            quality = await asyncio.to_thread(quality_metrics, rec.mesh, reference)
+            if object_id not in making.accuracy:
+                making.accuracy[object_id] = asyncio.ensure_future(asyncio.to_thread(quality_metrics, rec.mesh, reference))
+            quality = await asyncio.shield(making.accuracy[object_id])
             quality_ms = (time.perf_counter() - t_quality) * 1e3
         mesh_file = ""
         if save_meshes is not None:
             save_meshes.mkdir(parents=True, exist_ok=True)
-            mesh_file = f"{request_id}_{_safe_name(object_id or source)}.glb"
+            mesh_file = f"{client.id}_{_safe_name(object_id or row['source'])}.glb"
             (save_meshes / mesh_file).write_bytes(glb)
-        server_ms = (time.perf_counter() - t_received) * 1e3
+        server_ms = (time.perf_counter() - client.asked) * 1e3
         # waited_ms: the model was still preparing the scene
-        queue_ms = rec.info.get("queue_ms", (t_start - t_received) * 1e3 + rec.info.get("waited_ms", 0.0))
+        queue_ms = rec.info.get("queue_ms", (made.began - client.asked) * 1e3 + rec.info.get("waited_ms", 0.0))
         tm = rec.timings_ms
         together = {}  # --batch: with how many others it was generated
         if "batch_max" in rec.info:
             together = {"batch_mean": f"{rec.info['batch_mean']:.1f}", "batch_max": str(rec.info["batch_max"])}
         state["served"] += 1
-        state["durations"] = (state["durations"] + [server_ms / 1e3])[-10:]
+        if not follows:  # typical_s is how long a mesh takes
+            state["durations"] = (state["durations"] + [server_ms / 1e3])[-10:]
         row.update(status="ok", bytes_out=len(glb), vertices=len(rec.mesh.vertices), triangles=len(rec.mesh.faces),
                    queue_ms=_ms(queue_ms), preprocess_ms=_ms(tm["preprocess"]), inference_ms=_ms(tm["inference"]),
-                   postprocess_ms=_ms(tm["postprocess"]), export_ms=_ms(export_ms), server_ms=_ms(server_ms),
+                   postprocess_ms=_ms(tm["postprocess"]), export_ms=_ms(made.export_ms), server_ms=_ms(server_ms),
                    decode_steps=rec.info.get("decode_steps") or "", quality_ms=_ms(quality_ms), mesh_file=mesh_file,
                    tokens=rec.info.get("tokens") or "", **together)
         for stage in ("encoder", "prefill", "decode"):  # the model's own stages (sketch models: encoding vs decoding)
@@ -305,23 +339,26 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                        recall=f"{quality['recall']:.4f}", chamfer_l2=f"{quality['chamfer_l2']:.6f}")
         record(row)
         if verbose:
-            name = object_id or source
+            name = object_id or row["source"]
             accuracy = f", F-score {quality['fscore@0.01']:.2f}" if quality else ""
-            what = "sketch" if sketch is not None else f"{points_in} points"
+            what = "sketch" if row["points_in"] == 0 else f"{row['points_in']} points"
             others = rec.info.get("batch_max", 1) - 1
             with_others = f", generated with up to {others} other{'s' if others > 1 else ''}" if others > 0 else ""
-            print(f"[edge] {request_id} {name}: {what} -> {len(rec.mesh.faces)} triangles "
-                  f"({len(glb) / 1024:.1f} KB) | queue {queue_ms:.0f} ms, inference {tm['inference']:.0f} ms, "
-                  f"total {server_ms:.0f} ms{accuracy}{with_others}", flush=True)
+            print(f"[edge] {client.id} {name}: {what} -> {len(rec.mesh.faces)} triangles ({len(glb) / 1024:.1f} KB) | "
+                  + (f"the mesh of {making.maker}, " if follows else
+                     f"queue {queue_ms:.0f} ms, inference {tm['inference']:.0f} ms, ")
+                  + f"total {server_ms:.0f} ms{accuracy}{'' if follows else with_others}", flush=True)
         headers = {
-            "X-Request-Id": request_id, "X-Backend": describe["backend"], "X-Model": describe["model"],
+            "X-Request-Id": client.id, "X-Backend": describe["backend"], "X-Model": describe["model"],
             "X-Model-Label": label,
-            "X-Points-In": str(points_in), "X-Vertices": str(len(rec.mesh.vertices)),
+            "X-Points-In": str(row["points_in"]), "X-Vertices": str(len(rec.mesh.vertices)),
             "X-Triangles": str(len(rec.mesh.faces)), "X-Queue-Ms": f"{queue_ms:.2f}",
             "X-Preprocess-Ms": f"{tm['preprocess']:.2f}", "X-Inference-Ms": f"{tm['inference']:.2f}",
-            "X-Postprocess-Ms": f"{tm['postprocess']:.2f}", "X-Export-Ms": f"{export_ms:.2f}",
+            "X-Postprocess-Ms": f"{tm['postprocess']:.2f}", "X-Export-Ms": f"{made.export_ms:.2f}",
             "X-Server-Ms": f"{server_ms:.2f}",
         }
+        if follows:
+            headers["X-Shared"] = "1"
         if rec.info.get("decode_steps"):
             headers["X-Decode-Steps"] = str(rec.info["decode_steps"])
         if rec.info.get("truncated"):
@@ -335,7 +372,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         return rec, glb, headers
 
     async def reconstruct_and_reply(xyz, normals, **kwargs) -> Response:
-        rec, glb, headers = await run_request(xyz, normals, **kwargs)
+        _, glb, headers = await answer(*ask(xyz, normals, **kwargs))
         return Response(content=glb, media_type="model/gltf-binary", headers=headers)
 
     def done_line(rec: Reconstruction, glb: bytes, headers: dict) -> dict:
@@ -343,6 +380,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
         triangles in the mesh's frame ((p - centre) * scale, the first raw_triangles of them), or the .glb itself when it is
         not made of them."""
         i = rec.info
+        first_s = i.get("first_triangle_s")
         done = {"server_ms": float(headers["X-Server-Ms"]), "queue_ms": float(headers["X-Queue-Ms"]),
                 "inference_ms": float(headers["X-Inference-Ms"]), "backend": describe["backend"],
                 "model": describe["model"], "label": label,
@@ -350,8 +388,9 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 "triangles": len(rec.mesh.faces), "vertices": len(rec.mesh.vertices),
                 "raw_triangles": i["raw_triangles"] or 0, "centre": i["centre"], "scale": i["scale"],
                 "truncated": bool(i.get("truncated")), "batch_max": int(i.get("batch_max", 1)),
-                "first_triangle_ms": round(i["first_triangle_s"] * 1e3, 1) if i.get("first_triangle_s") else None,
-                "paused_ms": round(i.get("paused_s", 0.0) * 1e3, 1), "pauses": i.get("pauses", 0)}
+                "first_triangle_ms": None if first_s is None else round(first_s * 1e3, 1),
+                "paused_ms": round(i.get("paused_s", 0.0) * 1e3, 1), "pauses": i.get("pauses", 0),
+                "shared": "X-Shared" in headers}
         for key, name in (("fscore", "X-FScore"), ("precision", "X-Precision"), ("recall", "X-Recall"),
                           ("chamfer_l2", "X-Chamfer-L2")):
             if name in headers:
@@ -363,45 +402,26 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     async def stream_reconstruction(xyz, normals, **kwargs):
         """NDJSON: {"start": {...}} (point clouds: what the tokens are and where they go; MeshPad with --batch: the seed of
         this sequence), {"t": [ids]} after each decoder pass, {"wait": n requests waiting} after a second of silence, and at
-        the end {"done": {...}} or {"error": ..., "status": ...}. A client that leaves drops its object (499)."""
-        loop, lines, client = asyncio.get_running_loop(), asyncio.Queue(), {"here": True}
-
-        def on_tokens(ids: list) -> bool:  # called by the engine's thread; without tokens: is the client still there?
-            if ids and client["here"]:
-                loop.call_soon_threadsafe(lines.put_nowait, {"t": ids})
-            return client["here"]
-
-        def on_start(what: dict) -> None:
-            loop.call_soon_threadsafe(lines.put_nowait, {"start": what})
-
-        async def work() -> None:
-            try:
-                rec, glb, headers = await run_request(xyz, normals, on_tokens=on_tokens, on_start=on_start, **kwargs)
-                lines.put_nowait({"done": done_line(rec, glb, headers)})
-            except HTTPException as e:
-                lines.put_nowait({"error": str(e.detail), "status": e.status_code})
-            except Exception as e:  # the stream must end with a line the client understands
-                lines.put_nowait({"error": f"{type(e).__name__}: {e}", "status": 500})
-
-        task = asyncio.create_task(work())  # goes on if the client leaves: the engine drops the object at once
-        streams_running.add(task)
-        task.add_done_callback(streams_running.discard)
-        waiting = asyncio.ensure_future(lines.get())
+        the end {"done": {...}} or {"error": ..., "status": ...}. A client that leaves (499 in the log) drops its object, if
+        nobody else waits for it."""
+        client, row, making = ask(xyz, normals, stream=True, **kwargs)
         try:
-            while True:
-                ready, _ = await asyncio.wait({waiting}, timeout=1.0)
-                if not ready:
-                    state_now = backend.state() if hasattr(backend, "state") else {}
-                    yield json.dumps({"wait": state_now.get("waiting", 0)}) + "\n"
-                    continue
-                line = waiting.result()
-                yield json.dumps(line) + "\n"
-                if "done" in line or "error" in line:
-                    return
-                waiting = asyncio.ensure_future(lines.get())
+            while (lines := await client.lines(SILENCE_S)) is not None:
+                state_now = {} if lines or not hasattr(backend, "state") else backend.state()
+                yield lines or json_line({"wait": state_now.get("waiting", 0)})
+            try:
+                last = {"done": done_line(*await answer(client, row, making))}
+            except HTTPException as e:
+                last = {"error": str(e.detail), "status": e.status_code}
+            except Exception as e:  # the stream must end with a line the client understands
+                last = {"error": f"{type(e).__name__}: {e}", "status": 500}
+            yield json_line(last)
+        except (asyncio.CancelledError, GeneratorExit):
+            if "status" not in row:
+                no_mesh(client, row, 499, f"the client left after {len(making.ids)} tokens")
+            raise
         finally:
-            client["here"] = False
-            waiting.cancel()
+            shared.leave(making, client)
 
     def load_stored_cloud(name: str, points: int):
         manifest_path = inputs_dir / "manifest.json"
@@ -433,7 +453,7 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
             "object": now["object"], "elapsed_s": round(time.time() - now["started"], 1),
             "steps": backend.progress().get("steps") if hasattr(backend, "progress") else None}
         return {"status": "ok", "max_batch": 1, **describe, **busy, "label": label, "current": current,
-                "stream": streams, "condition": conditions, "weights": weights,
+                "stream": streams, "share": share, "condition": conditions, "weights": weights,
                 "requests_served": state["served"], "uptime_s": round(time.time() - state["started"], 1),
                 "objects": sorted(objects) if objects is not None else "all",
                 "typical_s": round(float(typical_s), 1), "budget_s": float(budget_s), "server_time": time.time(),
@@ -443,10 +463,11 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
     @app.post("/reconstruct", response_class=Response,
               responses={200: {"content": {"model/gltf-binary": {}}, "description": "the reconstructed mesh"}})
     async def reconstruct(request: Request, fmt: str = Query("xyz", alias="format"), object_id: str = "",
-                          seed: int = 0, stream: int = 0) -> Response:
+                          seed: int = 0, stream: int = 0, room: str = "") -> Response:
         """Body: the point cloud as raw little-endian float32 (N x 3, or N x 6 with format=xyzn), or with
         format=sketch an image file (PNG) of the object's sketch. stream=1 (when /health says "stream"): NDJSON lines with
-        the tokens while the mesh is generated instead of the .glb at the end."""
+        the tokens while the mesh is generated instead of the .glb at the end. room: the mesh is shared (when /health says
+        "share") only with the requests that say the same."""
         if stream and not streams:
             raise HTTPException(400, f"this server does not stream meshes ({label} makes them whole)")
         if objects is not None and object_id not in objects:
@@ -461,7 +482,8 @@ def create_app(backend, inputs_dir: Path = DATA_INPUTS, log_csv: Optional[Path] 
                 xyz, normals = decode_points(body, fmt)
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        what = dict(source="client", object_id=object_id, seed=seed, bytes_in=len(body), request=request, sketch=strokes)
+        what = dict(source="client", object_id=object_id, seed=seed, bytes_in=len(body), request=request, sketch=strokes,
+                    room=room)
         if stream:
             return StreamingResponse(stream_reconstruction(xyz, normals, **what), media_type="application/x-ndjson")
         return await reconstruct_and_reply(xyz, normals, **what)
@@ -563,6 +585,9 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="MeshInPainting with --batch: an object that has a place in the passes keeps it until its mesh is finished, "
                         "as until 28 December 2026, instead of leaving it for a while to one that has just arrived "
                         "(mesh_wrappers/turns.py): to measure what the turns change")
+    p.add_argument("--no-share", action="store_true",
+                   help="a mesh for every request, as until 30 December 2026, instead of one for all those of the same object "
+                        "(edge/sharing.py): to measure what sharing changes")
     p.add_argument("--mock-delay-s", type=float, default=0.0, help="mock: simulated inference time per request")
     p.add_argument("--host", default="127.0.0.1", help="127.0.0.1 = this PC only; 0.0.0.0 = whole LAN")
     p.add_argument("--port", type=int, default=8000)
@@ -585,6 +610,11 @@ def parse_args(argv=None) -> argparse.Namespace:
                    help="comma-separated object ids to serve (e.g. box_01); the others are refused at once, so a "
                         "slow model does not block the client's queue with objects it cannot finish")
     return p.parse_args(argv)
+
+
+def shares(args: argparse.Namespace) -> bool:
+    """One mesh for all the requests of the same object; not when each request is to be measured."""
+    return not args.no_share and not args.encode_on_request
 
 
 def make_backend(args: argparse.Namespace, log=print, progress=None):
@@ -705,7 +735,7 @@ def main(argv=None) -> int:
         print(f"[edge] meshes saved in {args.save_meshes}", flush=True)
     startup.begin("api", f"FastAPI + uvicorn · {args.host}:{args.port}")
     app = create_app(backend, log_csv=log_csv, objects=objects, references=references, save_meshes=args.save_meshes,
-                     startup=startup.summary())
+                     startup=startup.summary(), share=shares(args))
     server = uvicorn.Server(uvicorn.Config(app, host=args.host, port=args.port, log_level="info", access_log=False))
     server.run(sockets=[startup.handover()])  # the same listening socket: nobody finds the port closed meanwhile
     return 0

@@ -86,12 +86,14 @@ def live(backend, **options):
         thread.join(timeout=10)
 
 
-def sketch_png(grey: int = 0) -> bytes:
-    """A square drawn on white, as an image file."""
+def sketch_png(number: int = 0) -> bytes:
+    """A square drawn on white, as an image file; with another number another drawing, hence another object."""
     image = Image.new("L", (224, 224), 255)
     for i in range(60, 165):
         for x, y in ((i, 60), (i, 164), (60, i), (164, i)):
-            image.putpixel((x, y), grey)
+            image.putpixel((x, y), 0)
+    for i in range(number):
+        image.putpixel((70 + i % 80, 80 + i // 80), 0)
     out = io.BytesIO()
     image.save(out, "PNG")
     return out.getvalue()

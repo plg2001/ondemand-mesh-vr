@@ -132,6 +132,20 @@ def test_summary_lists_accuracy_and_failures(tmp_path):
     assert "82 ms" in text and "obj1 (error 504, dopo 121.7 s)" in text
 
 
+def test_summary_tells_which_meshes_were_there_already(tmp_path):
+    """A server left running: it gives what it made in the session before (edge/sharing.py), in no time."""
+    app, server = _rows(3)
+    for r, made_for in zip(server, ("", "0a1b2c3d", "44556677")):
+        r.update(made_for=made_for, server_ms="20000")
+    _write(tmp_path / "edge_timings.csv", app)
+    _write(tmp_path / "edge_requests.csv", server, list(server[0].keys()))
+    assert "già generate per un'altra richiesta: **2 su 3** (obj1, obj2)" in summarize(tmp_path)
+    # EdgeControl forecasts the next session from these: not from the ones that were ready
+    assert [o.get("shared") for o in session_data(tmp_path)["objects"]] == [None, True, True]
+    _write(tmp_path / "edge_requests.csv", [{**r, "made_for": ""} for r in server])
+    assert "già generate" not in summarize(tmp_path)
+
+
 def test_summary_tells_which_objects_were_generated_together(tmp_path):
     """Server --batch N: the log's batch_max / batch_mean / queue_ms become two more columns and a line."""
     app, server = _rows(2)

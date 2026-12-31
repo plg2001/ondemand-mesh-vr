@@ -271,7 +271,7 @@ def stream(client, xyz, expect=200):
 def test_points_are_streamed_then_the_same_mesh(tiny):
     """First where the pieces go, then the tokens, then what places the finished mesh: the .glb's triangles."""
     backend = rec.ModelBackend("tiny", device="cpu")
-    with TestClient(server.create_app(backend, log_csv=None, verbose=False)) as client:
+    with TestClient(server.create_app(backend, log_csv=None, verbose=False, share=False)) as client:
         health = client.get("/health").json()
         assert health["stream"] is True and health["input"] == "points" and health["max_batch"] == 1
         xyz = cloud(4) * [0.4, 1.0, 0.7] + [3, 0, -1]
@@ -357,7 +357,8 @@ def test_the_faces_of_the_cloud_for_a_model_trained_on_surfaces(tiny):
 
 def test_the_samples_winner_comes_whole_when_another_was_shown(tiny):
     xyz, _, _ = board()
-    client = TestClient(server.create_app(rec.ModelBackend("surface", device="cpu", samples=2), log_csv=None, verbose=False))
+    client = TestClient(server.create_app(rec.ModelBackend("surface", device="cpu", samples=2), log_csv=None, verbose=False,
+                                          share=False))
     lines = stream(client, xyz)
     done = lines[-1]["done"]
     assert any("t" in x for x in lines) and done["raw_triangles"] == 0 and done["glb"]  # shown: the first sample's tokens

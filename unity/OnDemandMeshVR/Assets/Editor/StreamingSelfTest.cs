@@ -18,7 +18,7 @@ using UnityEngine;
 /// StripDecoder against MeshPad's detokenizer on MeshInPainting's real sequences and on random ones, the server's lines
 /// split at any byte, the growing mesh, the CSVs of an older app put aside;
 ///   ... -executeMethod StreamingSelfTest.RunSceneFromCommandLine -streamServer URL -streamOutput DIR
-///     -streamExpect growing|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR
+///     -streamExpect growing|shared|whole|partial|restart|reserve|return|split|device [-streamMeshes DIR -streamPackage DIR
 ///     -streamModel meshinpainting|meshpad|meshanything|fastmesh (the model here; the first two for reserve, return, split)
 ///     -streamClose ID,ID (pictures from close by)]
 /// the app itself: SampleScene in Play mode against a running server, with every object in view (see Scene).
@@ -549,6 +549,9 @@ public static class StreamingSelfTest
     ///  - growing (edge.server with any model): every mesh appears piece by piece, never loses a triangle and ends equal to
     ///    the server's .glb of the same sketch or cloud, asked for afterwards without streaming (objects the server was
     ///    not given, --objects, are left out);
+    ///  - shared (whoever runs the test has another client ask for the same objects some seconds before): as growing, but the
+    ///    server makes each mesh once for both (edge/sharing.py): one that is finished comes in one go, one on its way with
+    ///    all its pieces so far, then it goes on growing; there must be some of each;
     ///  - whole (a server that does not stream, as the mock): the meshes arrive whole, as before;
     ///  - partial (--time-budget-s too short for some objects): their pieces stay, marked incomplete, and they are not
     ///    asked for again;
@@ -742,7 +745,7 @@ public static class StreamingSelfTest
             if (_settled >= 0 && now - _settled > (Expect == "partial" ? QuietSeconds : 1))
             {
                 TakePicture("end");
-                _comparing = Expect is "growing" or "restart" or "reserve" or "return" or "split" ||
+                _comparing = Expect is "growing" or "shared" or "restart" or "reserve" or "return" or "split" ||
                              (Expect == "device" && SessionState.GetString(MeshesKey, "").Length > 0) ? CompareWithServer() : Task.CompletedTask;
             }
             else if (now - _start > GiveUpSeconds)
@@ -887,6 +890,8 @@ public static class StreamingSelfTest
                 var ready = o.state == SceneObject.State.MeshReady;
                 if (Expect == "whole")
                     Check(ready && t.Growths == 0, $"{o.objectId}: {o.state}, {t.Growths} pieces from a server that does not stream");
+                else if (Expect == "shared")
+                    Check(ready, $"{o.objectId}: {o.state} {o.LastError}");
                 else if (Expect is "growing" or "restart" or "reserve" or "return" or "split" or "device")
                     Check(ready && t.Growths > 0 && t.First < t.End, $"{o.objectId}: {o.state}, {t.Growths} pieces, first " +
                           $"{t.First:F2} s, end {t.End:F2} s");
@@ -897,6 +902,13 @@ public static class StreamingSelfTest
             }
         else
             Check(false, "no scene");
+        if (Expect == "shared" && _scene != null)
+        {
+            var asked = _scene.Objects.Where(o => !NotAsked(o)).Select(o => TrackOf(o.objectId)).ToList();
+            var (there, grew) = (asked.Count(t => t.Growths <= 1 && t.End < 1), asked.Count(t => t.Growths > 1));
+            Debug.Log($"[StreamingSelfTest] shared: {there} meshes were there already, {grew} went on growing, of {asked.Count}");
+            Check(there > 0 && grew > 0, "the other client must ask some seconds before: some meshes finished, some half made");
+        }
         if (Expect == "partial" && _scene != null)
             Check(_scene.Objects.Any(o => o.ShowsPartialMesh), "no object ran out of time: give the server a shorter --time-budget-s");
         if (Expect == "restart" && _scene != null)
@@ -966,7 +978,7 @@ public static class StreamingSelfTest
             foreach (var row in lines.Skip(1).Select(l => l.Split(',')))
             {
                 double f = double.Parse(row[a], CultureInfo.InvariantCulture), w = double.Parse(row[b], CultureInfo.InvariantCulture);
-                Check(Expect == "whole" ? Math.Abs(f - w) < 1 : f < w && (f > 0 || Expect is "restart" or "return"), $"{file}: {row[1]} first {f} ms, mesh {w} ms");
+                Check(Expect == "whole" ? Math.Abs(f - w) < 1 : (f < w || Expect == "shared" && f <= w) && (f > 0 || Expect is "restart" or "return"), $"{file}: {row[1]} first {f} ms, mesh {w} ms");
             }
         }
     }

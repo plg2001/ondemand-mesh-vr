@@ -26,6 +26,7 @@ import sys
 import threading
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 import psutil
@@ -143,6 +144,7 @@ def schedule(pattern: str, pngs: dict) -> dict[str, float]:
 
 def one_run(base: str, pngs: dict, at: dict, stream: bool, places: int) -> dict:
     slots, rows = threading.Semaphore(places), {}
+    room = uuid.uuid4().hex  # every run has its own meshes: the server now gives those it has already (edge/sharing.py)
     since = json.loads(get(f"{base}/health"))["server_time"]
     start = time.perf_counter()
 
@@ -152,7 +154,7 @@ def one_run(base: str, pngs: dict, at: dict, stream: bool, places: int) -> dict:
         row = rows[oid] = {"object": oid, "request_s": asked}
         with slots:
             sent = time.perf_counter()
-            url = f"{base}/reconstruct?format=sketch&object_id={oid}" + ("&stream=1" if stream else "")
+            url = f"{base}/reconstruct?format=sketch&object_id={oid}&room={room}" + ("&stream=1" if stream else "")
             with urllib.request.urlopen(urllib.request.Request(url, data=pngs[oid], method="POST"), timeout=3600) as r:
                 row.update(read_stream(r, sent) if stream else read_whole(r))
         row["wait_s"] = time.perf_counter() - start - asked

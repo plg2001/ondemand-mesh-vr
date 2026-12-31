@@ -358,9 +358,9 @@ def test_a_finished_mesh_does_not_wait_for_the_requests_in_the_queue():
 
     from live_edge import ScriptedModel, live, sketch_png
 
-    model, png, late = ScriptedModel(places=5, passes=2, pass_s=0.15), sketch_png(), []
+    model, late = ScriptedModel(places=5, passes=2, pass_s=0.15), []
 
-    def ask(base):
+    def ask(base, png):
         request = urllib.request.Request(f"{base}/reconstruct?format=sketch&stream=1&object_id=x", data=png, method="POST")
         with urllib.request.urlopen(request, timeout=60) as answer:
             for raw in answer:
@@ -371,7 +371,7 @@ def test_a_finished_mesh_does_not_wait_for_the_requests_in_the_queue():
                     late.append(time.perf_counter() - last_token)
 
     with live(model) as base:
-        threads = [threading.Thread(target=ask, args=(base,)) for _ in range(30)]
+        threads = [threading.Thread(target=ask, args=(base, sketch_png(n))) for n in range(30)]
         for t in threads:
             t.start()
         for t in threads:

@@ -158,6 +158,95 @@ def test_with_turns_no_mesh_stands_still_for_long():
     assert {r["outcome"] for r in rows.values()} == {"done"} and rows["a"]["mesh_s"] == pytest.approx(10.5, abs=0.6)
 
 
+def _together(*walks, pass_s, passes, **options):
+    """Everybody in the same rooms: [(start, end, tour), ...] of each; their rows."""
+    edge = em.EdgeModel(pass_s, passes, options.pop("rows", 8), options.pop("places", 8), join_s=0.0, **options)
+    return em.serve(edge, dict(enumerate(walks, 1)), per_room=len(walks))
+
+
+def test_two_people_who_look_at_the_same_object():
+    """Ten passes of 0.1 s, once. Who comes at the start grows with the first one; who comes halfway finds the pieces made so far;
+    who comes later finds it whole. The network takes 0.02 s each way."""
+    seen = lambda at: [(0, 60, _tour(("a", at), network_s=0.04))]  # noqa: E731
+    first, start, half, late = _together(seen(0.0), seen(0.05), seen(0.5), seen(3.0), pass_s={1: 0.1}, passes={"a": 10})
+    assert [r["shared"] for r in (first, start, half, late)] == [False, True, True, True]
+    assert _waits(first) == (0.14, 1.04)
+    assert _waits(start) == (0.09, 0.99)  # the same pieces, 0.05 s after it asked
+    assert _waits(half) == (0.04, 0.54)   # there and back, then with the others
+    assert _waits(late) == (0.04, 0.04)
+    assert half["still_s"] == pytest.approx(0.1) and late["still_s"] == 0
+
+
+def test_who_comes_while_the_first_pass_is_made_sees_its_pieces_at_its_end():
+    rows = _together([(0, 60, _tour(("a", 0.0)))], [(0, 60, _tour(("a", 0.05)))], pass_s={1: 1.0}, passes={"a": 1})
+    assert _waits(rows[0]) == (1.0, 1.0) and _waits(rows[1]) == (0.95, 0.95)
+
+
+def test_a_mesh_goes_on_for_who_stays_and_stops_when_nobody_does():
+    a, b, c = _tour(("a", 0.0)), _tour(("a", 0.1)), _tour(("b", 0.0))
+    first, second, other = _together([(0, 0.35, a)], [(0, 60, b)], [(0, 60, c)], pass_s={1: 0.1}, passes={"a": 10, "b": 10}, rows=1)
+    assert first["outcome"] == "left" and _waits(second) == (0.0, 0.9)  # a piece was there when it came
+    assert _waits(other) == (1.1, 2.0)
+    first, second, other = _together([(0, 0.35, a)], [(0, 0.55, b)], [(0, 60, c)], pass_s={1: 0.1}, passes={"a": 10, "b": 10}, rows=1)
+    assert first["outcome"] == second["outcome"] == "left"
+    assert _waits(other) == (0.7, 1.6)  # as soon as the second has left
+
+
+def test_who_asks_after_everybody_has_left_has_it_made_again():
+    rows = _together([(0, 0.35, _tour(("a", 0.0)))], [(0, 60, _tour(("a", 1.0)))], pass_s={1: 0.1}, passes={"a": 10})
+    assert _waits(rows[1]) == (0.1, 1.0) and rows[1]["shared"] is False
+
+
+def test_who_waits_in_the_queue_with_another_takes_no_place_of_its_own():
+    """Neither in the pass nor among the requests the model knows of: the third object starts as if they were two."""
+    walks = [[(0, 60, _tour(("a", 0.0), ("b", 0.0)))], [(0, 60, _tour(("a", 0.0), ("b", 0.0)))], [(0, 60, _tour(("c", 0.0)))]]
+    rows = _together(*walks, pass_s={1: 0.1}, passes=dict.fromkeys("abc", 10), rows=1, threads=3)
+    assert sorted((r["object"], round(r["mesh_s"], 6)) for r in rows) == [("a", 1.0), ("a", 1.0), ("b", 2.0), ("b", 2.0), ("c", 3.0)]
+
+
+def test_whoever_is_alone_is_served_as_before():
+    """One person in a room, or rooms that nobody shares: a mesh for every request, the numbers of 29 December."""
+    walks = {n: [(0.1 * n, 60, _tour(("a", 0.0), ("b", 0.2)))] for n in (1, 2, 3, 4)}
+    edge = em.EdgeModel({1: 0.1, 2: 0.15}, {"a": 10, "b": 20}, rows=2, places=8, join_s=0.0, turns=True)
+    alone = em.serve(edge, walks)
+    assert not any(r["shared"] for r in alone) and len({(r["headset"], r["object"]) for r in alone}) == 8
+    apart = [{**r, "headset": 2 * r["headset"] - 1} for r in alone]
+    assert em.serve(edge, {2 * n - 1: walk for n, walk in walks.items()}, per_room=2) == apart
+
+
+def test_a_server_that_does_not_share_makes_a_mesh_for_each():
+    """--no-share: two people in a room are as much work as in two."""
+    a, b = [(0, 60, _tour(("a", 0.0), ("b", 0.3)))], [(0, 60, _tour(("a", 0.1), ("b", 0.2)))]
+    edge = em.EdgeModel({1: 0.1, 2: 0.15}, {"a": 10, "b": 20}, rows=2, places=8, join_s=0.0, turns=True, share=False)
+    assert em.serve(edge, {1: a, 2: b}, per_room=2) == em.serve(edge, {1: a, 2: b}, per_room=1)
+    assert em.serve(em.replace(edge, share=True), {1: a, 2: b}, per_room=2) != em.serve(edge, {1: a, 2: b}, per_room=1)
+
+
+def test_the_real_server_with_two_people_in_a_room_and_the_calculation():
+    tours = [_tour(("a", 0.0), ("b", 0.1), ("c", 0.2)), _tour(("c", 0.0), ("b", 0.15), ("a", 0.4))]
+    options = dict(room_s=1.5, seed=3, warm_s=0.5, window_s=2.5, per_room=2)
+
+    async def go(base):
+        async with hs.connect(base, {o: sketch_png(n) for n, o in enumerate("abc")}) as edge:
+            return await hs.measure(edge, 6, tours, **options)
+
+    model = ScriptedModel(places=2, passes=5, pass_s=0.05)
+    with live(model) as base:
+        real = asyncio.run(go(base))
+    edge = em.EdgeModel({2: 0.05}, dict.fromkeys("abc", 5), rows=2, places=2, join_s=0.0)
+    mine = em.compute(edge, 6, tours, **options)
+    found = em.against(real["rows"], mine["rows"])
+    assert found["objects"] >= 15 and found["same_outcome"] >= 0.8 * found["objects"] and found["error_s"] < 0.12
+    shared = [hs.figures(run["rows"], 2.5)["shared"] for run in (real, mine)]
+    assert shared == [pytest.approx(0.5, abs=0.12)] * 2
+
+
+def test_a_shared_mesh_says_nothing_of_how_long_a_pass_is():
+    mine = {"outcome": "done", "first_s": 0.0, "mesh_s": 10.0, "paused_s": 0.0}
+    followed = {"outcome": "done", "first_s": 0.0, "mesh_s": 1.0, "paused_s": 0.0, "shared": True}  # it came near the end
+    assert em.slowness(lambda times: [(mine, dict(mine, mesh_s=10 * times)), *[(followed, dict(followed, mesh_s=0.5))] * 5]) == 1.0
+
+
 def test_who_leaves_stops_growing_when_it_leaves():
     rows = _serve([(0, 2.0, _tour(("a", 0.0), ("b", 0.0)))], pass_s={1: 0.1}, passes={"a": 99, "b": 99}, rows=1, turns=True, swap_s=(0, 0))
     assert rows["b"]["outcome"] == "left" and rows["b"]["still_s"] == pytest.approx(1.0)  # its first turn ended at 1 s
@@ -286,7 +375,7 @@ def test_the_same_headsets_as_the_real_measure_with_nearly_the_same_waits():
     tours, options = [_tour(("a", 0.0), ("b", 0.1), ("c", 0.2))], dict(room_s=1.5, seed=3, warm_s=0.5, window_s=2.5)
 
     async def go(base):
-        async with hs.connect(base, {o: sketch_png() for o in "abc"}) as edge:
+        async with hs.connect(base, {o: sketch_png(n) for n, o in enumerate("abc")}) as edge:
             return await hs.measure(edge, 3, tours, **options)
 
     with live(ScriptedModel(places=2, passes=5, pass_s=0.05)) as base:
@@ -361,6 +450,15 @@ def test_more_and_more_headsets_until_every_limit_is_missed():
     late = [max(r["figures"]["in_time"][s] for s in ("10", "20", "30")) < hs.SHARE for r in runs]
     assert late == [False] * (len(runs) - 1) + [True]
     assert all(240 < r["figures"]["objects"] < 360 for r in runs)
+
+
+def test_groups_grow_by_as_many_people_as_there_are_in_a_room():
+    edge = em.EdgeModel({1: 0.1}, {"a": 50}, rows=1, places=8)
+    runs = em.capacity(edge, [_tour(("a", 0.0))], room_s=60, visits=300, seed=1, per_room=3)
+    alone = em.capacity(edge, [_tour(("a", 0.0))], room_s=60, visits=300, seed=1)
+    assert [r["headsets"] for r in runs] == [3 * r["headsets"] for r in alone]  # one object a room: three people are no more work
+    for r, one in zip(runs, alone):
+        assert r["figures"]["in_time"] == one["figures"]["in_time"] and r["figures"]["objects"] == 3 * one["figures"]["objects"]
 
 
 def test_an_edge_that_only_begins_the_meshes_serves_nobody(tmp_path, monkeypatch):
@@ -468,17 +566,17 @@ def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
     out = tmp_path / "measure"
     with live(ScriptedModel(places=2, passes=4, pass_s=0.02)) as base:
         assert hs.main(["--url", base, "--headsets", "2", "--room-s", "1", "--warm-s", "0.2", "--window-s", "1.5", "--out", str(out)]) == 0
-    assert em.main([str(out), "--visits", "50", "--room-s", "30", "60"]) == 0
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "20"]) == 0
     result = json.loads((out / "model.json").read_text("utf-8"))
     assert result["gpu"] == "Test GPU" and [c["headsets"] for c in result["check"]] == [2] and result["check"][0]["error_s"] < 0.2
-    assert [p["room_s"] for p in result["paces"]] == [30, 60] and set(result["paces"][0]["holds"]) == {"first", "10", "20", "30"}
+    assert [p["room_s"] for p in result["paces"]] == [10, 20] and set(result["paces"][0]["holds"]) == {"first", "10", "20", "30"}
     said = (out / "model.md").read_text("utf-8")
     assert "| 2, server vero |" in said and "| 2, calcolato |" in said and "512 richieste alla volta" in said
     assert result["tokens"] and result["stretch"] == {} and "posizioni" not in said  # only one size of the cache was timed
-    assert em.main([str(out), "--visits", "50", "--room-s", "30", "60", "--jobs", "2"]) == 0  # the same, in two processes
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "20", "--jobs", "2"]) == 0  # the same, in two processes
     assert json.loads((out / "model.json").read_text("utf-8")) == result
 
-    assert em.main([str(out), "--visits", "50", "--room-s", "30", "--on", "Another", "--rows", "3"]) == 0  # nothing measured there yet
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "--on", "Another", "--rows", "3"]) == 0  # nothing measured there yet
     other = json.loads((out / "forecast_another_3.json").read_text("utf-8"))
     assert other["gpu"] == "Another" and other["check"] == [] and other["pass_s"] == {"1": 0.002, "2": 0.002, "3": 0.002}
     assert "Previsione" in (out / "forecast_another_3.md").read_text("utf-8")
@@ -487,39 +585,53 @@ def test_from_a_measure_to_the_hours(tmp_path, monkeypatch):
 
     # fewer places on the GPU of the measure: its own visits, not those recorded since
     monkeypatch.setattr(em, "recorded_tours", lambda: [_tour(("box_01", 0.0))] * 9)
-    assert em.main([str(out), "--visits", "50", "--room-s", "30", "--on", "Test GPU", "--rows", "1"]) == 0
-    assert json.loads((out / "forecast_test_gpu_1.json").read_text("utf-8"))["paces"][0]["per_minute"] == 6.0  # three objects a room
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "--on", "Test GPU", "--rows", "1"]) == 0
+    assert json.loads((out / "forecast_test_gpu_1.json").read_text("utf-8"))["paces"][0]["per_minute"] == 18.0  # three objects a room
     assert "provato con 2 posti" in (out / "forecast_test_gpu_1.md").read_text("utf-8")
 
+    # more people in every room than in the measure: computed only, in a file of its own
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "--per-room", "1", "2"]) == 0
+    assert json.loads((out / "model.json").read_text("utf-8")) == result
+    name = out / "model_per_room_1_2"
+    pairs, told = json.loads(name.with_suffix(".json").read_text("utf-8"))["paces"], name.with_suffix(".md").read_text("utf-8")
+    assert [(p["per_room"], p["share"], p["per_minute"]) for p in pairs] == [(1, True, 18.0), (2, True, 18.0), (2, False, 18.0)]
+    assert pairs[1]["runs"][0]["headsets"] == 2 and pairs[1]["holds"]["10"] > 1.7 * pairs[2]["holds"]["10"]  # what sharing is worth
+    assert "| 10 | 1 | – | in ordine |" in told and "| 10 | 2 | una per tutti | in ordine |" in told
+    assert "| 10 | 2 | una a testa | in ordine |" in told and "2 persone" in told
+    # the same as a forecast
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "--on", "Test GPU", "--per-room", "1", "2"]) == 0
+    paces = json.loads((out / "forecast_test_gpu_2_per_room_1_2.json").read_text("utf-8"))["paces"]
+    assert [(p["per_room"], p["share"]) for p in paces] == [(1, True), (2, True), (2, False)]
+
     # a server whose objects took turns: the same visits also with the other rule, to see what the turns are worth
-    assert [p["turns"] for p in result["paces"]] == [False, False] and "| 30 | in ordine |" in said and "a turno" not in said
+    assert [p["turns"] for p in result["paces"]] == [False, False] and "| 10 | in ordine |" in said and "a turno" not in said
     results = json.loads((out / "results.json").read_text("utf-8"))
     results["meta"]["server"].update(turns=True, rows=2, max_batch=4)
     (out / "results.json").write_text(json.dumps(results), "utf-8")
-    assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
+    assert em.main([str(out), "--visits", "50", "--room-s", "10"]) == 0
     result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
-    assert [(p["room_s"], p["turns"]) for p in result["paces"]] == [(30, True), (30, False)]
-    assert "| 30 | a turno |" in said and "| 30 | in ordine |" in said and said.index("a turno |") < said.index("in ordine |")
+    assert [(p["room_s"], p["turns"]) for p in result["paces"]] == [(10, True), (10, False)]
+    assert "| 10 | a turno |" in said and "| 10 | in ordine |" in said and said.index("a turno |") < said.index("in ordine |")
     waits = [p["runs"][0]["figures"]["first_s"]["p95"] for p in result["paces"]]
     assert waits[0] <= waits[1]  # one headset alone, three objects and two places
     assert "stimato" in said  # nobody has measured what a pause costs on this GPU
     monkeypatch.setitem(em.SWAP_S, "Test GPU", (0.004, 0.00002))
-    assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
+    assert em.main([str(out), "--visits", "50", "--room-s", "10"]) == 0
     result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
     assert result["swap_s"] == [0.004, 0.00002] and "misurato" in said and "stimato" not in said
     # and one whose passes were timed over the longest sequences too
     slow.write_text(json.dumps({"passes": [{"objects": n, "positions": p, "ms": ms} for n in (1, 2) for p, ms in ((1024, 20.0), (1536, 28.0))]}),
                     "utf-8")
-    assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
+    assert em.main([str(out), "--visits", "50", "--room-s", "10"]) == 0
     result, said = json.loads((out / "model.json").read_text("utf-8")), (out / "model.md").read_text("utf-8")
     assert result["stretch"] == {"1536": {"1": 1.4, "2": 1.4}} and "1536 posizioni" in said and "1,4" in said and "interpolat" not in said
     # what if its passes had other sizes: in a file of its own
-    assert em.main([str(out), "--visits", "50", "--room-s", "30", "--on", "Test GPU", "--sizes", "512", "1024", "1152", "1536"]) == 0
+    assert em.main([str(out), "--visits", "50", "--room-s", "10", "--on", "Test GPU", "--sizes", "512", "1024", "1152", "1536"]) == 0
     other, said = json.loads((out / "forecast_test_gpu_2_1152.json").read_text("utf-8")), (out / "forecast_test_gpu_2_1152.md").read_text("utf-8")
     assert other["stretch"]["1152"] == {"1": pytest.approx(1.1), "2": pytest.approx(1.1)} and set(other["stretch"]) == {"1152", "1536"}
     assert "1152 posizioni" in said and "interpolat" in said and other["sizes"] == [512, 1024, 1152, 1536]
     # a server that says the sizes of its passes: those are computed, whatever else was timed
     results["meta"]["server"]["sizes"] = [512, 1024, 1152, 2048]
     (out / "results.json").write_text(json.dumps(results), "utf-8")
-    assert em.main([str(out), "--visits", "50", "--room-s", "30"]) == 0
+    assert em.main([str(out), "--visits", "50", "--room-s", "10"]) == 0
     assert set(json.loads((out / "model.json").read_text("utf-8"))["stretch"]) == {"1152"}

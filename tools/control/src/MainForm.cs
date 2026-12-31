@@ -451,9 +451,13 @@ sealed class MainForm : Form
         return new[]
         {
             r.Time, r.Object, status, ms > 0 ? Format.Seconds(ms / 1000) : "", r.Triangles, r.FScore.Length > 0 ? fscore.ToString("0.00") : "",
-            From(r), r.Model, r.Detail,
+            From(r), r.Model, What(r),
         };
     }
+
+    /// <summary>What went wrong, or that the mesh was generated once for this request and another (its time is not the GPU's).</summary>
+    internal static string What(RequestRow r) =>
+        r.Detail.Length == 0 && r.MadeFor.Length > 0 ? "generata per un'altra richiesta" : r.Detail;
 
     internal static string From(RequestRow r) =>
         r.Simulated ? "visore simulato " + r.UserAgent.Substring(r.UserAgent.IndexOf('/') + 1)

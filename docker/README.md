@@ -40,6 +40,12 @@ moments and thousands of visits, with the objects taking turns, as the server do
 (`headset_hours`: `benchmarks/edge_model.py`). Read
 `headsets/summary.md` and `headsets/model.md` in the run's folder.
 
+Two people in every room, whose meshes the server makes once for both, and the server as it was before all this (about an hour):
+`bash docker/run.sh --only shared`. With 32 objects in a pass it measures 120 to 180 headsets two by two (`shared`) and 240 four by four, in
+60 rooms (`shared_four`); then 5 to 20 headsets, each in a room of its own, with 8 objects in a pass, in order of arrival and a mesh for every
+request (`start`). From each of the three it computes the same as above (`shared_hours`, `shared_four_hours`, `start_hours`), with the time of a pass
+measured on 29 December. Read `summary.md` and `model.md` in the three folders.
+
 ## Results
 
 `benchmarks/results/ubuntu3090_<timestamp>/`: `tabelle.md` and `tabelle.xlsx` (summary per model, points vs sketches,

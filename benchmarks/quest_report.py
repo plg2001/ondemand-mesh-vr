@@ -339,6 +339,11 @@ def summarize(folder: Path) -> str:
         lines.append(f"- Altri visori sullo stesso Edge: **{shared['headsets']} simulati**")
     if "--no-turns" in (session.get("server_args") or ""):
         lines.append("- Oggetti a turno: no (`--no-turns`)")
+    sent = [r for r in server if r.get("status") == "ok"]
+    ready = [r["object_id"] for r in sent if r.get("made_for")]
+    if ready:
+        lines.append(f"- Mesh già generate per un'altra richiesta: **{len(ready)} su {len(sent)}** ({', '.join(ready)}): i loro tempi "
+                     "non dicono quanto ci vuole a generarle")
     device_rows, device_load = ses.device_rows, ses.device_load
     if ses.reserve:
         by_headset = sum(1 for e in events if e.get("source") == "reserve")
@@ -798,7 +803,8 @@ def session_data(folder: Path) -> dict:
                             "first_s": piece / 1e3 if piece is not None else None,
                             "tokens": _int(m, "tokens"), "steps": _int(m, "decode_steps"), "step_ms": None,
                             "triangles": _int(m, "triangles"), "fscore": _f(m, "fscore"),
-                            "mesh": f"meshes/{name}" if name else None})
+                            "mesh": f"meshes/{name}" if name else None,
+                            **({"shared": True} if m.get("made_for") else {})})  # generated for another request
         model = statistics.mode(models) if models else None
         backend = precision = None
         for r in s.reserve_rows:

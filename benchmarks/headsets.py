@@ -3,6 +3,7 @@
     python -m benchmarks.headsets --tours                    # the recorded visits they repeat
     python -m benchmarks.headsets --check                    # one of them against each recorded session of this Edge
     python -m benchmarks.headsets --headsets 1 2 3 4 6       # the waits as they grow
+    python -m benchmarks.headsets --headsets 2 4 6 --per-room 2       # two people in every room, who look at the same objects
     python -m benchmarks.headsets --headsets 8 16 --url http://127.0.0.1:8000       # a server already running
 
 A simulated headset is a client of the real server that behaves as the app on the Quest (class Headset): the same
@@ -10,6 +11,11 @@ requests, the same rules, the same instants. It draws nothing, and the server ca
 those at which every object entered the view of whoever wore the real headset, in the sessions of benchmarks/results/quest
 (class Tour); it goes from room to room (rooms()) and in each repeats one of those visits, the meshes forgotten. How long
 it stays, --room-s, is the one thing the sessions do not say: 120 s by default, a new object every 10 s.
+
+With --per-room K the headsets go round K at a time: they enter a room together and leave it together, and each looks around as
+in another of the visits. They ask for the same objects, whose meshes the server makes once (edge/sharing.py). Every room has
+demo_room's drawings but stands for one with objects of its own: the headsets say which one they are in, and a mesh is shared only
+there, never with another measure either.
 
 Four things are asked of the Edge (LIMITS), each counted on its own: the first piece within 1 s, the whole mesh within 10,
 20 and 30. It holds N headsets when 95% of the objects are in time. Every wait starts when the object enters the view, as
@@ -30,16 +36,21 @@ import asyncio
 import contextlib
 import csv
 import datetime as dt
+import functools
+import importlib.util
 import io
+import itertools
 import json
 import math
 import random
 import re
 import shlex
+import ssl
 import statistics
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator, Optional, Sequence
@@ -73,6 +84,7 @@ LIMITS = {"first": ("first_s", 1, "Primo pezzo entro 1 s"),
           **{str(s): ("mesh_s", s, f"Mesh intera entro {s} s") for s in (10, 20, 30)}}
 SHARE = 0.95  # the Edge holds N headsets when this share of the objects is in time
 WATCH_EVERY_S = 0.5  # how often the measure asks /health how full the Edge is
+LATE_S = 0.1  # what the headsets add to the server's own time, for 95% of the meshes: beyond this it is this program that is slow
 
 
 # ----------------------------------------------------------------------------- recorded visits
@@ -152,21 +164,31 @@ def tours_for(tours: Sequence[Tour], gpu: Optional[str]) -> list[Tour]:
 
 
 # ----------------------------------------------------------------------------- from room to room
-def rooms(number: int, tours: Sequence[Tour], room_s: float = ROOM_S, seed: int = 0,
-          together: bool = False) -> Iterator[tuple[float, float, Tour]]:
+def group(number: int, per_room: int) -> int:
+    """Headsets 1 to per_room walk together, then the next as many."""
+    return (number - 1) // per_room + 1
+
+
+def rooms(number: int, tours: Sequence[Tour], room_s: float = ROOM_S, seed: int = 0, together: bool = False,
+          per_room: int = 1) -> Iterator[tuple[float, float, Tour]]:
     """The walk of headset ``number``, always the same for a seed: (start, end, visit) of one room after the other, in
     seconds. The visits come in turn, in an order of its own; it stays between half and one and a half times room_s, never
     less than the visit. At 0 it is already somewhere in its first room, or just entering (together: a class that puts the
-    headsets on at the same moment)."""
-    rng = random.Random(f"{seed}/{number}")
+    headsets on at the same moment). per_room: a group's headsets have the same starts and ends, each its own visit, as long as
+    there are enough."""
+    walk = f"{seed}/{group(number, per_room)}"
+    rng = random.Random(walk)
     start, turn = None, []
-    while True:
+    for room in itertools.count(1):
         turn = turn or rng.sample(list(tours), len(tours))
-        tour = turn.pop()
-        stay = max(room_s * rng.uniform(0.5, 1.5), tour.span_s)
+        visits = [turn.pop()]
+        if per_room > 1:  # who is alone has the walk of every measure made before
+            others = [t for t in tours if t is not visits[0]]
+            visits += random.Random(f"{walk}/{room}").sample(others, min(len(others), per_room - 1))
+        stay = max(room_s * rng.uniform(0.5, 1.5), *(t.span_s for t in visits))
         if start is None:
             start = 0.0 if together else -stay * rng.random()
-        yield start, start + stay, tour
+        yield start, start + stay, visits[(number - 1) % per_room % len(visits)]
         start += stay
 
 
@@ -212,11 +234,21 @@ class Edge:
         return max(1, int(self.health.get("max_batch") or 1))
 
 
+if importlib.util.find_spec("sniffio") is None:  # httpcore tries to import it for every request: Python searched the disk each time
+    sys.modules["sniffio"] = None
+tls = functools.lru_cache(ssl.create_default_context)  # one for all: reading its certificates takes longer than all the rest
+
+
+def connections() -> httpx.AsyncClient:
+    """Connections of its own, as every headset has: with those of hundreds together each request would look through them all."""
+    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
+    return httpx.AsyncClient(limits=limits, timeout=SILENCE_S, trust_env=False, verify=tls())
+
+
 @contextlib.asynccontextmanager
 async def connect(base: str, bodies: Optional[dict[str, bytes]] = None, scene: str = "demo_room"):
     """bodies: None = the scene's, sketches or clouds, whichever the server takes."""
-    limits = httpx.Limits(max_connections=None, max_keepalive_connections=None)
-    async with httpx.AsyncClient(limits=limits, timeout=SILENCE_S, trust_env=False) as client:
+    async with connections() as client:
         trips = []
         for _ in range(5):
             t = time.perf_counter()
@@ -232,11 +264,13 @@ class Headset:
     open, reads the mesh while it is generated, asks again after a pause that grows if the server fails, and for /health
     now and then when it has nothing open. ``rows``: one per object seen, from the moment it was; its times are the
     app's, from that moment, not from the request (an Edge that cannot keep up does not hide who has yet to ask); grew_s is
-    its last piece's."""
+    its last piece's, late_s what the request took beyond the server's own time: the way, and a program with too many headsets."""
 
-    def __init__(self, number: int, edge: Edge, clock: Clock, on_end=None):
-        """on_end(row): called when nothing more will happen to an object (outcome done, failed or left)."""
+    def __init__(self, number: int, edge: Edge, clock: Clock, on_end=None, walk: Optional[str] = None):
+        """on_end(row): called when nothing more will happen to an object (outcome done, failed or left). walk: whoever goes
+        through the same rooms says the same (None: nobody)."""
         self.number, self.edge, self.clock, self.on_end = number, edge, clock, on_end
+        self.walk = walk or uuid.uuid4().hex[:8]
         self.rows: list[dict] = []
         self._agent = {"User-Agent": f"{AGENT}/{number:02d}"}
         self._places = asyncio.Semaphore(edge.places)
@@ -245,28 +279,29 @@ class Headset:
     async def run(self, plan: Iterable[tuple[float, Optional[float], Tour]]) -> None:
         """plan: (start, end, visit) of each room (rooms()). Whoever leaves a room drops the meshes still missing; end
         None: stays until they are all there."""
-        health = asyncio.create_task(self._ask_health())
-        try:
-            for room, (start, end, tour) in enumerate(plan, 1):
-                looks = [asyncio.create_task(self._look(room, tour, k, start + k.at_s))
-                         for k in tour.looks if start + k.at_s >= 0]
-                try:
-                    await (asyncio.gather(*looks) if end is None else self.clock.until(end))
-                finally:
-                    for look in looks:
-                        look.cancel()
-                    for result in await asyncio.gather(*looks, return_exceptions=True):
-                        if isinstance(result, Exception):
-                            raise result
-        finally:
-            health.cancel()
+        async with connections() as self._client:
+            health = asyncio.create_task(self._ask_health())
+            try:
+                for room, (start, end, tour) in enumerate(plan, 1):
+                    looks = [asyncio.create_task(self._look(room, tour, k, start + k.at_s))
+                             for k in tour.looks if start + k.at_s >= 0]
+                    try:
+                        await (asyncio.gather(*looks) if end is None else self.clock.until(end))
+                    finally:
+                        for look in looks:
+                            look.cancel()
+                        for result in await asyncio.gather(*looks, return_exceptions=True):
+                            if isinstance(result, Exception):
+                                raise result
+            finally:
+                health.cancel()
 
     async def _ask_health(self) -> None:
         while True:
             await asyncio.sleep(HEALTH_EVERY_S)
             if not self._open:
                 with contextlib.suppress(httpx.HTTPError):
-                    await self.edge.client.get(f"{self.edge.base}/health", headers=self._agent)
+                    await self._client.get(f"{self.edge.base}/health", headers=self._agent)
 
     async def _look(self, room: int, tour: Tour, look: Look, seen_s: float) -> None:
         await self.clock.until(seen_s)
@@ -289,9 +324,10 @@ class Headset:
                 await asyncio.sleep(pause)
                 pause = min(2 * pause, MAX_RETRY_S)
         except asyncio.CancelledError:
-            row.update(outcome="left", left_s=round(self.clock.now() - seen_s, 3))
-            if row["first_s"] is not None:
-                row["still_s"] = max(row["still_s"], round(row["left_s"] - row["grew_s"], 3))
+            if row["outcome"] == "waiting":  # not when the mesh had just come and the connection was being closed
+                row.update(outcome="left", left_s=round(self.clock.now() - seen_s, 3))
+                if row["first_s"] is not None:
+                    row["still_s"] = max(row["still_s"], round(row["left_s"] - row["grew_s"], 3))
             raise
         finally:
             if self.on_end:
@@ -303,17 +339,19 @@ class Headset:
         half = max(0.0, network_s - edge.path_s) / 2
         since = lambda: round(self.clock.now() + half - row["seen_s"], 3)  # noqa: E731  half there, half back
         await asyncio.sleep(half)
-        row["first_s"] = row["still_s"] = None
-        params = {"format": "xyz" if edge.health.get("input") == "points" else "sketch", "object_id": row["object"]}
+        sent, row["first_s"], row["still_s"] = self.clock.now(), None, None
+        params = {"format": "xyz" if edge.health.get("input") == "points" else "sketch", "object_id": row["object"],
+                  "room": f"{self.walk}/{row['room']}"}
         try:
-            async with edge.client.stream("POST", f"{edge.base}/reconstruct", params={**params, "stream": 1} if stream else params,
-                                          content=edge.bodies[row["object"]], headers=self._agent,
-                                          timeout=SILENCE_S if stream else WHOLE_S) as answer:
+            async with self._client.stream("POST", f"{edge.base}/reconstruct", params={**params, "stream": 1} if stream else params,
+                                           content=edge.bodies[row["object"]], headers=self._agent,
+                                           timeout=SILENCE_S if stream else WHOLE_S) as answer:
                 if answer.status_code != 200:
                     return self._failed(row, answer.status_code, (await answer.aread()).decode("utf-8", "replace"))
                 if not stream:
                     row["bytes_down"] = len(await answer.aread())
-                    row.update(outcome="done", first_s=since(), triangles=int(answer.headers["X-Triangles"]))
+                    row.update(outcome="done", first_s=since(), triangles=int(answer.headers["X-Triangles"]),
+                               shared="X-Shared" in answer.headers)
                     row["mesh_s"], row["still_s"] = row["first_s"], 0.0
                     return False
                 piece, row["bytes_down"] = FirstPiece(), 0
@@ -333,7 +371,8 @@ class Headset:
                         done = line["done"]
                         row.update(outcome="done", mesh_s=since(), **{k: done.get(k) for k in (
                             "tokens", "triangles", "steps", "batch_max", "queue_ms", "server_ms", "first_triangle_ms", "paused_ms",
-                            "pauses")})
+                            "pauses", "shared")})
+                        row["late_s"] = round(self.clock.now() - sent - done["server_ms"] / 1e3, 3)
                         if row["first_s"] is None:  # not made of pieces a triangle could be recognised in
                             row["first_s"], row["still_s"] = row["mesh_s"], 0.0
                         return False
@@ -352,6 +391,14 @@ class Headset:
         return again
 
 
+def crowd(edge: Edge, clock: Clock, count: int, tours: Sequence[Tour], room_s: float, seed: int, together: bool, per_room: int,
+          on_end=None) -> tuple[list[Headset], list[asyncio.Task]]:
+    """``count`` headsets on their walks, in rooms where nobody has been before."""
+    visit = uuid.uuid4().hex[:8]
+    headsets = [Headset(n, edge, clock, on_end, walk=f"{visit}/{group(n, per_room)}") for n in range(1, count + 1)]
+    return headsets, [asyncio.create_task(h.run(rooms(h.number, tours, room_s, seed, together, per_room))) for h in headsets]
+
+
 async def repeat(edge: Edge, tour: Tour) -> list[dict]:
     """One headset that repeats a recorded visit once, until every mesh is there: its rows."""
     headset = Headset(1, edge, Clock())
@@ -361,12 +408,11 @@ async def repeat(edge: Edge, tour: Tour) -> list[dict]:
 
 # ----------------------------------------------------------------------------- the measure
 async def measure(edge: Edge, count: int, tours: Sequence[Tour], room_s: float = ROOM_S, seed: int = 0,
-                  warm_s: float = 30.0, window_s: float = 300.0, together: bool = False) -> dict:
+                  warm_s: float = 30.0, window_s: float = 300.0, together: bool = False, per_room: int = 1) -> dict:
     """``count`` headsets at work. Measured are the objects seen in window_s seconds, after warm_s to fill the Edge; the
     headsets go on until the last of those has its mesh or its wearer has left, so that all wait among the same number."""
     clock, end_s, full, cpu, states = Clock(), warm_s + window_s, [], None, []
-    headsets = [Headset(n, edge, clock) for n in range(1, count + 1)]
-    walks = [asyncio.create_task(h.run(rooms(h.number, tours, room_s, seed, together))) for h in headsets]
+    headsets, walks = crowd(edge, clock, count, tours, room_s, seed, together, per_room)
     rows = lambda: [r for h in headsets for r in h.rows]  # noqa: E731
     inside = lambda r: warm_s <= r["seen_s"] < end_s  # noqa: E731
 
@@ -394,6 +440,7 @@ async def measure(edge: Edge, count: int, tours: Sequence[Tour], room_s: float =
             walk.cancel()
         await asyncio.gather(*walks, return_exceptions=True)
     return {"headsets": count, "window_s": window_s, "rows": [dict(r, measured=inside(r)) for r in rows()],
+            "late_s": percentile([r["late_s"] for r in rows() if inside(r) and r.get("late_s") is not None], 0.95),
             "generating": statistics.fmean(g for g, _ in full) if full else None,
             "waiting": statistics.fmean(w for _, w in full) if full else None,
             "idle": sum(g == 0 for g, _ in full) / len(full) if full else None,
@@ -429,6 +476,7 @@ def figures(rows: Sequence[dict], window_s: float) -> dict:
             "first_s": waits("first_s"), "mesh_s": waits("mesh_s"),
             "still_s": waits("still_s", [r for r in rows if r.get("still_s") is not None]),  # of those that had begun to grow
             "in_time": {name: share(lambda r: r[key] is not None and r[key] <= limit) for name, (key, limit, _) in LIMITS.items()},
+            "shared": share(lambda r: bool(r.get("shared"))),  # somebody else had asked for the same mesh before
             "per_minute": done("done") * 60 / window_s}
 
 
@@ -480,7 +528,11 @@ async def check(edge: Edge, tours: Sequence[Tour]) -> list[dict]:
 # ----------------------------------------------------------------------------- what is written
 ROW_FIELDS = ["headset", "room", "tour", "object", "seen_s", "waited_s", "first_s", "mesh_s", "still_s", "outcome", "left_s",
               "status", "tokens", "triangles", "steps", "batch_max", "queue_ms", "server_ms", "first_triangle_ms", "paused_ms",
-              "pauses", "bytes_down"]
+              "pauses", "bytes_down", "shared", "late_s"]
+
+
+def people(per_room: int) -> str:
+    return "una persona" if per_room == 1 else f"{per_room} persone"
 
 
 def _visits(tours: Sequence[Tour]) -> str:
@@ -548,6 +600,8 @@ def write_measure(out: Path, meta: dict, runs: list[dict]) -> dict:
         w.writeheader()
         for r in runs:
             w.writerows({**row, "run": r["headsets"], "measured": int(row["measured"])} for row in r["rows"])
+    per_room = meta.get("per_room", 1)
+    late = ", ".join(f"con {r['headsets']} visori ({text(r['late_s'])} s)" for r in runs if (r.get("late_s") or 0) > LATE_S)
     lines = [f"# Quanti visori regge l'Edge: {meta['server'].get('model_display', meta['server'].get('model'))} su "
              f"{meta['server'].get('device_name')}", "", _server_line(meta), "",
              f"Ogni visore simulato manda al server vero le richieste dell'app, negli istanti in cui gli oggetti sono entrati "
@@ -555,19 +609,26 @@ def write_measure(out: Path, meta: dict, runs: list[dict]) -> dict:
              f"{text(meta['room_s'], 'g')} s in media in ognuna, tra {text(meta['room_s'] / 2, 'g')} e "
              f"{text(meta['room_s'] * 1.5, 'g')}. Si misurano gli oggetti entrati nella vista in {text(meta['window_s'], 'g')} s, "
              f"dopo {text(meta['warm_s'], 'g')} s di avvio.", "",
+             *([f"In ogni stanza ci sono **{people(per_room)}**: entrano ed escono insieme e ognuna si guarda intorno come in un altro "
+                "giro. " + ("La mesh di un oggetto si genera una volta per tutte; stanze diverse non hanno oggetti in comune."
+                            if meta["server"].get("share") else "Il server genera una mesh a testa (`--no-share`)."), ""]
+               if per_room > 1 else []),
              f"I tempi partono dall'ingresso dell'oggetto nella vista. L'Edge regge N visori quando almeno il {100 * SHARE:.0f}% "
              "degli oggetti arriva entro il limite, contato per ogni limite da solo.", "",
              f"| | {limit_cells(lambda name, said: said)} |", "|" + "---|" * (1 + len(LIMITS)),
              f"| Visori che l'Edge regge | {limit_cells(lambda name, said: f'**{at_least(most[name], tried)}**')} |", "",
              *(["«Almeno»: non si è provato un numero di visori di troppo.", ""] if tried in most.values() else []),
+             *([f"**Da non usare: {late} il programma che li simula era in ritardo sui loro tempi**, cioè il carico non era quello "
+                "previsto. Per questo PC sono troppi.", ""] if late else []),
              "| Visori | Oggetti | Primo pezzo, mediana [s] | 95% [s] | Mesh intera, mediana [s] | 95% [s] | Ferma, 95% [s] | "
-             f"{limit_cells(lambda name, said: said)} | Mesh al minuto | Oggetti in corso | In coda | Mai arrivate |",
-             "|" + "---|" * (11 + len(LIMITS))]
+             f"{limit_cells(lambda name, said: said)} | Mesh al minuto | Oggetti in corso | In coda | Mai arrivate |"
+             + (" Già chieste da un altro |" if per_room > 1 else ""), "|" + "---|" * (11 + len(LIMITS) + (per_room > 1))]
     for r in runs:
         f = r["figures"]
         lines.append(f"| {r['headsets']} | {f['objects']} | {two_waits(f['first_s'])} | {two_waits(f['mesh_s'])} | {still(f)} | "
                      f"{limit_cells(lambda name, said: percent(f['in_time'][name]))} | {text(f['per_minute'])} | "
-                     f"{text(r['generating'])} | {text(r['waiting'])} | {f['left'] + f['failed']} |")
+                     f"{text(r['generating'])} | {text(r['waiting'])} | {f['left'] + f['failed']} |"
+                     + (f" {percent(f['shared'])} |" if per_room > 1 else ""))
     lines += ["", "Ferma: il tempo più lungo in cui una mesh resta senza pezzi nuovi, dopo il primo. Oggetti in corso (anche quelli in "
               "pausa mentre tocca ad altri) e in coda: media delle letture di `/health` durante la misura. Mai arrivate: chi guardava "
               "ha cambiato stanza prima, o il server ha rinunciato. Processore, al massimo, in parti di un core: il server "
@@ -600,13 +661,15 @@ def write_check(out: Path, meta: dict, found: list[dict]) -> None:
 async def grow(edge: Edge, args, tours: Sequence[Tour], meta: dict, out: Path) -> None:
     runs = []
     for count in args.headsets:
-        run = await measure(edge, count, tours, args.room_s, args.seed, args.warm_s, args.window_s, args.together)
+        run = await measure(edge, count, tours, args.room_s, args.seed, args.warm_s, args.window_s, args.together, args.per_room)
         run["figures"] = f = figures(run["rows"], run["window_s"])
         runs.append(run)
         result = write_measure(out, meta, runs)
         show = lambda w: " / ".join("never" if v is None else f"{v:.2f}" for v in w.values())  # noqa: E731
         print(f"{count:3d} headsets: {f['objects']} objects; first piece {show(f['first_s'])} s, mesh {show(f['mesh_s'])} s, still "
               f"{show(f['still_s'])} s (median / 95%); in time " + spoken(lambda name: f"{100 * (f['in_time'][name] or 0):.0f}%"), flush=True)
+        if (run["late_s"] or 0) > LATE_S:
+            print(f"    WARNING: these headsets were {run['late_s']:.1f} s late themselves, this PC cannot simulate so many: do not use it", flush=True)
         deadline = time.time() + 60  # the next number starts with an empty server
         while time.time() < deadline:
             health = (await edge.client.get(f"{edge.base}/health")).json()
@@ -639,10 +702,10 @@ async def accompany(edge: Edge, args, tours: Sequence[Tour], out: Path) -> None:
                 f.flush()
                 seen.append(row)
 
-        walks = [asyncio.create_task(Headset(n, edge, clock, on_end=write).run(rooms(n, tours, args.room_s, args.seed, args.together)))
-                 for n in range(1, args.headsets[0] + 1)]
+        _, walks = crowd(edge, clock, args.headsets[0], tours, args.room_s, args.seed, args.together, args.per_room, on_end=write)
         threading.Thread(target=wait_for_the_end, daemon=True).start()
-        print(f"[simulated] {len(walks)} headsets at work, a room of about {args.room_s:g} s each", flush=True)
+        print(f"[simulated] {len(walks)} headsets at work, a room of about {args.room_s:g} s each"
+              + (f", {args.per_room} in every room" if args.per_room > 1 else ""), flush=True)
         ended = asyncio.create_task(stop.wait())
         await asyncio.wait([ended, *walks], return_when=asyncio.FIRST_COMPLETED)  # a walk never ends by itself
         broken = [t.exception() for t in walks if t.done() and not t.cancelled()]
@@ -666,6 +729,8 @@ def main(argv=None) -> int:
     ap.add_argument("--headsets", type=int, nargs="+", default=[1, 2, 3, 4], help="how many, one measure each (default 1 2 3 4)")
     ap.add_argument("--room-s", type=float, default=ROOM_S,
                     help=f"mean time in a room, between half and one and a half times as much (default {ROOM_S:g})")
+    ap.add_argument("--per-room", type=int, default=1, metavar="K",
+                    help="so many headsets go through the same rooms together, and look at the same objects (default 1)")
     ap.add_argument("--together", action="store_true", help="they all enter their first room at the same moment")
     ap.add_argument("--window-s", type=float, default=300, help="how long the objects seen are measured (default 300)")
     ap.add_argument("--warm-s", type=float, default=30, help="how long the headsets work before that (default 30)")
@@ -676,6 +741,8 @@ def main(argv=None) -> int:
     ap.add_argument("--scene", default="demo_room")
     ap.add_argument("--out", type=Path, default=None)
     args = ap.parse_args(argv)
+    if args.per_room < 1:
+        ap.error("--per-room: at least 1")
 
     every = recorded_tours()
     if args.tours:
@@ -693,7 +760,8 @@ def main(argv=None) -> int:
             tours = tours_for(every, edge.health.get("device_name"))
             meta = {"server_args": args.server_args if proc else base, "tours": [t.session for t in tours],
                     "visits": _visits(tours), "room_s": args.room_s, "window_s": args.window_s, "warm_s": args.warm_s,
-                    "together": args.together, "seed": args.seed, "started": dt.datetime.now().isoformat(timespec="seconds"),
+                    "together": args.together, "per_room": args.per_room, "seed": args.seed,
+                    "started": dt.datetime.now().isoformat(timespec="seconds"),
                     "server": {k: v for k, v in edge.health.items() if k not in ("steps", "facts")}}
             if args.until_stopped:
                 await accompany(edge, args, tours, out)

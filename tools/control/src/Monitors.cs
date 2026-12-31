@@ -13,7 +13,7 @@ sealed class RequestRow
 {
     public double Epoch;
     public string Id = "", Time = "", Object = "", Status = "", Model = "", Client = "", Triangles = "", ServerMs = "",
-                  FScore = "", Detail = "", MeshFile = "", Steps = "", UserAgent = "";
+                  FScore = "", Detail = "", MeshFile = "", Steps = "", UserAgent = "", MadeFor = "";
 
     /// <summary>From a simulated headset (benchmarks/headsets.py), at work beside the real one.</summary>
     public bool Simulated => UserAgent.StartsWith("sim-headset", StringComparison.Ordinal);
@@ -234,7 +234,7 @@ sealed class Monitors : IDisposable
                 Object = Get(r, "object_id"), Status = Get(r, "status"), Model = Get(r, "model"),
                 Client = Get(r, "client"), Triangles = Get(r, "triangles"), ServerMs = Get(r, "server_ms"),
                 FScore = Get(r, "fscore"), Detail = Get(r, "detail"), MeshFile = Get(r, "mesh_file"), Steps = Get(r, "decode_steps"),
-                UserAgent = Get(r, "user_agent"),
+                UserAgent = Get(r, "user_agent"), MadeFor = Get(r, "made_for"),
             });
         }
         return rows;

@@ -27,7 +27,9 @@ instants of the recorded sessions (section 9.3f). The first step to raise it: wh
 can carry they take turns, so each shows its first piece at once (section 9.3g). The second, passes that fit their objects, 32 at
 a time instead of 64, takes an RTX 3090 from 40 headsets to 60 in the same five minutes (first piece within 1 s, whole mesh
 within 10), and to 78 over thousands of visits, computed; a real Quest 2 among 59 simulated headsets waited 4.3 s for its
-slowest mesh (section 9.3h). What others have done, in Italian:
+slowest mesh (section 9.3h). The third, one mesh for everybody who looks at the same object: an Edge then holds a number of rooms,
+whoever is inside. With two people in each the RTX 3090 would go from 66 headsets to 156, computed and not measured there yet
+(section 9.3i). What others have done, in Italian:
 [`docs/stato_arte_molti_visori.md`](docs/stato_arte_molti_visori.md).
 
 Documentation (the documents in `docs/` are in Italian):
@@ -351,6 +353,7 @@ python -m edge.server --backend model --model meshanything --raw-points      # t
 python -m edge.server --backend model --model meshanything --samples 1       # one sample per object instead of several
 python -m edge.server --backend model --model meshanything --batch 8         # up to 8 objects together (also meshpad, meshinpainting)
 python -m edge.server --backend model --model meshinpainting --batch 8 --no-turns   # who has a place keeps it to the end (section 9.3g)
+python -m edge.server --backend model --model meshinpainting --batch 8 --no-share   # a mesh for every request (section 9.3i)
 ```
 
 - Interactive API documentation, with the option to try the API from the browser: http://127.0.0.1:8000/docs
@@ -409,6 +412,10 @@ python -m edge.server --backend model --model meshinpainting --batch 8 --no-turn
   startup and reuses it for every request.
 - Requests are served **one at a time** (the model occupies the GPU): the waiting ones see it in `X-Queue-Ms`. The
   exceptions are MeshPad, MeshInPainting and MeshAnything V2 with `--batch N` (sections 9.3, 9.3b and 9.3e).
+- **The same object asked for twice is generated once** (since 30 December, every generative model; `edge/sharing.py`, section
+  9.3i): whoever asks while it is being made gets the pieces so far and goes on with the others, whoever asks later gets it at
+  once, for as long as the server runs. So the second session against the same server does not measure the model:
+  `quest.py session` starts a server of its own, and says so when it finds one already running.
 - With `--host 0.0.0.0` the server is reachable by the other devices on the network (for the Quest); the port also has
   to be opened in the Windows firewall.
 
@@ -418,6 +425,7 @@ python -m edge.server --backend model --model meshinpainting --batch 8 --no-turn
 | `POST /reconstruct?format=xyz&object_id=...` | body = little-endian float32 points (N×3, or N×6 with `format=xyzn`) → `.glb` |
 | `POST /reconstruct?format=sketch&object_id=...` | body = a sketch (PNG; MeshPad, MeshInPainting, the mock) → `.glb` |
 | `...&stream=1` | either of the two: the tokens while the mesh is generated (section 9.3b) |
+| `...&room=...` | the mesh is shared only with the requests that say the same room (section 9.3i): for measures |
 | `POST /condition?object_id=...` | body = a sketch: what the encoder makes of it, for a model on the headset (MeshPad and MeshInPainting with `--batch`, section 9.3c) |
 | `GET /shapes` | clouds stored on the server (`data/inputs/manifest.json`) |
 | `GET /shapes/{name}/points?points=2048` | points of a cloud stored on the Edge ("the scene lives on the Edge" scenario) |
@@ -1101,6 +1109,9 @@ python tools/quest/quest.py session wifi --simulated 4 --server-args "--backend 
   piece within 1 s and the whole mesh within 10 (Nielsen's limits, as in the paper), then within 20 and 30, for Edges that
   need as long for one headset alone. It holds N headsets when 95% of the objects are in time («almeno N», at least, in the
   summary: not even the highest number tried was too many). An object that never came counts as late.
+- **They must not be late themselves**: each has connections of its own, as a real headset, and what it adds to the server's own time is measured
+  for every object (`late_s`; the published measures: at most 0.06 s for 95% of them). Beyond 0.1 s `summary.md` says not to use that number of headsets: it is the
+  PC that simulates them that cannot keep up, not the Edge.
 - **What is assumed, not measured**: the time in a room; that every room has as many objects as `demo_room`, as difficult,
   with their sketches already encoded; that who waits does not look around more slowly; a Wi-Fi that does not get crowded
   (an object takes 1.1 KB up and 4.3 KB down: 100 headsets, 0.5 Mbit/s).
@@ -1109,7 +1120,9 @@ python tools/quest/quest.py session wifi --simulated 4 --server-args "--backend 
 Edge (GT 1030, `--batch 8`), object by object (`benchmarks/results/visori_fedelta_20261228`): the requests reach the server
 within 0.18 s of the recorded instants (0.68 in one session, where two objects waited for one of the eight places: that
 instant depends on the GPU); all 59 objects get the same tokens; the first piece comes after 0.15 s (0.14 with the Quest)
-and the mesh after 10.3 (10.7), medians; the room is complete after 28.6-39.3 s (27.1-41.1).
+and the mesh after 10.3 (10.7), medians; the room is complete after 28.6-39.3 s (27.1-41.1). Repeated on 30 December, when each simulated
+headset was given connections of its own, it gives the same (`visori_fedelta_20261230`: requests within 0.19 s, 0.88 in that one session). It takes `--no-turns` in
+`--server-args`: those sessions are from before the turns (9.3g), with which the app no longer waits for a place to ask.
 
 **How many does the GT 1030 hold?** MeshInPainting with `--batch 8`, five minutes for each number of headsets
 (`benchmarks/results/visori_gt1030_20261228`), with the server as it was that morning: who has a place in the passes keeps it until
@@ -1129,7 +1142,8 @@ room together, 24 objects arrive in 11 s, and that one moment decides the number
 decoder pass takes a time that depends on how many objects it carries and on the longest sequence among them (9.3b;
 `benchmarks/pass_times.py` times both), and an object always takes the same number of passes. `benchmarks/edge_model.py` computes
 its queue from these, pass by pass, for the same simulated headsets. It first repeats the measure above: 570 of 572 objects end in
-the same way, their meshes 0.1-1.4 s from the measured instants (median per object, for each number of headsets), once the passes
+the same way (the other two got their mesh as their headset was leaving the room, and until 30 December the simulator wrote that it
+never came), their meshes 0.1-1.4 s from the measured instants (median per object, for each number of headsets), once the passes
 are as slow as other programs made them in those minutes (1.03-1.21 times). Then it computes 2000 visits for each number of headsets,
 with the GPU free (`--slower 1`; without it, with passes as long as in the measure). Headsets held:
 
@@ -1365,7 +1379,7 @@ with the time of a pass measured on that card over every size (`headset_passes/p
 | 32 | 66 | **78** |
 | 64 | 46 | 63 |
 
-- Beyond this, on the same card: one mesh for everybody who looks at the same object, and more threads for the requests.
+- Beyond this, on the same card: one mesh for everybody who looks at the same object (9.3i), and more threads for the requests.
 
 **The Quest 2 among 59 simulated headsets** (30 December, `benchmarks/results/quest/20261230_114850_wifi`): the headset worn, on Wi-Fi, the lab's
 PC as its Edge (`--edge-ssh`, 32 places) and `--simulated 59`, so 60 headsets in all, as many as that server holds in the measure.
@@ -1387,6 +1401,94 @@ PC as its Edge (`--edge-ssh`, 32 places) and `--simulated 59`, so 60 headsets in
   (median; 0.06 at most). It is in `sessions.md`, in the folder of the measure:
   `python -m benchmarks.edge_model benchmarks/results/visori_rtx3090_20261229/headsets --sessions benchmarks/results/quest/20261230_114850_wifi --others 100`.
 - It is one visit to one room, by one person: what holds for 60 headsets is the measure above, this says that a real one is served like them.
+
+### 9.3i One mesh for everybody who looks at the same object
+
+Two people in the same room look at the same chair: their headsets send the same drawing, and the model makes the same tokens of it. Until
+30 December the server generated the mesh twice. Now it does it once (`edge/sharing.py`, every generative model, on by default; the
+choice and what was left out: `docs/superpowers/specs/2026-12-30-una-mesh-per-tutti-design.md`):
+
+- **Whoever asks first has the mesh made. Whoever asks while it is being made** gets the pieces made so far at once, then goes on with the
+  others. **Whoever asks later** gets it at once, whole: the last 1000 finished meshes stay in the server's memory (about 100 MB with
+  MeshInPainting's), for as long as it runs.
+- **What counts is the drawing** (or the cloud, and the seed), not the object's name: the same chair in two rooms is made once too.
+- **A mesh goes on as long as somebody waits for it**, also when whoever asked first has left. When nobody does, it stops at the next pass,
+  as before. An error is everybody's, and is not kept: whoever asks again has the mesh made again.
+- **Whoever follows costs the GPU nothing**, nor one of the 512 requests the server reads at a time (9.3h): only its own copy of the lines.
+- **`--no-share`** is the server as before, a mesh for every request; so is `--encode-on-request`, which measures. `/health`: `share`; the log:
+  `made_for`, the request that had the mesh made (the durations of its passes are only in that one's row); the answer: `X-Shared: 1`, or
+  `"shared": true` in the last line of a stream.
+- **Measures are not fooled by it**: every benchmark says a `room` of its own, and a mesh is shared only with the requests that say the same.
+  A session with the Quest starts a new server, which has no meshes; with one already running it says so, and `summary.md` names the
+  meshes that were there already.
+
+**In the simulation** the headsets can go round K at a time: they enter a room together and leave it together, each looking around as in another
+of the recorded visits. The rooms count as different from each other: `demo_room` has only 12 drawings, and with one mesh for all the rooms the gain would not be
+real.
+
+```powershell
+python -m benchmarks.headsets --headsets 2 4 6 8 --per-room 2 --server-args "--backend model --model meshinpainting --batch 8 --no-quality"
+python -m benchmarks.edge_model benchmarks/results/visori_rtx3090_20261229/headsets --on "NVIDIA GeForce RTX 3090" --per-room 1 2 4
+```
+
+**Measured on the GT 1030**: five minutes for each number of headsets, `--batch 8`, rooms of 120 s, two people in each
+(`benchmarks/results/visori_gt1030_condivise_20261230`); then the control with `--no-share`
+(`visori_gt1030_condivise_controllo_20261230`). The rows with one person in each room are the measure of 28 December (9.3g).
+
+| Rooms | Headsets | Meshes | Objects | First piece, 95% [s] | Whole mesh, median / 95% [s] | Mesh within 10 s | 20 s | 30 s |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | | 30 | 0.4 | 12.0 / 18.9 | 40% | 100% | 100% |
+| 1 | 2 | **one for both** | 54 | 0.4 | 6.4 / 19.3 | 61% | 100% | **100%** |
+| 2 | 2 | | 59 | 0.3 | 15.2 / 33.6 | 39% | 71% | 93% |
+| 2 | 4 | **one for both** | 110 | 0.3 | 10.4 / 30.6 | 47% | 75% | **95%** |
+| 2 | 4 | one each | 110 | 0.4 | 25.6 / 60.0 | 22% | 44% | 56% |
+| 3 | 3 | | 83 | 0.3 | 13.3 / 29.6 | 42% | 78% | 95% |
+| 3 | 6 | **one for both** | 157 | 0.4 | 8.7 / 29.5 | 54% | 79% | **96%** |
+| 3 | 6 | one each | 157 | 0.4 | 35.4 / 61.5 | 13% | 27% | 39% |
+| 4 | 4 | | 107 | 0.4 | 20.0 / 37.3 | 21% | 50% | 82% |
+| 4 | 8 | **one for both** | 205 | 0.4 | 18.1 / 37.4 | 29% | 58% | **85%** |
+
+- **Two people in a room wait no longer than one alone**: with as many rooms, as many meshes come within 30 s. With a mesh for each request it is
+  56% instead of 95 with four headsets, 39% instead of 96 with six.
+- **Half of the objects had been asked for already** by the other person in the room: 271 of 526. They are the ones who gain: their whole mesh comes after 8.7 s (median), 45 of
+  them at once; whoever has the mesh made waits 18.2 s.
+- **The first piece comes within 1 s for all the 526 objects**, and every mesh has as many tokens and triangles as the same object's on 28 December, whether
+  its headset had it made or followed.
+- **The calculation finds this measure again**: 526 objects of 526 end in the same way, 0.15-0.38 s from the measured instants (medians). Over 2000 visits this Edge holds three
+  rooms with the mesh within 30 s: three headsets, or six two by two; with a mesh for each request, two.
+- **The row with four headsets was measured twice.** In the first attempt only 70% of the meshes came within 30 s: for two minutes or so a pass took up to three times
+  as long, with a single object in it too, then it went back to its usual time. The same GPU drives this PC's screen, but what slowed it down was not found. That attempt is in
+  `requests_4_prima_prova.csv`, in the same folder. The second one misses the 95% by one object (104 of 110).
+
+**Computed for the RTX 3090** (32 places, objects taking turns, rooms of 120 s, 2000 visits for each number;
+`visori_rtx3090_20261229/headsets/forecast_rtx_3090_32_per_room_1_2_4.md`), headsets held:
+
+| People in each room | Meshes | First piece within 1 s | Mesh within 10 s | Mesh within 20 s | Mesh within 30 s | First piece within 1 s and mesh within 10 |
+|---|---|---|---|---|---|---|
+| 1 | | 93 | 78 | 93 | 93 | **78** |
+| 2 | one each | at least 92 | 66 | 84 | 88 | **66** |
+| 2 | one for both | 186 | 156 | 186 | 186 | **156** |
+| 4 | one each | at least 92 | 48 | 76 | 88 | **48** |
+| 4 | one for all | 372 | 312 | 372 | 372 | **312** |
+
+- **What the Edge holds is a number of rooms, not of headsets**: 78 in the three cases, whoever is inside.
+- **With a mesh for each, company makes it worse**: the people of a room ask at the same moment, 24 or 48 objects mostly in 5 to 8 seconds, and these waves are
+  what makes the meshes late. So with four people in each room one mesh for all is worth 6.5 times as many headsets, not four.
+- **It is a forecast**: the lab's PC has not measured it yet (`bash docker/run.sh --only shared`, about an hour: 120-180 headsets two by two, 240 four by
+  four, and the server as it was on 28 December, with 8 places in order of arrival and a mesh for each).
+
+**The processor.** The lines go out once for each headset, so the server's program has more to write. A server with the RTX 3090's rhythm (a scripted model,
+32 places, 14.4 ms a pass) and up to 240 simulated headsets, on this PC: the passes stay as long as with one headset per room (17-19 ms here), and the program uses
+0.3 cores.
+
+**The app in Unity's editor**, with the server on the GT 1030 and all the 12 objects in view at once, which another client had asked for 6.4 s before
+(`StreamingSelfTest`, `-streamExpect shared`; `benchmarks/results/app_condivisa_20261230`). Each mesh is made once. The box and the lamp, finished
+already, are there after 0.06 and 0.07 s; the other ten appear within 0.07 s with all the pieces they have so far and go on growing, and whoever came later waits for them 6.4 s less
+than whoever asked first. The twelve meshes are the server's. The app is the one of 27 December: no new APK. Nobody has tried it with the Quest worn yet.
+
+- **Nothing changes for whoever is alone in a room**: the lab's 60 headsets measured and 78 computed (9.3h) stand as they are.
+- **What is assumed**: that the people of a room go round together and look at all the same objects. Coming together is the worst case for their waits: whoever came
+  later would find the meshes ready. Looking at the same objects is the best one: a mesh that only one of them looks at is made for that one.
 
 ### 9.4 MeshAnything V2 running *on* the headset
 

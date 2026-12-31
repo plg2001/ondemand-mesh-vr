@@ -51,7 +51,7 @@ while it generates meshes with an autoregressive model."* Da non scrivere: "ness
 | Contare gli utenti per server | WISP, BALANCE, MuV2, SplatServe | farlo per la generazione di mesh verso visori |
 | Più richieste nello stesso passaggio | modelli di testo (Orca) | con mesh di utenti diversi: nessuno trovato |
 | I dispositivi aiutano il server | WISP (testo), Privatar (avatar) | il visore che genera o finisce mesh a 72 fps |
-| Una generazione per tutti | Roblox | misurare quanta capacità fa guadagnare |
+| Una generazione per tutti | Roblox; video e immagini: Patching, MUVR | misurare quanta capacità fa guadagnare |
 | Spostare una generazione iniziata | DiSCo (testo), SplatServe (sessioni) | mesh identica continuata altrove, con meno di 1 KB |
 | Mostrare la mesh mentre nasce | ARMesh e VertexRegen, su una macchina sola | inviarla a pezzi a molti visori |
 | Precedenza a ciò che si guarda | Instant Reality (oggetti già esistenti) | decidere quale mesh far avanzare |
@@ -76,6 +76,21 @@ pausa o ordini la generazione di mesh per più visori. La differenza non è la t
 copre le pause, un pezzo di mesh si vede tutto in un colpo. Contano quindi tre cose insieme: il primo pezzo subito, una mesh mai
 ferma a lungo, e intera in tempo. Nella tesi la pausa va presentata come tecnica nota, citando almeno FastServe, applicata a un
 problema diverso e misurata. Delle tre pubblicazioni sono state lette le pagine web, troncate: **prima di citarle vanno lette per intero**.
+
+## Una mesh sola per chi guarda lo stesso oggetto (30 dicembre)
+
+La seconda cosa che alza il numero di visori (README 9.3i): quando due persone guardano la stessa sedia l'Edge la genera una volta. Chi la
+chiede a metà riceve subito i pezzi già fatti, poi segue. **La regola si conosce da tempo**, fuori dalla generazione 3D:
+
+| Lavoro | Che cosa fa | Che cosa cambia da noi |
+|---|---|---|
+| [Patching](https://doi.org/10.1145/290747.290771) (Hua, Cai, Sheu, ACM Multimedia 1998) | video a richiesta: chi arriva dopo si unisce alla trasmissione già in corso e riceve a parte l'inizio che si è perso, senza aspettare | il video esiste già e scorre a velocità fissa, quindi recuperare l'inizio costa banda; i pezzi di una mesh sono pochi KB e arrivano in un colpo |
+| [MUVR](https://cse.buffalo.edu/faculty/tkosar/cse710_spring19/li-sec18.pdf) (Li e Gao, SEC 2018) | VR con più persone: l'Edge tiene le immagini disegnate per una e le riusa per le altre; dichiara oltre il 90% di calcolo in meno | un'immagine va adattata al punto di vista di ognuno, una mesh è la stessa da ogni lato |
+| richieste uguali unite in una (*request coalescing*, *single-flight*) nelle reti di distribuzione e nei server di modelli | la prima fa il lavoro, le altre ne aspettano il risultato | chi segue di solito aspetta la fine, da noi vede nascere la mesh. Trovati solo codice e blog, nessuna pubblicazione |
+
+**Che cosa resta nostro**: quanti visori in più porta con la generazione di mesh, misurato. Roblox mostra a tutti l'oggetto generato da uno, ma
+non dice quanta capacità ne guadagna. Nella tesi va presentata come tecnica nota, citando Patching e MUVR. Di Patching è stato letto il riassunto, di
+MUVR il riassunto e l'introduzione: **prima di citarli vanno letti per intero**.
 
 ## Quanto è grande il problema con i nostri numeri
 

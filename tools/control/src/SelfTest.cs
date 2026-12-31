@@ -442,6 +442,15 @@ static class SelfTest
             Expect(rows[0].Simulated && !rows[1].Simulated, "whose request is it?");
             Expect(MainForm.From(rows[0]) == "visore simulato 03" && MainForm.From(rows[1]) == "192.168.1.9 (rete)", MainForm.From(rows[0]));
         });
+        Add("requests_for_a_mesh_already_made", _ =>
+        {
+            double last = 0;
+            var rows = Monitors.ParseRows("request_id,object_id,status,detail,t_epoch,made_for\n" +
+                "a,box_01,ok,,10.0,\nb,box_01,ok,,11.0,a\nc,box_01,error 499,the client left,12.0,a\n", new HashSet<string>(), ref last);
+            Expect(string.Join("|", rows.Select(MainForm.What)) == "|generata per un'altra richiesta|the client left", string.Join("|", rows.Select(MainForm.What)));
+            var older = Monitors.ParseRows("request_id,object_id,status,detail,t_epoch\nd,box_01,ok,,13.0\n", new HashSet<string>(), ref last);
+            Expect(older.Count == 1 && MainForm.What(older[0]) == "", "a server of before 30 December");
+        });
         Add("settings_encoding_on_the_edge", _ => WithFolder(dir =>
         {
             var s = new SessionSettings
@@ -756,6 +765,23 @@ static class SelfTest
             }
             var found = Forecast.Last(dir, "meshinpainting", "edge", "");
             Expect(found.Seconds.Count == 1 && found.Seconds["box_01"] == 4, "the times of a busy Edge");
+        }));
+        Add("forecast_not_from_meshes_already_made", _ => WithFolder(dir =>
+        {
+            foreach (var (name, summary) in new[] { ("20261230_100000_wifi", true), ("20261230_110000_wifi", false) })
+            {
+                var folder = Path.Combine(dir, name);
+                Directory.CreateDirectory(folder);
+                File.WriteAllText(Path.Combine(folder, "session.json"), "{\"link\": \"wifi\", \"server_args\": \"--backend model --model meshinpainting\"}");
+                if (summary)
+                    File.WriteAllText(Path.Combine(folder, "summary.json"), "{\"model\": \"meshinpainting\", \"objects\": [{\"id\": \"box_01\", " +
+                                      "\"seconds\": 4}, {\"id\": \"lamp_01\", \"seconds\": 0.1, \"shared\": true}]}");
+                else
+                    File.WriteAllText(Path.Combine(folder, "edge_requests.csv"), "object_id,status,server_ms,made_for\nbox_01,ok,5000,\nlamp_01,ok,100,a1\n");
+                var found = Forecast.Last(dir, "meshinpainting", "edge", "");
+                Expect(found.Dir == folder && found.Seconds.Count == 1 && found.Seconds["box_01"] == (summary ? 4 : 5),
+                       $"{name}: " + string.Join(" ", found.Seconds.Select(s => s.Key + "=" + s.Value)));
+            }
         }));
     }
 

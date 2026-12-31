@@ -94,8 +94,8 @@ def room(tmp_path, monkeypatch):
         backend.close()
 
 
-def serve(backend):
-    return TestClient(server.create_app(backend, log_csv=None, verbose=False))
+def serve(backend, **options):
+    return TestClient(server.create_app(backend, log_csv=None, verbose=False, **options))
 
 
 def same(a, b):
@@ -114,7 +114,7 @@ def post(client, xyz):
 def test_requests_share_the_passes_and_get_the_meshes_they_get_alone(room, tmp_path):
     backend = room()
     alone = reference(tmp_path, *tiny_parts())
-    with serve(backend) as client:
+    with serve(backend, share=False) as client:
         health = client.get("/health").json()
         assert (health["input"], health["max_batch"], health["samples"], health["engine"]) == ("points", 3, SAMPLES, "rows")
         assert health["stream"] is True and health["points"] == "surface" and health["positions"] == 16 * 72

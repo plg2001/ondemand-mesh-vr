@@ -8,6 +8,7 @@ import itertools
 import json
 import random
 import shutil
+import time
 import urllib.request
 from pathlib import Path
 
@@ -88,6 +89,35 @@ def test_headsets_that_come_in_together_start_at_zero():
     assert [next(hs.rooms(n, tours, 100, 0, together=True))[0] for n in (1, 2, 3)] == [0.0, 0.0, 0.0]
 
 
+def test_the_walks_are_those_of_the_measures_already_made():
+    """Whoever is alone in every room walks as on 29 December, to the millisecond: the measures stay comparable."""
+    folder = QUEST.parent / "visori_rtx3090_20261229" / "headsets"
+    meta = json.loads((folder / "results.json").read_text("utf-8"))["meta"]
+    tours = [hs.read_tour(QUEST / name) for name in meta["tours"]]
+    with (folder / "requests.csv").open(encoding="utf-8", newline="") as f:
+        measured = {(int(r["headset"]), int(r["room"]), r["object"]): float(r["seen_s"]) for r in csv.DictReader(f) if r["run"] == "60"}
+    assert len(measured) > 1000
+    for number in range(1, 61):
+        for room, (start, _, tour) in enumerate(itertools.islice(hs.rooms(number, tours, meta["room_s"], meta["seed"]), 8), 1):
+            for look in tour.looks:
+                if (key := (number, room, look.object)) in measured:
+                    assert measured.pop(key) == pytest.approx(start + look.at_s, abs=0.0011)
+    assert not measured
+
+
+def test_people_who_visit_the_rooms_together():
+    tours = [_tour(f"t{i}", at=(0.0, 50.0 + 10 * i)) for i in range(4)]
+    walk = lambda number: list(itertools.islice(hs.rooms(number, tours, 40, 0, per_room=3), 12))  # noqa: E731
+    group, others = [walk(n) for n in (1, 2, 3)], [walk(n) for n in (4, 5, 6)]
+    for visits in zip(*group):  # one room: they come and go together, each looks around in a way of their own
+        assert len({(start, end) for start, end, _ in visits}) == 1
+        assert len({tour.session for _, _, tour in visits}) == 3
+        assert all(end - start >= tour.span_s for start, end, tour in visits)  # nobody is taken away before the end
+    assert [v[:2] for v in others[0]] == [v[:2] for v in others[1]] != [v[:2] for v in group[0]]
+    crowd = [next(hs.rooms(n, tours, 40, 0, per_room=6))[2].session for n in range(1, 7)]
+    assert set(crowd) == {"t0", "t1", "t2", "t3"}  # more people than recorded visits: some look around in the same way
+
+
 def test_nobody_leaves_before_having_seen_the_room():
     plan = itertools.islice(hs.rooms(1, [_tour(at=(0.0, 23.0))], room_s=10, seed=0), 5)
     assert all(end - start >= 23.0 for start, end, _ in plan)
@@ -110,8 +140,7 @@ def test_the_first_piece_is_the_apps():
 
 # ----------------------------------------------------------------------------- a headset and the real server
 def _connect(base, objects):
-    png = sketch_png()
-    return hs.connect(base, {o: png for o in objects})
+    return hs.connect(base, {o: sketch_png(n) for n, o in enumerate(objects)})
 
 
 def _visit(model, tour):
@@ -195,6 +224,26 @@ def test_a_server_error_is_asked_again_and_a_time_out_is_not(monkeypatch):
     assert by_object["obj_1"]["outcome"] == "done" and by_object["obj_1"]["mesh_s"] < 1
 
 
+def test_a_mesh_that_has_come_counts_even_if_its_wearer_leaves_at_that_moment(monkeypatch):
+    """The connection is still being closed when the headset goes to another room, or the measure ends."""
+    async def ask(self, row, network_s):
+        row.update(outcome="done", first_s=0.1, mesh_s=0.1, still_s=0.0, grew_s=0.1)
+        await asyncio.sleep(10)
+        return False
+
+    monkeypatch.setattr(hs.Headset, "_ask", ask)
+
+    async def go(base):
+        async with _connect(base, ["a"]) as edge:
+            headset = hs.Headset(1, edge, hs.Clock())
+            await headset.run([(0.0, 0.3, _tour(at=(0.0,), objects=["a"]))])
+            return headset.rows
+
+    with live(ScriptedModel()) as base:
+        row, = asyncio.run(go(base))
+    assert row["outcome"] == "done" and "left_s" not in row
+
+
 def test_health_is_asked_only_with_no_request_open(monkeypatch):
     monkeypatch.setattr(hs, "HEALTH_EVERY_S", 0.1)
     model = ScriptedModel(places=1, passes=5, pass_s=0.1)
@@ -229,6 +278,62 @@ def test_only_the_objects_seen_in_the_window_are_measured_and_they_are_followed_
     assert result["window_s"] == 1.5 and 0 < result["generating"] <= 2 and result["waiting"] >= 0  # /health meanwhile
     assert 0 < result["client_cpu"] < 6  # share of a core: the headsets themselves must not be what is slow
     assert 0 < result["server_cpu"] < 6  # its own, as it says: whether the GPU or the program is what holds it back
+    assert result["late_s"] < hs.LATE_S
+
+
+def test_a_measure_says_when_its_own_headsets_are_late():
+    """Too many for this PC: they ask late and read late, and the Edge would look slow for it."""
+    async def busy():
+        while True:
+            time.sleep(0.15)  # as work that does not let the others go on
+            await asyncio.sleep(0.05)
+
+    async def go(base):
+        async with _connect(base, ["a"]) as edge:
+            work = asyncio.create_task(busy())
+            try:
+                return await hs.measure(edge, 1, [_tour(at=(0.0,), objects=["a"])], room_s=1.0, warm_s=0.2, window_s=1.5)
+            finally:
+                work.cancel()
+
+    with live(ScriptedModel(places=2, passes=2, pass_s=0.02)) as base:
+        assert asyncio.run(go(base))["late_s"] > hs.LATE_S
+
+
+def _measure(model, count, objects="abc", times=1, **options):
+    """``count`` headsets, so many measures one after the other with the same server."""
+    tours = [_tour(f"t{i}", at=(0.0, 0.1, 0.2), objects=[objects[(i + j) % 3] for j in range(3)]) for i in range(3)]
+
+    async def go(base):
+        async with _connect(base, objects) as edge:
+            return [await hs.measure(edge, count, tours, room_s=0.8, seed=0, warm_s=0.2, window_s=1.2, **options) for _ in range(times)]
+
+    with live(model) as base:
+        return [r["rows"] for r in asyncio.run(go(base))]
+
+
+def test_people_in_the_same_room_have_one_mesh_made():
+    model = ScriptedModel(places=8, passes=3, pass_s=0.03)
+    rows, = _measure(model, 4, per_room=2)
+    done = [r for r in rows if r["outcome"] == "done"]
+    objects = lambda rows: len({((r["headset"] - 1) // 2, r["room"], r["object"]) for r in rows})  # noqa: E731
+    assert objects(done) <= model.requests <= objects(rows) < 0.6 * len(rows)
+    assert 0.4 < sum(r["shared"] for r in done) / len(done) < 0.6
+
+
+def test_each_headset_has_connections_of_its_own(monkeypatch):
+    """As a real one. In common, every request looked through all those left open: 240 headsets were over a second late."""
+    made, make = [], hs.connections
+    monkeypatch.setattr(hs, "connections", lambda: made.append(make()) or made[-1])
+    _measure(ScriptedModel(places=8, passes=3, pass_s=0.03), 3)
+    assert len(made) == 4 and all(c.is_closed for c in made)  # the measure has its own too
+
+
+def test_a_room_is_another_one_for_whoever_is_not_there():
+    """Every room of the simulation has the same drawings, and stands for one with objects of its own: also in the next measure."""
+    model = ScriptedModel(places=8, passes=3, pass_s=0.03)
+    rows = sum(_measure(model, 2, times=2), [])
+    assert not any(r.get("shared") for r in rows) and sum(r["outcome"] == "done" for r in rows) <= model.requests <= len(rows)
 
 
 def _row(first_s, mesh_s, outcome="done", measured=True):
@@ -306,6 +411,29 @@ def test_the_waits_as_the_headsets_grow(tmp_path, monkeypatch):
     said = (tmp_path / "summary.md").read_text("utf-8").splitlines()
     assert "| Visori che l'Edge regge | **almeno 3** | **almeno 3** | **almeno 3** | **almeno 3** |" in said
     assert [line.split("|")[1].strip() for line in said if line.startswith(("| 1 ", "| 3 "))] == ["1", "3"]
+    assert not any("in ritardo sui loro tempi" in line for line in said)
+    runs = [{**r, "rows": [], "late_s": late} for r, late in zip(result["runs"], (0.004, 0.8))]
+    hs.write_measure(tmp_path, result["meta"], runs)
+    warned = [line for line in (tmp_path / "summary.md").read_text("utf-8").splitlines() if "in ritardo sui loro tempi" in line]
+    assert len(warned) == 1 and "con 3 visori (0,8 s)" in warned[0] and "con 1" not in warned[0]
+    hs.write_measure(tmp_path, result["meta"], [{k: v for k, v in r.items() if k != "late_s"} for r in runs])  # those made before
+
+
+def test_the_waits_with_more_people_in_every_room(tmp_path, monkeypatch):
+    _short_visits(monkeypatch)
+    with live(ScriptedModel(places=4, passes=2, pass_s=0.02)) as base:
+        assert hs.main(["--url", base, "--headsets", "2", "4", "--per-room", "2", "--room-s", "1", "--warm-s", "0.2", "--window-s", "1.5",
+                        "--out", str(tmp_path)]) == 0
+    result = json.loads((tmp_path / "results.json").read_text("utf-8"))
+    assert result["meta"]["per_room"] == 2 and 0.3 < result["runs"][1]["figures"]["shared"] < 0.7
+    rows = list(csv.DictReader((tmp_path / "requests.csv").open(encoding="utf-8")))
+    assert {r["shared"] for r in rows if r["outcome"] == "done"} == {"True", "False"}
+    said = (tmp_path / "summary.md").read_text("utf-8")
+    assert "2 persone" in said and "| Già chieste da un altro |" in said and "una volta per tutte" in said
+    alone = {**result["meta"], "server": {**result["meta"]["server"], "share": False}}
+    hs.write_measure(tmp_path, alone, [{**r, "rows": []} for r in result["runs"]])
+    said = (tmp_path / "summary.md").read_text("utf-8")
+    assert "2 persone" in said and "una volta per tutte" not in said and "una mesh a testa" in said  # a server with --no-share
 
 
 def test_a_simulated_headset_is_checked_against_the_recorded_sessions(tmp_path, monkeypatch):

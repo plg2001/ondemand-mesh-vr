@@ -541,7 +541,7 @@ def test_server_streams_tokens_then_the_same_mesh(tmp_path):
     _tiny_package(tmp_path)
     backend = PassesBackend(2, device="cpu", folder=tmp_path, encode=_fake_encode(), warm_up=False)
     try:
-        with TestClient(create_app(backend, log_csv=None, verbose=False)) as client:
+        with TestClient(create_app(backend, log_csv=None, verbose=False, share=False)) as client:
             assert client.get("/health").json()["stream"] is True
             png = _sketch_png(45)
             plain = client.post("/reconstruct?format=sketch&object_id=a", content=png)

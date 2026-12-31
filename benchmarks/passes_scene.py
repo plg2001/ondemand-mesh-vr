@@ -33,6 +33,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -136,6 +137,7 @@ def run(args) -> Path:
         random.Random(args.seed).shuffle(order)  # the order objects enter the view (same as the simulation in exp6)
         since = float(health.get("server_time") or 0)
         slots = threading.Semaphore(max(1, int(health.get("max_batch", 1))))  # the app keeps max_batch open
+        room = uuid.uuid4().hex[:8]  # the server gives an object asked for again the mesh it has (edge/sharing.py)
         t_start = time.perf_counter()
 
         def send(oid: str, at: float) -> None:
@@ -144,7 +146,7 @@ def run(args) -> Path:
             with slots:
                 t_sent = time.perf_counter()
                 url = (f"{base}/reconstruct?format={'xyz' if kind == 'points' else 'sketch'}&object_id={oid}"
-                       + ("&stream=1" if args.stream else ""))
+                       f"&room={room}" + ("&stream=1" if args.stream else ""))
                 try:
                     with urllib.request.urlopen(urllib.request.Request(url, data=bodies[oid], method="POST"),
                                                 timeout=3600) as r:

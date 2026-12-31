@@ -1,0 +1,13 @@
+object,state,requests,first_s,end_s,growths,triangles,partial,points,points_at_first,points_at_end
+box_01,MeshReady,1,0.02,0.06,1,12,False,2048,0,0
+chair_01,MeshReady,1,0.06,12.93,75,184,False,2048,0,0
+table_01,MeshReady,1,0.07,8.87,46,70,False,2048,0,0
+bookcase_01,MeshReady,1,0.01,12.98,20,38,False,2048,0,0
+lamp_01,MeshReady,1,NaN,0.07,0,44,False,2048,0,-1
+bench_01,MeshReady,1,0.06,6.81,37,113,False,2048,0,0
+cylinder_01,MeshReady,1,0.02,1.49,6,92,False,2048,0,0
+microwave_01,MeshReady,1,0.07,4.25,21,110,False,2048,0,0
+trashcan_01,MeshReady,1,0.07,18.72,46,63,False,2048,0,0
+monitor_01,MeshReady,1,0.07,14.64,34,78,False,2048,0,0
+laptop_01,MeshReady,1,0.07,14.78,7,20,False,2048,0,0
+roundtable_01,MeshReady,1,0.02,5.56,30,76,False,2048,0,0

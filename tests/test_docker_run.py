@@ -31,8 +31,24 @@ def test_how_many_headsets_this_gpu_serves_is_one_command():
     assert "--others 100" in plan["headset_hours"]  # five minutes are a matter of chance: of how much
 
 
+def test_people_in_the_same_rooms_and_the_start_are_one_command():
+    """Two by two through the same rooms, whose meshes are made once, then four by four in the 60 rooms that one by one are
+    known to be held; then the Edge as it was before it was made to hold more: 8 places, in order of arrival, a mesh for every
+    request. The passes were timed already."""
+    plan = _planned("--only", "shared", "--out", "somewhere")
+    assert list(plan) == ["shared", "shared_four", "start", "shared_hours", "shared_four_hours", "start_hours"]
+    assert "--headsets 120 " in plan["shared"] and "--per-room 2" in plan["shared"]
+    assert "--headsets 240 --per-room 4" in plan["shared_four"]
+    for name in ("shared", "shared_four"):
+        assert "--batch 32" in plan[name] and "--no-share" not in plan[name] and "--no-turns" not in plan[name]
+    assert "--batch 8 --no-turns --no-share" in plan["start"] and "--per-room" not in plan["start"]
+    for name in ("shared", "shared_four", "start"):
+        assert plan[f"{name}_hours"].split()[3] == plan[name].split("--out ")[1] and "--others 100" in plan[f"{name}_hours"]
+
+
 def test_the_long_measures_run_only_when_asked_for():
-    assert not {"headsets", "headset_check", "headset_passes", "headset_hours", "points"} & set(_planned())
+    assert not {"headsets", "headset_check", "headset_passes", "headset_hours", "shared", "shared_four", "shared_hours",
+                "shared_four_hours", "start", "start_hours", "points"} & set(_planned())
     assert list(_planned("--only", "gpu", "tests")) == ["gpu", "tests"]
 
 
