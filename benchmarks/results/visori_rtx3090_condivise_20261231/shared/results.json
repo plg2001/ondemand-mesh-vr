@@ -1,0 +1,225 @@
+{
+  "meta": {
+    "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 32 --no-quality",
+    "tours": [
+      "20261218_163232_wifi",
+      "20261218_163536_wifi",
+      "20261218_163816_wifi",
+      "20261218_165340_wifi",
+      "20261218_170957_wifi",
+      "20261219_130656_wifi",
+      "20261223_105358_wifi"
+    ],
+    "visits": "7 giri registrati con il Quest e NVIDIA GeForce RTX 3090",
+    "room_s": 120.0,
+    "window_s": 300,
+    "warm_s": 30,
+    "together": false,
+    "per_room": 2,
+    "seed": 0,
+    "started": "2026-12-31T12:37:18",
+    "server": {
+      "status": "ok",
+      "max_batch": 64,
+      "backend": "model",
+      "model": "meshinpainting",
+      "model_display": "MeshInPainting",
+      "variant": "spec_long",
+      "device": "cuda",
+      "device_name": "NVIDIA GeForce RTX 3090",
+      "precision": "fp32",
+      "attn": "sdpa",
+      "load_s": 3.41,
+      "time_budget_s": 300.0,
+      "input": "sketch",
+      "encoder_device": "cpu",
+      "rows": 32,
+      "turns": true,
+      "engine": "passes",
+      "graphs": 36,
+      "sizes": [
+        512,
+        1024,
+        1152,
+        1280,
+        1536,
+        2048
+      ],
+      "generating": 0,
+      "paused": 0,
+      "waiting": 0,
+      "conditions": 12,
+      "preparing": 0,
+      "preparing_total": 12,
+      "preparing_text": "prefetch \u00b7 12 sketches \u00b7 RADIO v2.5-H \u00b7 cpu + prefill of each start",
+      "encode_mean_s": 0.66,
+      "label": "MeshInPainting",
+      "current": null,
+      "stream": true,
+      "share": true,
+      "condition": true,
+      "weights": "b5f29c996b543d73",
+      "requests_served": 0,
+      "uptime_s": 8.4,
+      "objects": "all",
+      "typical_s": 0.0,
+      "budget_s": 300.0,
+      "server_time": 1798720638.1894605,
+      "cpu_s": 94.4,
+      "accuracy_objects": [],
+      "startup_s": 3.6
+    }
+  },
+  "holds": {
+    "first": 180,
+    "10": 120,
+    "20": 180,
+    "30": 180
+  },
+  "runs": [
+    {
+      "headsets": 120,
+      "window_s": 300,
+      "late_s": 0.011,
+      "generating": 18.620401337792643,
+      "waiting": 0.038461538461538464,
+      "idle": 0.043478260869565216,
+      "server_cpu": 1.032005280143486,
+      "client_cpu": 0.12747451370333335,
+      "figures": {
+        "objects": 3411,
+        "done": 3411,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.057,
+          "p95": 0.103
+        },
+        "mesh_s": {
+          "median": 2.083,
+          "p95": 6.328
+        },
+        "still_s": {
+          "median": 0.022,
+          "p95": 2.118
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 1.0,
+          "20": 1.0,
+          "30": 1.0
+        },
+        "shared": 0.5013192612137203,
+        "per_minute": 682.2
+      }
+    },
+    {
+      "headsets": 140,
+      "window_s": 300,
+      "late_s": 0.012,
+      "generating": 28.53344481605351,
+      "waiting": 0.021739130434782608,
+      "idle": 0.023411371237458192,
+      "server_cpu": 1.068018834736247,
+      "client_cpu": 0.14996131194333331,
+      "figures": {
+        "objects": 4008,
+        "done": 4008,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.057,
+          "p95": 0.105
+        },
+        "mesh_s": {
+          "median": 2.768,
+          "p95": 10.001
+        },
+        "still_s": {
+          "median": 0.026,
+          "p95": 3.765
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.9498502994011976,
+          "20": 1.0,
+          "30": 1.0
+        },
+        "shared": 0.500998003992016,
+        "per_minute": 801.6
+      }
+    },
+    {
+      "headsets": 160,
+      "window_s": 300,
+      "late_s": 0.013,
+      "generating": 41.785953177257525,
+      "waiting": 0.05852842809364549,
+      "idle": 0.0033444816053511705,
+      "server_cpu": 1.1060604752147316,
+      "client_cpu": 0.17565381628666665,
+      "figures": {
+        "objects": 4615,
+        "done": 4615,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.059,
+          "p95": 0.111
+        },
+        "mesh_s": {
+          "median": 3.848,
+          "p95": 12.49
+        },
+        "still_s": {
+          "median": 0.093,
+          "p95": 5.269
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.8907908992416035,
+          "20": 1.0,
+          "30": 1.0
+        },
+        "shared": 0.49989165763813653,
+        "per_minute": 923.0
+      }
+    },
+    {
+      "headsets": 180,
+      "window_s": 300,
+      "late_s": 0.013,
+      "generating": 64.74749163879599,
+      "waiting": 0.0802675585284281,
+      "idle": 0.0033444816053511705,
+      "server_cpu": 1.1231305642870986,
+      "client_cpu": 0.20355878469333333,
+      "figures": {
+        "objects": 5191,
+        "done": 5191,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.059,
+          "p95": 0.108
+        },
+        "mesh_s": {
+          "median": 5.395,
+          "p95": 15.739
+        },
+        "still_s": {
+          "median": 1.465,
+          "p95": 6.645
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.7518782508187247,
+          "20": 0.9942207667116163,
+          "30": 1.0
+        },
+        "shared": 0.4999036794451936,
+        "per_minute": 1038.2
+      }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "step": "shared",
+    "exit_code": 0,
+    "seconds": 1350.4,
+    "log": "shared.log"
+  },
+  {
+    "step": "shared_four",
+    "exit_code": 0,
+    "seconds": 347.6,
+    "log": "shared_four.log"
+  },
+  {
+    "step": "start",
+    "exit_code": 0,
+    "seconds": 1335.4,
+    "log": "start.log"
+  },
+  {
+    "step": "shared_hours",
+    "exit_code": 0,
+    "seconds": 288.8,
+    "log": "shared_hours.log"
+  },
+  {
+    "step": "shared_four_hours",
+    "exit_code": 0,
+    "seconds": 303.5,
+    "log": "shared_four_hours.log"
+  },
+  {
+    "step": "start_hours",
+    "exit_code": 0,
+    "seconds": 39.5,
+    "log": "start_hours.log"
+  }
+]

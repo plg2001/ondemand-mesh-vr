@@ -1,0 +1,10 @@
+/opt/venv/bin/python -m benchmarks.edge_model /work/benchmarks/results/ubuntu3090_20261231_133703/shared --jobs 4 --others 100
+
+120 headsets: mesh 2.1 s measured, 2.1 s computed (medians); 0.05 s apart per object, 3411/3411 the same outcome; passes 1.03 times as long as on their own
+140 headsets: mesh 2.8 s measured, 2.9 s computed (medians); 0.07 s apart per object, 4008/4008 the same outcome; passes 1.03 times as long as on their own
+160 headsets: mesh 3.8 s measured, 4.2 s computed (medians); 0.15 s apart per object, 4615/4615 the same outcome; passes 1.03 times as long as on their own
+180 headsets: mesh 5.4 s measured, 5.8 s computed (medians); 0.32 s apart per object, 5191/5191 the same outcome; passes 1.03 times as long as on their own
+rooms of 120 s with 2 people, one mesh for all, taking turns, headsets the Edge holds: 186 (first piece within 1 s), 156 (mesh within 10 s), 186 (mesh within 20 s), 186 (mesh within 30 s)
+rooms of 120 s with 2 people, one mesh for all, in order, headsets the Edge holds: 104 (first piece within 1 s), 162 (mesh within 10 s), 186 (mesh within 20 s), 194 (mesh within 30 s)
+rooms of 120 s with 2 people, a mesh for each, taking turns, headsets the Edge holds: at least 92 (first piece within 1 s), 66 (mesh within 10 s), 84 (mesh within 20 s), 88 (mesh within 30 s)
+-> /work/benchmarks/results/ubuntu3090_20261231_133703/shared/model.md

@@ -66,3 +66,6 @@ Lo stesso giorno, sulla GT 1030 (numeri e limiti nel README, 9.3i):
 - l'app in Unity prende le mesh finite e quelle a metà senza modifiche;
 - **il simulatore non bastava**: con centinaia di visori era lui in ritardo, perché usavano tutti lo stesso gruppo di connessioni. Ora ognuno ha le sue, e ogni misura
   scrive il ritardo del simulatore (`late_s`).
+
+Il 31 dicembre, sulla RTX 3090 (`visori_rtx3090_condivise_20261231`): 120 visori a due a due e 240 a quattro a quattro, sempre 60 stanze, con il primo pezzo entro 1 s e
+la mesh entro 10 s. Il calcolo ritrova tutti i 24.032 oggetti.

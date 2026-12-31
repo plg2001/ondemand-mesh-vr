@@ -1,0 +1,117 @@
+{
+  "meta": {
+    "server_args": "--backend model --model meshinpainting --time-budget-s 300 --batch 32 --no-quality",
+    "tours": [
+      "20261218_163232_wifi",
+      "20261218_163536_wifi",
+      "20261218_163816_wifi",
+      "20261218_165340_wifi",
+      "20261218_170957_wifi",
+      "20261219_130656_wifi",
+      "20261223_105358_wifi"
+    ],
+    "visits": "7 giri registrati con il Quest e NVIDIA GeForce RTX 3090",
+    "room_s": 120.0,
+    "window_s": 300,
+    "warm_s": 30,
+    "together": false,
+    "per_room": 4,
+    "seed": 0,
+    "started": "2026-12-31T12:59:48",
+    "server": {
+      "status": "ok",
+      "max_batch": 64,
+      "backend": "model",
+      "model": "meshinpainting",
+      "model_display": "MeshInPainting",
+      "variant": "spec_long",
+      "device": "cuda",
+      "device_name": "NVIDIA GeForce RTX 3090",
+      "precision": "fp32",
+      "attn": "sdpa",
+      "load_s": 3.51,
+      "time_budget_s": 300.0,
+      "input": "sketch",
+      "encoder_device": "cpu",
+      "rows": 32,
+      "turns": true,
+      "engine": "passes",
+      "graphs": 36,
+      "sizes": [
+        512,
+        1024,
+        1152,
+        1280,
+        1536,
+        2048
+      ],
+      "generating": 0,
+      "paused": 0,
+      "waiting": 0,
+      "conditions": 12,
+      "preparing": 0,
+      "preparing_total": 12,
+      "preparing_text": "prefetch \u00b7 12 sketches \u00b7 RADIO v2.5-H \u00b7 cpu + prefill of each start",
+      "encode_mean_s": 0.65,
+      "label": "MeshInPainting",
+      "current": null,
+      "stream": true,
+      "share": true,
+      "condition": true,
+      "weights": "b5f29c996b543d73",
+      "requests_served": 0,
+      "uptime_s": 8.3,
+      "objects": "all",
+      "typical_s": 0.0,
+      "budget_s": 300.0,
+      "server_time": 1798721988.5634835,
+      "cpu_s": 95.66,
+      "accuracy_objects": [],
+      "startup_s": 3.6
+    }
+  },
+  "holds": {
+    "first": 240,
+    "10": 240,
+    "20": 240,
+    "30": 240
+  },
+  "runs": [
+    {
+      "headsets": 240,
+      "window_s": 300,
+      "late_s": 0.017,
+      "generating": 19.081939799331103,
+      "waiting": 0.048494983277591976,
+      "idle": 0.08193979933110368,
+      "server_cpu": 1.0364326124445935,
+      "client_cpu": 0.2102777993866667,
+      "figures": {
+        "objects": 6807,
+        "done": 6807,
+        "left": 0,
+        "failed": 0,
+        "first_s": {
+          "median": 0.053,
+          "p95": 0.104
+        },
+        "mesh_s": {
+          "median": 1.536,
+          "p95": 6.257
+        },
+        "still_s": {
+          "median": 0.02,
+          "p95": 1.874
+        },
+        "in_time": {
+          "first": 1.0,
+          "10": 0.9970618480975466,
+          "20": 1.0,
+          "30": 1.0
+        },
+        "shared": 0.751432349052446,
+        "per_minute": 1361.4
+      }
+    }
+  ]
+}

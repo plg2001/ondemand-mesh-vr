@@ -44,7 +44,7 @@ Two people in every room, whose meshes the server makes once for both, and the s
 `bash docker/run.sh --only shared`. With 32 objects in a pass it measures 120 to 180 headsets two by two (`shared`) and 240 four by four, in
 60 rooms (`shared_four`); then 5 to 20 headsets, each in a room of its own, with 8 objects in a pass, in order of arrival and a mesh for every
 request (`start`). From each of the three it computes the same as above (`shared_hours`, `shared_four_hours`, `start_hours`), with the time of a pass
-measured on 29 December. Read `summary.md` and `model.md` in the three folders.
+measured on 29 December. Read `summary.md` and `model.md` in the three folders. Run on 31 December: `benchmarks/results/visori_rtx3090_condivise_20261231`.
 
 ## Results
 

@@ -9,8 +9,8 @@ professore)
 **Domanda**: quanti visori può servire un solo Edge che genera mesh, e come si può aumentare questo numero?
 
 **Risposta**: con una RTX 3090, **60 visori misurati** (78 calcolati su migliaia di visite), se il primo pezzo di ogni oggetto deve
-arrivare entro 1 s e la mesh intera entro 10 s. Il server di partenza, sulla stessa scheda e con le stesse mesh, ne reggerebbe 7
-(calcolati).
+arrivare entro 1 s e la mesh intera entro 10 s. Il server di partenza, sulla stessa scheda e con le stesse mesh, ne regge 5 (7
+calcolati). Con più persone nella stessa stanza i visori crescono ancora: 120 a due a due, almeno 240 a quattro a quattro.
 
 ## Il filo
 
@@ -110,15 +110,16 @@ La tabella centrale della tesi, sulla RTX 3090 (primo pezzo entro 1 s, mesh inte
 
 | Server | Visori calcolati | Visori misurati |
 |---|---|---|
-| 8 posti in un passaggio, in ordine di arrivo (la partenza) | 7 | manca |
+| 8 posti in un passaggio, in ordine di arrivo (la partenza) | 7 | 5 |
 | 8 posti, a turno | 22 | – |
 | 64 posti, a turno | 46 | 40 |
 | 32 posti, a turno, passaggi su misura | 78 | **60** |
-| lo stesso, con due persone per stanza e una mesh per tutte e due | 156 | manca |
+| lo stesso, con due persone per stanza e una mesh per tutte e due | 156 | **120** |
+| lo stesso, con quattro persone per stanza | 312 | almeno 240 |
 
 *Da dove*: README, sezioni 9.3f, 9.3g, 9.3h e 9.3i; i progetti [dei turni](superpowers/specs/2026-12-28-turni-design.md) e
 [della mesh per tutti](superpowers/specs/2026-12-30-una-mesh-per-tutti-design.md).
-*Manca*: la prima e l'ultima riga misurate, con una prova sola sul PC del laboratorio.
+Le misure ci sono tutte (31 dicembre: `benchmarks/results/visori_rtx3090_condivise_20261231`).
 
 ### 8. Discussion and Conclusions (7 pagine)
 
@@ -146,17 +147,13 @@ La tabella centrale della tesi, sulla RTX 3090 (primo pezzo entro 1 s, mesh inte
 
 ## Che cosa manca, in ordine di importanza
 
-1. **La partenza misurata (7.5)**: 8 posti in ordine di arrivo sulla RTX 3090 sono solo calcolati. Con una misura sul PC del
-   laboratorio, la frase centrale della tesi confronterebbe due numeri misurati.
-2. **Il terzo passo misurato sulla RTX 3090 (7.4)**: è fatto dal 30 dicembre e provato sulla GT 1030; sulla RTX 3090 è solo calcolato. È la
-   stessa prova del punto 1 (`bash docker/run.sh --only shared`, circa un'ora). Delle altre due idee della proposta approvata, la
-   precedenza a ciò che si guarda ha il suo primo passo in 7.2 (chi non ha ancora niente passa avanti); il visore che aiuta ha il
-   meccanismo in 4.5, ma non è mai stato usato con l'Edge pieno.
-3. **Le letture del capitolo 2.**
-4. **Il visore da solo con la GPU (4.3)**: i dati ci sono, vanno rifatti la tabella e il confronto. Vale anche per l'articolo, che dice
+1. **Le altre due idee per alzare il numero**: la precedenza a ciò che si guarda ha il suo primo passo in 7.2 (chi non ha ancora niente
+   passa avanti); il visore che aiuta ha il meccanismo in 4.5, ma non è mai stato usato con l'Edge pieno. Per ora vanno in 8.4.
+2. **Le letture del capitolo 2.**
+3. **Il visore da solo con la GPU (4.3)**: i dati ci sono, vanno rifatti la tabella e il confronto. Vale anche per l'articolo, che dice
    ancora che la GPU del visore non sarebbe meglio del processore.
-5. **MeshAnything V2 rimisurato (3.5)**, con l'ingresso corretto.
-6. **70-78 visori** sono calcolati: per misurarli servono prove più lunghe di cinque minuti. Facoltativo.
+4. **MeshAnything V2 rimisurato (3.5)**, con l'ingresso corretto.
+5. **70-78 visori** sono calcolati: per misurarli servono prove più lunghe di cinque minuti. Facoltativo.
 
 ## In che ordine scriverla
 

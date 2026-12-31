@@ -1,0 +1,5 @@
+/opt/venv/bin/python -m benchmarks.headsets --headsets 240 --per-room 4 --server-args --backend model --model meshinpainting --time-budget-s 300 --batch 32 --no-quality --out /work/benchmarks/results/ubuntu3090_20261231_133703/shared_four
+
+240 headsets: 6807 objects; first piece 0.05 / 0.10 s, mesh 1.54 / 6.26 s, still 0.02 / 1.87 s (median / 95%); in time 100% (first piece within 1 s), 100% (mesh within 10 s), 100% (mesh within 20 s), 100% (mesh within 30 s)
+headsets the Edge holds: at least 240 (first piece within 1 s), at least 240 (mesh within 10 s), at least 240 (mesh within 20 s), at least 240 (mesh within 30 s)
+-> /work/benchmarks/results/ubuntu3090_20261231_133703/shared_four

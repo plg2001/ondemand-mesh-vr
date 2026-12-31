@@ -28,8 +28,8 @@ can carry they take turns, so each shows its first piece at once (section 9.3g).
 a time instead of 64, takes an RTX 3090 from 40 headsets to 60 in the same five minutes (first piece within 1 s, whole mesh
 within 10), and to 78 over thousands of visits, computed; a real Quest 2 among 59 simulated headsets waited 4.3 s for its
 slowest mesh (section 9.3h). The third, one mesh for everybody who looks at the same object: an Edge then holds a number of rooms,
-whoever is inside. With two people in each the RTX 3090 would go from 66 headsets to 156, computed and not measured there yet
-(section 9.3i). What others have done, in Italian:
+whoever is inside. The RTX 3090 held 120 headsets with two people in each room and 240 with four, measured (156 and 312 computed;
+section 9.3i). The server all this started from held 5 on the same card. What others have done, in Italian:
 [`docs/stato_arte_molti_visori.md`](docs/stato_arte_molti_visori.md).
 
 Documentation (the documents in `docs/` are in Italian):
@@ -1474,8 +1474,38 @@ python -m benchmarks.edge_model benchmarks/results/visori_rtx3090_20261229/heads
 - **What the Edge holds is a number of rooms, not of headsets**: 78 in the three cases, whoever is inside.
 - **With a mesh for each, company makes it worse**: the people of a room ask at the same moment, 24 or 48 objects mostly in 5 to 8 seconds, and these waves are
   what makes the meshes late. So with four people in each room one mesh for all is worth 6.5 times as many headsets, not four.
-- **It is a forecast**: the lab's PC has not measured it yet (`bash docker/run.sh --only shared`, about an hour: 120-180 headsets two by two, 240 four by
-  four, and the server as it was on 28 December, with 8 places in order of arrival and a mesh for each).
+
+**Measured on the RTX 3090** (31 December, `bash docker/run.sh --only shared`, about an hour; `benchmarks/results/visori_rtx3090_condivise_20261231`): the real
+server, 32 places, one mesh for all, five minutes for each number of headsets. The row with one person in each room is the measure of 29 December (9.3h).
+
+| Rooms | People in each | Headsets | Objects | First piece within 1 s | Whole mesh, median / 95% [s] | Mesh within 10 s | 20 s | 30 s |
+|---|---|---|---|---|---|---|---|---|
+| 60 | 1 | 60 | 1706 | 100% | 3.4 / 6.8 | 100% | 100% | 100% |
+| 60 | 2 | **120** | 3411 | 100% | 2.1 / 6.3 | **100%** | 100% | 100% |
+| 70 | 2 | 140 | 4008 | 100% | 2.8 / 10.0 | 94.99% | 100% | 100% |
+| 80 | 2 | 160 | 4615 | 100% | 3.8 / 12.5 | 89% | 100% | 100% |
+| 90 | 2 | 180 | 5191 | 100% | 5.4 / 15.7 | 75% | 99% | 100% |
+| 60 | 4 | **240** | 6807 | 100% | 1.5 / 6.3 | **99.7%** | 100% | 100% |
+
+- **It holds 60 rooms, whoever is inside**: 60, 120 and 240 headsets. With four people in each room only 240 were tried, so the limit may be higher.
+- **140 headsets miss the 95% by one object** (3807 of 4008 in time, 3808 needed). It is a matter of chance: the same measure computed at 100 other moments holds
+  120 headsets 100 times, 140 98 times, 160 55 times, 180 never.
+- **The calculation finds every object again**: 24,032 of 24,032 end in the same way, 0.05-0.32 s from the measured instants (medians), with the passes 1.03 times as long as
+  timed on their own. From this measure too it computes 156 and 312 headsets over 2000 visits.
+- **The meshes are the same**: as many tokens and triangles as on 29 December for every object.
+- With 120 headsets whoever finds a mesh already asked for has it whole after 0.7 s (median), whoever has it made after 3.4 s.
+
+**Where it started from**, measured in the same run (`start`): 8 places, order of arrival, a mesh for each request, one person in each room.
+
+| Headsets | Objects | First piece within 1 s | Whole mesh, median / 95% [s] | Mesh within 10 s | 20 s | 30 s |
+|---|---|---|---|---|---|---|
+| **5** | 139 | **99%** | 2.0 / 3.5 | 100% | 100% | 100% |
+| 7 | 187 | 83% | 2.8 / 5.4 | 100% | 100% | 100% |
+| 10 | 283 | 78% | 3.0 / 6.7 | 99.6% | 100% | 100% |
+| 20 | 571 | 52% | 3.5 / 16.2 | 79% | 98% | 100% |
+
+- **It holds 5 headsets** (6 were not tried), against 60 of today's server with one person in each room. The first piece gives way, not the mesh: a pass has no place left.
+- Over 2000 visits it is 7, computed. With so few headsets five minutes hold few visits: at 100 other moments 7 headsets are held 82 times, 5 94 times, 10 51 times.
 
 **The processor.** The lines go out once for each headset, so the server's program has more to write. A server with the RTX 3090's rhythm (a scripted model,
 32 places, 14.4 ms a pass) and up to 240 simulated headsets, on this PC: the passes stay as long as with one headset per room (17-19 ms here), and the program uses

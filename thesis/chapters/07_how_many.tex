@@ -50,13 +50,14 @@
     objects, each at the times of another recorded visit. Different rooms have no object in common, or the gain would not be real.
   \item On the GT~1030, measured: with two people in each of three rooms, 96\% of the meshes come within 30~s, as with one in each (95\%).
     With a mesh for every request, 39\%.
-  \item On the RTX~3090, computed: the card holds 78 rooms, whoever is inside. Two by two they are 156 headsets, four by four 312. With a mesh for
+  \item On the RTX~3090, measured: the card holds 60 rooms, whoever is inside: 60 headsets alone, 120 two by two, 240 four by four (the only
+    number tried). 140 two by two miss the 95\% by one object of 4,008.
+  \item Computed over thousands of visits: 78 rooms, that is 156 headsets two by two and 312 four by four. With a mesh for
     every request 66 and 48, fewer than with one person in each room: people who enter together ask together.
   \item The meshes do not change, and whoever follows adds nothing to the passes: a scripted model at the RTX~3090's pace makes them as fast for 240
     headsets, four in each room, as for one in each.
-  \item \todo{Measure it on the lab PC: 120 to 180 headsets two by two, 240 four by four.}
   \source{\file{README.md}, section 9.3i; \file{docs/superpowers/specs/2026-12-30-una-mesh-per-tutti-design.md}; \file{edge/sharing.py};
-    \file{benchmarks/results/visori_gt1030_condivise_20261230}.}
+    \file{benchmarks/results/visori_gt1030_condivise_20261230}, \file{benchmarks/results/visori_rtx3090_condivise_20261231}.}
 \end{notes}
 
 \section{How Many Headsets on Two GPUs}
@@ -66,7 +67,8 @@
     server, five minutes for each number.
   \item With 32 places, measured: 60 headsets with the whole mesh within 10~s, 90 within 20, 100 within 30.
   \item On the GT~1030 none within 10~s, where one headset alone already needs longer; within 30~s, 3 headsets (computed).
-  \item \todo{Measure the first row on the lab PC: 8 places, in order of arrival, with 5, 7, 10, and 20 headsets.}
+  \item Where it started from, measured: 5 headsets (6 were not tried). With 7 the first piece comes within 1~s for 83\% of the objects, while
+    every mesh is whole within 10. Five minutes with so few headsets are a matter of chance: over 2,000 visits it is 7.
   \item \todo{Optional: 70 to 78 headsets, with measures longer than five minutes.}
   \source{\file{README.md}, sections 9.3g, 9.3h and 9.3i; \file{forecast_rtx_3090_8.md} and \file{model.md} in the folders of the measures.}
 \end{notes}
@@ -74,17 +76,18 @@
 \begin{table}[tbp]
   \centering
   \caption{Headsets that an RTX~3090 holds: for 95\% of the objects the first piece comes within 1~s and the whole mesh within 10. Rooms of 12
-    objects, 120~s in each on average, with one person in each; in the last row two, who look at the same objects: each mesh is made once.}
+    objects, 120~s in each on average, with one person in each; in the last two rows two and four, who look at the same objects: each mesh is made once.}
   \label{tab:how-many}
   \begin{tabular}{lcc}
     \toprule
     Server & Computed & Measured \\
     \midrule
-    8 places, in order of arrival            & 7  & \todo{measure} \\
+    8 places, in order of arrival            & 7  & 5            \\
     8 places, taking turns                   & 22 & --           \\
     64 places, taking turns                  & 46 & 40           \\
     32 places, taking turns, passes that fit & 78 & \textbf{60}  \\
-    the same, two people in each room        & 156 & \todo{measure} \\
+    the same, two people in each room        & 156 & \textbf{120} \\
+    the same, four people in each room       & 312 & at least 240 \\
     \bottomrule
   \end{tabular}
 \end{table}
